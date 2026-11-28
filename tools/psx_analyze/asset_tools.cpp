@@ -191,12 +191,10 @@ int RunExtractFile(const std::string& disc, uint32_t index, const std::string& o
     if (IsExt(iso->name)) {
         // Raw 2336-byte payloads after the 16-byte sync/header; only possible on 2352-byte images.
         if (d.GetSectorSize() != 2352) { std::cerr << ".EXT requiere imagen de 2352 bytes/sector\n"; return 2; }
-        std::ifstream f(d.GetFilePath(), std::ios::binary);
         for (uint32_t s = 0; s < e.size / 2336; ++s) {
-            uint8_t b[2336];
-            f.seekg(static_cast<std::streamoff>(e.lba + s) * 2352 + 16);
-            if (!f.read(reinterpret_cast<char*>(b), sizeof b)) { std::cerr << "lectura truncada\n"; return 2; }
-            data.insert(data.end(), b, b + sizeof b);
+            uint8_t b[2352];
+            if (!d.ReadRawSector(e.lba + s, b)) { std::cerr << "lectura truncada\n"; return 2; }
+            data.insert(data.end(), b + 16, b + 2352);
         }
     } else if (!d.ReadFile(iso->name, data)) { std::cerr << "no se pudo leer " << iso->name << "\n"; return 2; }
     std::ofstream o(out_path, std::ios::binary | std::ios::trunc);

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <sstream>
 #include <filesystem>
+#include <libchdr/chd.h>
 
 namespace {
 // memcpy: image fields are not 4-byte aligned (unaligned uint32_t* reads are UB).
@@ -28,27 +29,112 @@ DiscReader::~DiscReader() {
 
 bool DiscReader::ReadRawSector(uint32_t lba, uint8_t* out) {
     if (!m_is_open) return false;
-    m_stream.clear();
-    if (m_sector_size == CD_RAW_SECTOR_SIZE) {
-        m_stream.seekg(static_cast<uint64_t>(lba) * CD_RAW_SECTOR_SIZE, std::ios::beg);
-        m_stream.read(reinterpret_cast<char*>(out), CD_RAW_SECTOR_SIZE);
-        return m_stream.gcount() == static_cast<std::streamsize>(CD_RAW_SECTOR_SIZE);
-    }
+    if (m_sector_size == CD_RAW_SECTOR_SIZE)
+        return ReadAt(static_cast<uint64_t>(lba) * CD_RAW_SECTOR_SIZE, out, CD_RAW_SECTOR_SIZE) == CD_RAW_SECTOR_SIZE;
     std::memset(out, 0, CD_RAW_SECTOR_SIZE);
     std::memset(out + 1, 0xFF, 10);
     auto bcd = [](uint32_t v) { return static_cast<uint8_t>(((v / 10) << 4) | (v % 10)); };
     uint32_t a = lba + 150;
     out[12] = bcd(a / 4500); out[13] = bcd((a / 75) % 60); out[14] = bcd(a % 75); out[15] = 2;
     out[18] = out[22] = 0x08; // submode: data
-    m_stream.seekg(static_cast<uint64_t>(lba) * ISO_SECTOR_SIZE, std::ios::beg);
-    m_stream.read(reinterpret_cast<char*>(out + 24), ISO_SECTOR_SIZE);
-    return m_stream.gcount() == static_cast<std::streamsize>(ISO_SECTOR_SIZE);
+    return ReadAt(static_cast<uint64_t>(lba) * ISO_SECTOR_SIZE, out + 24, ISO_SECTOR_SIZE) == ISO_SECTOR_SIZE;
+}
+
+size_t DiscReader::ReadAt(uint64_t offset, uint8_t* dst, size_t n) {
+    if (!m_chd) {
+        m_stream.clear();
+        m_stream.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+        m_stream.read(reinterpret_cast<char*>(dst), static_cast<std::streamsize>(n));
+        return static_cast<size_t>(m_stream.gcount());
+    }
+    size_t done = 0;
+    while (done < n) {
+        const uint64_t at = offset + done;
+        const uint8_t* frame = ChdFrame(static_cast<uint32_t>(at / CD_RAW_SECTOR_SIZE));
+        if (!frame) break;
+        const size_t in = static_cast<size_t>(at % CD_RAW_SECTOR_SIZE);
+        const size_t k = std::min(n - done, CD_RAW_SECTOR_SIZE - in);
+        std::memcpy(dst + done, frame + in, k);
+        done += k;
+    }
+    return done;
+}
+
+bool DiscReader::OpenChd(const std::string& path) {
+    chd_file* chd = nullptr;
+    if (chd_open(path.c_str(), CHD_OPEN_READ, nullptr, &chd) != CHDERR_NONE) return false;
+    m_chd = chd;
+    const chd_header* h = chd_get_header(chd);
+    m_chd_unit_bytes = h->unitbytes;  // 2448 for CD: 2352 data + 96 subchannel
+    if (m_chd_unit_bytes < CD_RAW_SECTOR_SIZE || h->hunkbytes % m_chd_unit_bytes) return false;
+    m_chd_frames_per_hunk = h->hunkbytes / m_chd_unit_bytes;
+    m_chd_hunk.resize(h->hunkbytes);
+    m_chd_frame.assign(CD_RAW_SECTOR_SIZE, 0);
+
+    // Track list from the CD metadata. Each track is stored padded to a multiple of 4 frames; a
+    // pregap is stored only when PGTYPE starts with 'V', otherwise it is silence that is not in the file.
+    uint32_t disc_lba = 0, chd_frame = 0;
+    for (uint32_t i = 0;; ++i) {
+        char meta[256] = {};
+        uint32_t len = 0;
+        int track = 0, frames = 0, pregap = 0, postgap = 0;
+        char type[32] = {}, sub[32] = {}, pgtype[32] = {}, pgsub[32] = {};
+        if (chd_get_metadata(chd, CDROM_TRACK_METADATA2_TAG, i, meta, sizeof meta - 1, &len, nullptr, nullptr) == CHDERR_NONE) {
+            if (std::sscanf(meta, CDROM_TRACK_METADATA2_FORMAT, &track, type, sub, &frames, &pregap, pgtype, pgsub, &postgap) != 8)
+                return false;
+        } else if (chd_get_metadata(chd, CDROM_TRACK_METADATA_TAG, i, meta, sizeof meta - 1, &len, nullptr, nullptr) == CHDERR_NONE) {
+            if (std::sscanf(meta, CDROM_TRACK_METADATA_FORMAT, &track, type, sub, &frames) != 4) return false;
+        } else {
+            break;
+        }
+        const std::string t = type;
+        // shortcut: only raw (2352-byte) tracks, which is how PS1 CHDs are made; cooked 2048-byte modes fail to open.
+        if (t != "MODE2_RAW" && t != "MODE1_RAW" && t != "AUDIO") return false;
+        const bool pregap_stored = pgtype[0] == 'V';
+        // Track 1's pregap is the 2-second lead-in before LBA 0: never part of the image.
+        if (!pregap_stored && i > 0) disc_lba += static_cast<uint32_t>(pregap);
+        m_chd_tracks.push_back({disc_lba, static_cast<uint32_t>(frames), chd_frame, t == "AUDIO"});
+        disc_lba += static_cast<uint32_t>(frames + postgap);
+        chd_frame += (static_cast<uint32_t>(frames) + 3u) & ~3u;
+    }
+    m_chd_disc_frames = disc_lba;
+    return !m_chd_tracks.empty();
+}
+
+const uint8_t* DiscReader::ChdFrame(uint32_t lba) {
+    if (lba >= m_chd_disc_frames) return nullptr;
+    const ChdTrack* track = nullptr;
+    for (const ChdTrack& t : m_chd_tracks)
+        if (lba >= t.start && lba < t.start + t.frames) track = &t;
+    if (!track) {  // a gap that is not stored: silence
+        std::fill(m_chd_frame.begin(), m_chd_frame.end(), uint8_t{0});
+        return m_chd_frame.data();
+    }
+    const uint32_t frame = track->chd_frame + (lba - track->start);
+    const uint32_t hunk = frame / m_chd_frames_per_hunk;
+    if (hunk != m_chd_hunk_index) {
+        if (chd_read(static_cast<chd_file*>(m_chd), hunk, m_chd_hunk.data()) != CHDERR_NONE) {
+            m_chd_hunk_index = UINT32_MAX;
+            return nullptr;
+        }
+        m_chd_hunk_index = hunk;
+    }
+    const uint8_t* src = m_chd_hunk.data() + static_cast<size_t>(frame % m_chd_frames_per_hunk) * m_chd_unit_bytes;
+    std::memcpy(m_chd_frame.data(), src, CD_RAW_SECTOR_SIZE);
+    if (track->audio)
+        for (size_t i = 0; i + 1 < CD_RAW_SECTOR_SIZE; i += 2) std::swap(m_chd_frame[i], m_chd_frame[i + 1]);
+    return m_chd_frame.data();
 }
 
 void DiscReader::Close() {
     if (m_stream.is_open()) {
         m_stream.close();
     }
+    if (m_chd) chd_close(static_cast<chd_file*>(m_chd));
+    m_chd = nullptr;
+    m_chd_tracks.clear();
+    m_chd_hunk_index = UINT32_MAX;
+    m_chd_disc_frames = 0;
     m_is_open = false;
     m_format = DiscFormat::Unknown;
     m_sector_size = 2048;
@@ -135,9 +221,16 @@ bool DiscReader::Open(const std::string& file_path) {
         }
     }
 
-    m_stream.open(target_path, std::ios::binary);
-    if (!m_stream.is_open()) {
-        return false;
+    if (ext == ".chd") {
+        if (!OpenChd(target_path)) {
+            Close();
+            return false;
+        }
+    } else {
+        m_stream.open(target_path, std::ios::binary);
+        if (!m_stream.is_open()) {
+            return false;
+        }
     }
 
     m_file_path = target_path;
@@ -177,9 +270,8 @@ bool DiscReader::Open(const std::string& file_path) {
     }
 
     // Fallback: check if raw executable directly
-    m_stream.seekg(0, std::ios::beg);
     char magic[4] = {0};
-    m_stream.read(magic, 4);
+    ReadAt(0, reinterpret_cast<uint8_t*>(magic), 4);
     if ((magic[0] == 0x7F && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F') ||
         (std::strncmp(magic, "PS-X", 4) == 0)) {
         m_format = DiscFormat::RawExecutable;
@@ -195,11 +287,8 @@ bool DiscReader::ParseIso9660Volume() {
 
     // Read Primary Volume Descriptor at LBA 16
     uint64_t offset = static_cast<uint64_t>(ISO_PVD_LBA) * m_sector_size + m_sector_header_offset;
-    m_stream.seekg(offset, std::ios::beg);
-
     std::vector<uint8_t> sector(m_sector_data_size);
-    m_stream.read(reinterpret_cast<char*>(sector.data()), m_sector_data_size);
-    if (m_stream.gcount() < static_cast<std::streamsize>(m_sector_data_size)) {
+    if (ReadAt(offset, sector.data(), m_sector_data_size) < m_sector_data_size) {
         return false;
     }
 
@@ -235,8 +324,7 @@ void DiscReader::ReadDirectorySectors(uint32_t lba, uint32_t length_bytes, const
 
     for (uint32_t s = 0; s < sectors_to_read; ++s) {
         uint64_t offset = static_cast<uint64_t>(lba + s) * m_sector_size + m_sector_header_offset;
-        m_stream.seekg(offset, std::ios::beg);
-        m_stream.read(reinterpret_cast<char*>(buffer.data()), m_sector_data_size);
+        if (ReadAt(offset, buffer.data(), m_sector_data_size) < m_sector_data_size) break;
 
         size_t pos = 0;
         while (pos < m_sector_data_size) {
@@ -331,9 +419,7 @@ bool DiscReader::ReadFile(const std::string& file_name, std::vector<uint8_t>& ou
     // Direct contiguous read for standard 2048-byte ISOs
     if (m_sector_header_offset == 0 && m_sector_size == m_sector_data_size) {
         uint64_t offset = static_cast<uint64_t>(entry.sector_lba) * m_sector_size;
-        m_stream.seekg(offset, std::ios::beg);
-        m_stream.read(reinterpret_cast<char*>(out_data.data()), entry.size_bytes);
-        return m_stream.gcount() == static_cast<std::streamsize>(entry.size_bytes);
+        return ReadAt(offset, out_data.data(), entry.size_bytes) == entry.size_bytes;
     }
 
     // Sector-by-sector extraction for raw 2352-byte CD images (Mode 1 & Mode 2 Form 1)
@@ -343,11 +429,8 @@ bool DiscReader::ReadFile(const std::string& file_name, std::vector<uint8_t>& ou
 
     for (uint32_t s = 0; s < num_sectors && bytes_read < entry.size_bytes; ++s) {
         uint64_t offset = static_cast<uint64_t>(entry.sector_lba + s) * m_sector_size + m_sector_header_offset;
-        m_stream.seekg(offset, std::ios::beg);
-
         size_t chunk = std::min(static_cast<size_t>(m_sector_data_size), entry.size_bytes - bytes_read);
-        m_stream.read(reinterpret_cast<char*>(out_data.data() + bytes_read), chunk);
-        if (m_stream.gcount() < static_cast<std::streamsize>(chunk)) {
+        if (ReadAt(offset, out_data.data() + bytes_read, chunk) < chunk) {
             return false;
         }
         bytes_read += chunk;

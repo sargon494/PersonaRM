@@ -73,6 +73,7 @@ public:
     DiscReader();
     ~DiscReader();
 
+    /// Opens a .cue (first FILE), .bin/.img/.iso, .elf or .chd (MAME compressed CD, via libchdr).
     bool Open(const std::string& file_path);
     void Close();
 
@@ -110,6 +111,17 @@ public:
     static ExecutableInfo ParseExecutable(const uint8_t* data, size_t size);
 
 private:
+    struct ChdTrack {
+        uint32_t start = 0;      // disc LBA of the first stored frame
+        uint32_t frames = 0;     // stored frames
+        uint32_t chd_frame = 0;  // index of that frame inside the CHD
+        bool audio = false;      // CHD keeps CD-DA big-endian: swapped back on read
+    };
+    bool OpenChd(const std::string& path);
+    const uint8_t* ChdFrame(uint32_t lba);
+    /// Reads `n` bytes at `offset` of the raw image (a CHD is seen as one 2352-byte-sector image of the
+    /// whole disc). Returns the bytes read.
+    size_t ReadAt(uint64_t offset, uint8_t* dst, size_t n);
     bool ParseIso9660Volume();
     void ReadDirectorySectors(uint32_t lba, uint32_t length_bytes, const std::string& prefix, int depth = 0);
 
@@ -123,6 +135,12 @@ private:
     std::string m_volume_label;
 
     std::unordered_map<std::string, DiscFileEntry> m_file_table;
+
+    void* m_chd = nullptr;  // chd_file*
+    std::vector<ChdTrack> m_chd_tracks;
+    std::vector<uint8_t> m_chd_hunk, m_chd_frame;
+    uint32_t m_chd_hunk_index = UINT32_MAX, m_chd_frames_per_hunk = 0, m_chd_unit_bytes = 0;
+    uint32_t m_chd_disc_frames = 0;
 };
 
 } // namespace personarm

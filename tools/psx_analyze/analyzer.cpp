@@ -198,13 +198,10 @@ ExeHeader ParsePsxExeHeader(const uint8_t* data, size_t size) {
 
 namespace {
 
-std::string ProbeSectorKind(std::ifstream& f, uint32_t sector_size, uint32_t lba) {
+std::string ProbeSectorKind(DiscReader& d, uint32_t sector_size, uint32_t lba) {
     if (sector_size != 2352) return "2048 (ISO, sin subheader)";
-    uint8_t s[24];
-    f.clear();
-    f.seekg(static_cast<std::streamoff>(lba) * 2352, std::ios::beg);
-    f.read(reinterpret_cast<char*>(s), sizeof(s));
-    if (f.gcount() < static_cast<std::streamsize>(sizeof(s))) return "n/d";
+    uint8_t s[2352];
+    if (!d.ReadRawSector(lba, s)) return "n/d";
     static const uint8_t kSync[12] = {0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0};
     if (std::memcmp(s, kSync, 12) != 0) return "n/d (sin sync)";
     if (s[15] == 1) return "Mode 1";
@@ -287,7 +284,6 @@ bool AnalyzeDisc(const std::string& image_path, const AnalyzeOptions& options,
         out.disc_number = id.disc_number;
     }
 
-    std::ifstream raw(bin_path, std::ios::binary);
     auto entries = disc.ListFiles("/");
     std::sort(entries.begin(), entries.end(),
               [](const DiscFileEntry& a, const DiscFileEntry& b) { return a.sector_lba < b.sector_lba; });
@@ -298,7 +294,7 @@ bool AnalyzeDisc(const std::string& image_path, const AnalyzeOptions& options,
         rep.path = e.name;
         rep.lba = e.sector_lba;
         rep.size = e.size_bytes;
-        rep.sector_kind = ProbeSectorKind(raw, out.sector_size, e.sector_lba);
+        rep.sector_kind = ProbeSectorKind(disc, out.sector_size, e.sector_lba);
 
         auto& ext = out.extensions[Extension(e.name)];
         ++ext.files;
