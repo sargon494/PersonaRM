@@ -9,6 +9,7 @@ name = "PersonaRM"
 path = "src/main.rs"
 
 [dependencies]
+chd = "0.3.5"
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
 flate2 = "1.1.11"
 png = "0.18.1"

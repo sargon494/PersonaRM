@@ -10,12 +10,15 @@ Dark theme, resizable window (minimum 480x520), no repaint loop while idle (idle
   with an icon (shape, not only colour): check **Ready**, ring **Set up** (no valid disc yet), cross **Game exe
   missing**. Ready cards have a **PLAY** button that launches directly; **Set up** opens the game page. With a cover the
   card shows it; without one it is the red-bar title card. No box art is shipped.
-- **Game page**: a one-line explanation (pick the `.cue` of your own disc image or let **Find my discs** do it, Japanese and/or US release; the
-  Language option chooses which disc boots), the discs, language, text speed, cover picker and PLAY. Every path
+- **Game page**: a one-line explanation (pick the `.cue` or `.chd` of your own disc image or let **Find my discs** do it, Japanese and/or US release; the
+  Language option chooses which disc boots; a game released only in Japan, *Innocent Sin* (docs/INNOCENT_SIN.md), shows the
+  Japanese field only and boots it whatever the language), the discs, language, text speed, cover picker and PLAY. Every path
   field shows its state, validated on each edit: check found, cross file missing, dash not set.
 - **Discs, zero setup**: the launcher reads the disc itself (`launcher/src/disc.rs`), nobody has to understand `.cue`
-  files. It reads the data track of a `.cue`, `.bin` or `.iso` (ISO 9660 volume, `SYSTEM.CNF`, `BOOT` line: a few
-  sectors, never a whole-disc hash) and shows the serial and region: `SLPS-02785` Japan disc 1, `SLUS-01158` US.
+  files. It reads the data track of a `.cue`, `.bin`, `.iso` or `.chd` (ISO 9660 volume, `SYSTEM.CNF`, `BOOT` line: a few
+  sectors, never a whole-disc hash; a `.chd` is a MAME compressed CD image, read with the `chd` crate, and the game reads
+  it with libchdr) and shows the serial and region: `SLPS-02785` Japan disc 1, `SLUS-01158` US, `SLPS-02100` *Innocent Sin*.
+  The library has one entry per game; an older `launcher.json` gets the new built-in entries added on load.
   `SLPS-02786` (Japan disc 2, the Sumaru TV promo) is labelled and never put in the game slot.
   **Find my discs** (game page) scans Downloads, Documents and Desktop (and the same under OneDrive) four folders
   deep, plus any folder added with **Search a folder...** (kept in `scan_dirs`), on a background thread (20 s cap;

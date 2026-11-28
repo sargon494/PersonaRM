@@ -38,6 +38,9 @@ static uint32_t SW(uint32_t rt, uint32_t off, uint32_t base) { return I(0x2B, ba
 static uint32_t MOVE(uint32_t rd, uint32_t rs) { return R(0x21, rs, zero, rd); }
 static uint32_t JR(uint32_t rs) { return R(0x08, rs, 0, 0); }
 static uint32_t J(uint32_t addr) { return (0x02u << 26) | ((addr >> 2) & 0x03FFFFFF); }
+static uint32_t Rd32(const std::vector<uint8_t>& ram, uint32_t p) {
+    return ram[p] | ram[p + 1] << 8 | ram[p + 2] << 16 | uint32_t(ram[p + 3]) << 24;
+}
 static const uint32_t kNop = 0, kSyscall = 0x0000000C;
 static const uint32_t kBase = 0x80010000, kData = 0x80100000; // data words at phys 0x100000
 
@@ -253,6 +256,23 @@ static void TestEventSemantics() {
     CHECK_EQ("open missing file", call(0xA0, 0x00), 0xFFFFFFFF);
     CHECK_EQ("read bad fd", call(0xA0, 0x02, 7, 0x80100000, 4), 0xFFFFFFFF);
     CHECK_EQ("lseek bad fd", call(0xA0, 0x01, 7, 0, 0), 0xFFFFFFFF);
+
+    // Innocent Sin: setjmp feeds HookEntryInt; rand/srand; _patch_pad calls B0[5Bh]+884h/+894h.
+    cpu.SetGPR(29, 0x801FFF00); cpu.SetGPR(16, 0x1234); cpu.SetGPR(28, 0x8008A000);
+    CHECK_EQ("setjmp returns 0", call(0xA0, 0x13, 0x80100000), 0);
+    CHECK_EQ("setjmp ra", Rd32(ram, 0x100000), 0x80001000);
+    CHECK_EQ("setjmp sp", Rd32(ram, 0x100004), 0x801FFF00);
+    CHECK_EQ("setjmp s0", Rd32(ram, 0x10000C), 0x1234);
+    CHECK_EQ("setjmp gp", Rd32(ram, 0x10002C), 0x8008A000);
+    call(0xA0, 0x30, 1);
+    const uint32_t r1 = call(0xA0, 0x2F), r2 = call(0xA0, 0x2F);
+    call(0xA0, 0x30, 1);
+    CHECK_EQ("srand repeats rand", call(0xA0, 0x2F), r1);
+    CHECK_EQ("rand advances", r1 != r2, 1);
+    CHECK_EQ("rand 15 bits", r1 <= 0x7FFF, 1);
+    const uint32_t b5b = Rd32(ram, 0x874 + 4 * 0x5B) & 0x1FFFFF;
+    CHECK_EQ("startPad is jr ra", Rd32(ram, b5b + 0x884), 0x03E00008);
+    CHECK_EQ("stopPad is jr ra", Rd32(ram, b5b + 0x894), 0x03E00008);
 }
 
 // Memory card "no card inserted": requests end with EvSpTIMOUT (psx-spx "Memory Card BIOS Functions").

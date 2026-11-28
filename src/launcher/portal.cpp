@@ -140,7 +140,7 @@ std::vector<std::string> Portal::AutoScanDiscs(const std::vector<std::string>& s
                 std::string ext = entry.path().extension().string();
                 for (auto& c : ext) c = static_cast<char>(std::tolower(c));
 
-                if (ext == ".cue" || ext == ".bin" || ext == ".iso" || ext == ".img") {
+                if (ext == ".cue" || ext == ".chd" || ext == ".bin" || ext == ".iso" || ext == ".img") {
                     std::string p = entry.path().string();
                     DiscSlot inspected = InspectDisc(p);
 

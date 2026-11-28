@@ -2,6 +2,10 @@
 #include "core/logger.h"
 #include "recomp/mips_decode.h"
 
+#include <cstdio>
+
+static std::string PcHex(uint32_t pc) { char b[12]; std::snprintf(b, sizeof b, "0x%08X", pc); return b; }
+
 namespace personarm {
 
 CpuContext::CpuContext() {
@@ -241,7 +245,7 @@ void CpuContext::ExecuteInstruction(uint32_t opcode) {
                     SetGPR(rd, (rs_val < rt_val) ? 1 : 0);
                     break;
                 default:
-                    PRM_LOG_WARN("CPU", "Unknown SPECIAL funct: 0x" + std::to_string(funct));
+                    PRM_LOG_WARN("CPU", "Unknown SPECIAL funct: " + std::to_string(funct) + " at pc " + PcHex(m_current_pc));
                     break;
             }
             break;
@@ -531,7 +535,7 @@ void CpuContext::ExecuteInstruction(uint32_t opcode) {
         }
 
         default:
-            PRM_LOG_WARN("CPU", "Unimplemented opcode: 0x" + std::to_string(op));
+            PRM_LOG_WARN("CPU", "Unimplemented opcode: " + std::to_string(op) + " at pc " + PcHex(m_current_pc));
             break;
     }
 }

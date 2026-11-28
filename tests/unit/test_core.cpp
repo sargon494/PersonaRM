@@ -878,6 +878,9 @@ int main() {
         assert(!DiscReader::IdentifyPersona2("SLPS_027.71").recognized);
         assert(!DiscReader::IdentifyPersona2("").recognized);
         assert(DiscReader::KnownPersona2BootExecutables().size() == 9);
+        assert(DiscReader::IdentifyInnocentSin("SLPS_021.00;1") == "SLPS-02100");
+        assert(!DiscReader::IdentifyPersona2("SLPS_021.00").recognized);  // never an EP disc
+        assert(DiscReader::IdentifyInnocentSin("SLPS_027.85").empty());
         std::cout << "  ✓ Persona 2 disc identification tests passed.\n";
     }
 
@@ -1019,6 +1022,53 @@ int main() {
         std::remove(test_cue.c_str());
 
         std::cout << "  ✓ DiscReader MODE2/2352, CUE parsing & Portal tests passed.\n";
+
+        // 23b. The same data track as an uncompressed CHD v5 plus an audio track behind a 150-frame
+        // pregap that is not stored: ISO parse, raw sectors, the gap and the CD-DA byte swap.
+        const std::string test_chd = "test_synth_disc.chd";
+        {
+            const uint32_t kUnit = 2448, kHunk = 4 * kUnit, kHunks = 8;  // 28 + 4 frames
+            auto be = [](std::vector<uint8_t>& v, size_t at, uint64_t x, int n) {
+                for (int i = 0; i < n; ++i) v[at + i] = static_cast<uint8_t>(x >> (8 * (n - 1 - i)));
+            };
+            std::vector<uint8_t> f(kHunk * (1 + kHunks), 0);  // hunk 0 holds header, map and metadata
+            std::memcpy(f.data(), "MComprHD", 8);
+            be(f, 8, 124, 4); be(f, 12, 5, 4);                // length, version; compressors 0 = none
+            be(f, 32, uint64_t{kHunk} * kHunks, 8);            // logical bytes
+            be(f, 40, 124, 8); be(f, 48, 124 + 4 * kHunks, 8); // map, metadata
+            be(f, 56, kHunk, 4); be(f, 60, kUnit, 4);
+            for (uint32_t h = 0; h < kHunks; ++h) be(f, 124 + 4 * h, 1 + h, 4);
+            const char* meta[] = {"TRACK:1 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:25 PREGAP:0 PGTYPE:MODE1 PGSUB:RW POSTGAP:0",
+                                  "TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:4 PREGAP:150 PGTYPE:AUDIO PGSUB:RW POSTGAP:0"};
+            size_t at = 124 + 4 * kHunks;
+            for (int m = 0; m < 2; ++m) {
+                const size_t len = std::strlen(meta[m]) + 1, next = m ? 0 : at + 16 + len;
+                std::memcpy(f.data() + at, "CHT2", 4);
+                be(f, at + 5, len, 3); be(f, at + 8, next, 8);
+                std::memcpy(f.data() + at + 16, meta[m], len);
+                at = next;
+            }
+            for (uint32_t s = 0; s < TOTAL_SECTORS; ++s)
+                std::memcpy(f.data() + kHunk + s * kUnit, disc_data.data() + s * SECTOR_SIZE, SECTOR_SIZE);
+            for (uint32_t s = 0; s < 4; ++s)  // audio frame bytes 0x01 0x02 ..., stored big-endian
+                for (uint32_t i = 0; i < SECTOR_SIZE; ++i)
+                    f[kHunk + (28 + s) * kUnit + (i ^ 1)] = static_cast<uint8_t>(s + i);
+            std::ofstream out(test_chd, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(f.data()), static_cast<std::streamsize>(f.size()));
+        }
+        {
+            personarm::DiscReader chd;
+            assert(chd.Open(test_chd));
+            assert(chd.GetSectorSize() == 2352 && chd.GetVolumeLabel() == "PERSONA2_EP");
+            assert(chd.DetectBootExecutable() == "SLPS_027.85");
+            uint8_t raw[2352];
+            assert(chd.ReadRawSector(19, raw) && std::memcmp(raw, disc_data.data() + 19 * SECTOR_SIZE, 2352) == 0);
+            assert(chd.ReadRawSector(25 + 100, raw) && raw[0] == 0 && raw[2351] == 0);  // unstored pregap
+            assert(chd.ReadRawSector(25 + 150 + 2, raw) && raw[0] == 2 && raw[1] == 3 && raw[2351] == static_cast<uint8_t>(2 + 2351));
+            assert(!chd.ReadRawSector(25 + 150 + 4, raw));  // past the last track
+        }
+        std::remove(test_chd.c_str());
+        std::cout << "  ✓ DiscReader CHD (data + audio track) tests passed.\n";
     }
 
     std::cout << "[PASS] All unit tests completed successfully!\n";

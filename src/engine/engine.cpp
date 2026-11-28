@@ -481,7 +481,9 @@ bool Engine::BootFromDisc(const std::string& disc_path) {
 
     {
         Persona2DiscInfo disc = DiscReader::IdentifyPersona2(boot_exe_name);
-        m_trace_disc = disc.recognized ? disc.product_id : std::string();
+        m_trace_disc = disc.recognized ? disc.product_id : DiscReader::IdentifyInnocentSin(boot_exe_name);
+        if (!disc.recognized && !m_trace_disc.empty())
+            PRM_LOG_INFO("ENGINE", "Recognized Persona 2: Innocent Sin disc " + m_trace_disc + " (JP)");
         if (disc.recognized) {
             PRM_LOG_INFO("ENGINE", "Recognized Persona 2 EP disc " + disc.product_id + " (" + disc.region + ", " +
                                    disc.edition + ", disc " + (disc.disc_number ? std::to_string(disc.disc_number) : std::string("?")) + " of 2)");

@@ -35,7 +35,7 @@
 using namespace personarm;
 
 static void Usage() {
-    std::fprintf(stderr, "Usage: personarm_sdl <disc.cue> [options]\n"
+    std::fprintf(stderr, "Usage: personarm_sdl <disc.cue or .chd> [options]\n"
                          "  --frames N           quit after N emulated frames\n"
                          "  --screenshot file    save the last presented frame as BMP on quit\n"
                          "  --input-script file  scripted pad presses (<frame> <button> [<hold>] per line)\n"

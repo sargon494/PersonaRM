@@ -28,7 +28,7 @@ using namespace personarm;
 namespace {
 
 int Usage() {
-    std::fprintf(stderr, "usage: personarm_native <disc.cue> [--json] [--force] [--check] [--cache-root DIR] [--emit-c DIR]\n"
+    std::fprintf(stderr, "usage: personarm_native <disc.cue/.chd> [--json] [--force] [--check] [--cache-root DIR] [--emit-c DIR]\n"
                          "       personarm_native --scan <disc.cue>\n");
     return 2;
 }

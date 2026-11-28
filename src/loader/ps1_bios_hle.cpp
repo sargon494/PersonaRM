@@ -36,6 +36,7 @@ constexpr uint32_t kPCB = 0xE1E0;         // +0 pointer to the current TCB
 constexpr uint32_t kHookPtr = 0xE1E4;     // jmp_buf run after the chain (HookEntryInt)
 constexpr uint32_t kRcntAck = 0xE1E8;     // 4 words: ChangeClearRCnt flags
 constexpr uint32_t kPadAck = 0xE1F8;      // ChangeClearPad flag
+constexpr uint32_t kRandSeed = 0xE1FC;    // A(2Fh) rand / A(30h) srand state (in RAM: save states keep it)
 constexpr uint32_t kDefaultHook = 0xE200; // jmp_buf 30h (ResetEntryInt)
 constexpr uint32_t kTCB = 0xE240, kTCBSize = 0xC0;
 constexpr uint32_t kDCB = 0xE400, kDCBSize = 0x50; // one device control block ("bu"), name at +50h
@@ -125,6 +126,13 @@ void Ps1BiosHle::InstallKernel(uint8_t* ram, size_t n) {
         Wr(ram, n, e + 8, Kseg0(kRcntHandler + 4 * order[i]));
     }
     Wr(ram, n, kExCB + 8 * 1, Kseg0(kRcntElems));
+    // libapi _patch_pad (Persona 2 IS; OpenBIOS patches/patch_pad_1.c) takes B0[5Bh] (our stub) and
+    // calls +884h startPad / +894h stopPad of the real kernel's pad driver, and zeroes +594h..+5BFh.
+    // The HLE pad needs neither: both are jr ra; nop (CDF0h, CE00h; CB00h..CB2Bh stays unused).
+    for (uint32_t off : {0x884u, 0x894u}) {
+        Wr(ram, n, kStubB + 4 * 0x5B + off, 0x03E00008u);
+        Wr(ram, n, kStubB + 4 * 0x5B + off + 4, 0);
+    }
     // Blocked WaitEvent spins here with interrupts as the caller left them: j WaitEvent stub; nop.
     Wr(ram, n, kWaitSpin, (0x02u << 26) | (((kStubB + 4 * 0x0A) >> 2) & 0x03FFFFFF));
     Wr(ram, n, kWaitSpin + 4, 0);
@@ -605,6 +613,23 @@ bool Ps1BiosHle::ExecuteCall(BiosVector vec, uint32_t func_code, CpuContext& cpu
                 if (!CardFileIo(true, cpu, ram, ram_size, callbacks)) HandleFileWrite(cpu, ram, ram_size);
                 break;
             case 0x04: HandleFileClose(cpu); break;                 // close(fd)
+            case 0x13: {  // setjmp(buf): ra, sp, fp, s0..s7, gp (the HookEntryInt layout); Innocent Sin
+                const uint32_t b = cpu.GetGPR(4);
+                Wr(ram, ram_size, b, cpu.GetGPR(31));
+                Wr(ram, ram_size, b + 4, cpu.GetGPR(29));
+                Wr(ram, ram_size, b + 8, cpu.GetGPR(30));
+                for (uint32_t i = 0; i < 8; ++i) Wr(ram, ram_size, b + 0x0C + 4 * i, cpu.GetGPR(16 + i));
+                Wr(ram, ram_size, b + 0x2C, cpu.GetGPR(28));
+                cpu.SetGPR(2, 0);
+                break;
+            }
+            case 0x2F: {  // rand(): psx-spx "BIOS Misc", x = x * 41C64E6Dh + 3039h; seed 0 until srand (unverified)
+                const uint32_t x = Rd(ram, ram_size, kRandSeed) * 0x41C64E6Du + 0x3039u;
+                Wr(ram, ram_size, kRandSeed, x);
+                cpu.SetGPR(2, (x >> 16) & 0x7FFF);
+                break;
+            }
+            case 0x30: Wr(ram, ram_size, kRandSeed, cpu.GetGPR(4)); break;  // srand(seed)
             case 0x2A: HandleMemCopy(cpu, ram, ram_size); break;
             case 0x2B: HandleMemSet(cpu, ram, ram_size); break;
             case 0x39: HandleHeapInit(cpu); break;                  // InitHeap(addr, size)

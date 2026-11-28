@@ -307,6 +307,19 @@ PrepResult Prepare(const PrepOptions& opt) {
         Report(opt, "write", 0.96, "Writing native code");
         const auto c0 = std::chrono::steady_clock::now();
         const std::string lib = (tmp / recomp::NativeLibraryName()).string();
+#ifdef _WIN32
+        // Win64 TinyCC calls __chkstk for frames of 4 KB or more (some Innocent Sin overlay functions);
+        // -nostdlib leaves it out, so link TinyCC's own (win32/lib/chkstk.S, x86_64 part).
+        static const char* const kChkstk =
+            "__asm__(\".globl __chkstk\\n__chkstk:\\n xchg (%rsp),%rbp\\n push %rbp\\n lea 8(%rsp),%rbp\\n"
+            " push %rcx\\n mov %rbp,%rcx\\n movslq %eax,%rax\\nprm_chkstk_loop:\\n sub $4096,%rcx\\n"
+            " test %rax,(%rcx)\\n sub $4096,%rax\\n cmp $4096,%rax\\n jge prm_chkstk_loop\\n sub %rax,%rcx\\n"
+            " test %rax,(%rcx)\\n mov %rsp,%rax\\n mov %rcx,%rsp\\n mov (%rax),%rcx\\n jmp *8(%rax)\\n\");\n";
+        if (tcc_compile_string(tcc, kChkstk) != 0) {
+            res.error = "cannot build __chkstk: " + errors.text;
+            return res;
+        }
+#endif
         if (tcc_compile_string(tcc, Standalone(recomp::GenerateRegistryC(names), "registry.c").c_str()) != 0 ||
             tcc_output_file(tcc, lib.c_str()) != 0) {
             res.error = "cannot link " + lib + ": " + errors.text;
