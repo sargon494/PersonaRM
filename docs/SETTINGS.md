@@ -101,7 +101,9 @@ Unknown actions, bad chords and unknown button names log a warning and keep the 
 
 ### game
 
-One object per game, keyed by the disc serial the engine recognises (e.g. `SLPS-02192`). Unset keys
+One object per game, keyed by the disc serial the engine recognises (e.g. `SLPS-02785`, or `SLPS-02100` for
+*Innocent Sin*). Disc images are `.cue`/`.bin`, `.iso` or `.chd` (MAME compressed CD, read with libchdr) everywhere a
+disc is given (`personarm_sdl`, `personarm --boot`, `personarm_native`, the launcher). Unset keys
 (or `""`) mean "not set". The section is chosen after the disc boots.
 
 | key | meaning | CLI equivalent |
@@ -115,7 +117,7 @@ One object per game, keyed by the disc serial the engine recognises (e.g. `SLPS-
 | `recomp` | native (recompiled) code, default `true`: the modules `personarm_native` built from this disc on this PC (docs/NATIVE_CODE.md), or those linked into a developer build. None yet or stale: the interpreter runs, with a `[native]` line on stdout | `--recomp`, `--no-recomp` |
 
 Gameplay options (`text_speed`, `encounter_rate`, `skip_fmv`, `battle_speed`) exist for disc 1 of `SLPS-02785` (JP) and
-`SLUS-01158` (US) only. On another disc, or when the game's code is not the expected one, the option
+`SLUS-01158` (US) only (not for *Innocent Sin*, docs/INNOCENT_SIN.md). On another disc, or when the game's code is not the expected one, the option
 is skipped with a line on stderr (`[GAMEPLAY] ... no patch for disc ...` or `[PATCH] ... skipped`) and
 the game runs untouched. Left at their defaults they change nothing. `encounter_rate` and `skip_fmv` rewrite a few
 instructions of the field / movie code each time it is loaded: with `recomp` that code then runs interpreted.
