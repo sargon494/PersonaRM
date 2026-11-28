@@ -999,7 +999,9 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
         ? BootMilestones{0x80022F10, 0x8002113C, 0x800254E0, 0x8002541C, 0x8007A7F8, 0x8007A80C}
         : disc.product_id == "SLUS-01158"
         ? BootMilestones{0x80024A14, 0x80023844, 0x80027584, 0x80027500, 0x8007F9B8, 0x8007F9CC}
-        : BootMilestones{0x80024760, 0x80023590, 0x800272D0, 0x8002724C, 0x8007E298, 0x8007E2AC};
+        : disc.recognized
+        ? BootMilestones{0x80024760, 0x80023590, 0x800272D0, 0x8002724C, 0x8007E298, 0x8007E2AC}
+        : BootMilestones{};  // another game (Innocent Sin): no P2EP addresses
     // Map change (docs/MAP_TOUR.md): field bank (area) word, entry word, F0042 field request byte.
     struct WarpAddrs { uint32_t area, entry, request; };
     const WarpAddrs wa = disc.product_id == "SLPS-02785" ? WarpAddrs{0x8007E33E, 0x8007E340, 0x800DE798}
@@ -1037,9 +1039,9 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
             if (pc == opt.watch_pcs[w] && watch_hits[w]++ < 20)
                 std::cout << stamp() << "watch " << hex(pc) << " ra=" << hex(cpu.GetGPR(31)) << " a0=" << hex(cpu.GetGPR(4))
                           << " a1=" << hex(cpu.GetGPR(5)) << " v0=" << hex(cpu.GetGPR(2)) << "\n";
-        if (pc == ms.main && !seen_main) { seen_main = true; std::cout << stamp() << "reached main " << hex(pc) << "\n"; }
-        if (pc == ms.scene_loop && !seen_loop) { seen_loop = true; std::cout << stamp() << "reached game_scene_loop " << hex(pc) << "\n"; }
-        if (pc == ms.load_file) {
+        if (ms.main && pc == ms.main && !seen_main) { seen_main = true; std::cout << stamp() << "reached main " << hex(pc) << "\n"; }
+        if (ms.scene_loop && pc == ms.scene_loop && !seen_loop) { seen_loop = true; std::cout << stamp() << "reached game_scene_loop " << hex(pc) << "\n"; }
+        if (ms.load_file && pc == ms.load_file) {
             const uint32_t a0 = cpu.GetGPR(4), a1 = cpu.GetGPR(5), ra = cpu.GetGPR(31);
             std::cout << stamp() << "load_file_by_id(id=" << a0 << " / F" << a0 << ", dest=" << hex(a1)
                       << ") ra=" << hex(ra) << "\n";
@@ -1048,7 +1050,7 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
             entries_seen.clear();
             ++loads;
         }
-        if (pc == ms.cd_read_start) {
+        if (ms.cd_read_start && pc == ms.cd_read_start) {
             const uint32_t lba = cpu.GetGPR(4), size = cpu.GetGPR(5), dest = cpu.GetGPR(6);
             std::cout << stamp() << "cd_read_start(lba=" << lba << ", size=" << size << ", dest=" << hex(dest)
                       << ") ra=" << hex(cpu.GetGPR(31)) << "\n";
@@ -1058,7 +1060,7 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
         }
         // Call from resident code into an overlay slot: the previous instruction was the delay slot
         // of the jal/jalr, so ra = delay slot + 4.
-        if (InOverlaySlot(pc) && !InOverlaySlot(last) && cpu.GetGPR(31) == last + 4 && entries_seen.insert(pc).second)
+        if (disc.recognized && InOverlaySlot(pc) && !InOverlaySlot(last) && cpu.GetGPR(31) == last + 4 && entries_seen.insert(pc).second)
             std::cout << stamp() << "overlay entry " << hex(pc) << " from " << hex(last - 4) << "\n";
         return true;
     });
@@ -1079,7 +1081,7 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
             return uint32_t(ram[a]) | uint32_t(ram[a + 1]) << 8 | uint32_t(ram[a + 2]) << 16 | uint32_t(ram[a + 3]) << 24;
         };
         if (ms.scene_mode) scene_mode = peek(ms.scene_mode);
-        scene_req = peek(ms.scene_req);
+        if (ms.scene_req) scene_req = peek(ms.scene_req);
     }
     personarm::GpuDisplayArea disp{};
     uint32_t disp_off = 2;
@@ -1108,7 +1110,7 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
             const uint32_t m = engine.Read(ms.scene_mode, 4);
             if (m != scene_mode) { std::cout << stamp() << "scene mode " << hex(scene_mode) << " -> " << hex(m) << "\n"; scene_mode = m; }
         }
-        const uint32_t rq = engine.Read(ms.scene_req, 4);
+        const uint32_t rq = ms.scene_req ? engine.Read(ms.scene_req, 4) : scene_req;
         if (rq != scene_req) {
             std::cout << stamp() << "scene request id " << hex(scene_req) << " -> " << hex(rq)
                       << " entry=" << hex(engine.Read(ms.scene_req + 4, 4)) << "\n";
@@ -1160,7 +1162,7 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
         // request byte that makes the field ask the scene loop for its map-change overlay. Only from the
         // F0042 field (scene mode 1): the request byte lives in that overlay's data.
         if (opt.warp_area >= 0 && !warped && engine.GetFrameCount() >= opt.warp_at &&
-            (engine.Read(ms.scene_mode, 4) & ~0x1000u) == 1) {
+            ms.scene_mode && (engine.Read(ms.scene_mode, 4) & ~0x1000u) == 1) {
             warped = true;
             if (!wa.request) {
                 std::cerr << "[BOOT] --warp-map: no warp addresses for this disc\n";

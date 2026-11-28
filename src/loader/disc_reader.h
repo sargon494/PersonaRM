@@ -101,6 +101,10 @@ public:
     /// ("SLUS_011.58", "SLUS-01158" and "slus01158" are all accepted).
     static Persona2DiscInfo IdentifyPersona2(const std::string& boot_exe_or_product_id);
 
+    /// "SLPS-02100" for Persona 2: Innocent Sin (Japan), the second game PersonaRM boots; "" otherwise.
+    /// Kept apart from IdentifyPersona2: everything keyed on an EP serial must not apply to it.
+    static std::string IdentifyInnocentSin(const std::string& boot_exe_or_product_id);
+
     /// Boot executable names (SYSTEM.CNF form) of every known Persona 2 EP disc.
     static std::vector<std::string> KnownPersona2BootExecutables();
 

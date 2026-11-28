@@ -535,6 +535,10 @@ Persona2DiscInfo DiscReader::IdentifyPersona2(const std::string& boot_exe_or_pro
     return info;
 }
 
+std::string DiscReader::IdentifyInnocentSin(const std::string& boot_exe_or_product_id) {
+    return NormalizeSerial(boot_exe_or_product_id) == "SLPS02100" ? "SLPS-02100" : "";
+}
+
 std::vector<std::string> DiscReader::KnownPersona2BootExecutables() {
     std::vector<std::string> names;
     for (const auto& entry : kPersona2Discs) {

@@ -878,6 +878,9 @@ int main() {
         assert(!DiscReader::IdentifyPersona2("SLPS_027.71").recognized);
         assert(!DiscReader::IdentifyPersona2("").recognized);
         assert(DiscReader::KnownPersona2BootExecutables().size() == 9);
+        assert(DiscReader::IdentifyInnocentSin("SLPS_021.00;1") == "SLPS-02100");
+        assert(!DiscReader::IdentifyPersona2("SLPS_021.00").recognized);  // never an EP disc
+        assert(DiscReader::IdentifyInnocentSin("SLPS_027.85").empty());
         std::cout << "  ✓ Persona 2 disc identification tests passed.\n";
     }
 
