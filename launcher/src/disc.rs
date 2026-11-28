@@ -1,4 +1,4 @@
-//! Disc identification: reads the data track of a .cue / .bin / .iso (ISO 9660 primary volume descriptor,
+//! Disc identification: reads the data track of a .cue / .bin / .iso / .chd (ISO 9660 primary volume descriptor,
 //! SYSTEM.CNF, BOOT line) to get the serial, checks the dump is complete and finds discs on disk.
 //! Only a handful of sectors are read; nothing hashes a whole disc. No UI code, all unit-testable.
 
@@ -116,10 +116,71 @@ fn is_cue(p: &Path) -> bool {
 /// (sector size, user-data offset inside a sector): plain ISO, raw Mode 2 Form 1, raw Mode 1 - same order as the game.
 const LAYOUTS: [(u64, u64); 3] = [(2048, 0), (2352, 24), (2352, 16)];
 
-fn read_sector(f: &mut std::fs::File, start: u64, (ss, off): (u64, u64), lba: u64) -> std::io::Result<[u8; 2048]> {
+/// An image read by byte position: a plain file, or a CHD (MAME compressed CD) seen as one image of
+/// raw 2352-byte frames, the data track first (how PS1 CHDs are made).
+enum Img {
+    File(std::fs::File),
+    Chd { chd: chd::Chd<std::fs::File>, cmp: Vec<u8>, hunk: Vec<u8>, at: Option<u32>, unit: u64, per_hunk: u64 },
+}
+
+impl Img {
+    fn open(path: &Path) -> std::io::Result<Img> {
+        let f = std::fs::File::open(path)?;
+        if !is_chd(path) {
+            return Ok(Img::File(f));
+        }
+        let chd = chd::Chd::open(f, None).map_err(|e| std::io::Error::other(format!("not a CHD image: {e}")))?;
+        let (unit, hunk) = (chd.header().unit_bytes() as u64, chd.header().hunk_size() as u64);
+        if unit < 2352 || hunk % unit != 0 {
+            return Err(std::io::Error::other("not a CD image (CHD)"));
+        }
+        let buf = chd.get_hunksized_buffer();
+        Ok(Img::Chd { chd, cmp: vec![], hunk: buf, at: None, unit, per_hunk: hunk / unit })
+    }
+
+    fn read_at(&mut self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        let (chd, cmp, hunk, at, unit, per_hunk) = match self {
+            Img::File(f) => {
+                f.seek(SeekFrom::Start(pos))?;
+                return f.read_exact(buf);
+            }
+            Img::Chd { chd, cmp, hunk, at, unit, per_hunk } => (chd, cmp, hunk, at, *unit, *per_hunk),
+        };
+        let mut done = 0;
+        while done < buf.len() {
+            let p = pos + done as u64;
+            let (frame, inside) = (p / 2352, (p % 2352) as usize);
+            let h = u32::try_from(frame / per_hunk).map_err(std::io::Error::other)?;
+            if *at != Some(h) {
+                *at = None;
+                let read = chd.hunk(h).and_then(|mut x| x.read_hunk_in(cmp, hunk));
+                read.map_err(|e| std::io::Error::new(std::io::ErrorKind::UnexpectedEof, e.to_string()))?;
+                *at = Some(h);
+            }
+            let o = ((frame % per_hunk) * unit) as usize + inside;
+            let k = (buf.len() - done).min(2352 - inside);
+            buf[done..done + k].copy_from_slice(&hunk[o..o + k]);
+            done += k;
+        }
+        Ok(())
+    }
+
+    /// Whole sectors of `ss` bytes in the image (CHD: frames).
+    fn sectors(&self, ss: u64) -> u64 {
+        match self {
+            Img::File(f) => f.metadata().map_or(0, |m| m.len()) / ss,
+            Img::Chd { chd, .. } => chd.header().unit_count(),
+        }
+    }
+}
+
+fn is_chd(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("chd"))
+}
+
+fn read_sector(f: &mut Img, start: u64, (ss, off): (u64, u64), lba: u64) -> std::io::Result<[u8; 2048]> {
     let mut b = [0u8; 2048];
-    f.seek(SeekFrom::Start((start + lba) * ss + off))?;
-    f.read_exact(&mut b)?;
+    f.read_at((start + lba) * ss + off, &mut b)?;
     Ok(b)
 }
 
@@ -142,7 +203,7 @@ fn serial_from_cnf(cnf: &str) -> Result<String, String> {
 }
 
 /// Reads the serial of the ISO 9660 volume starting at sector `start` of `f`; also the volume size in sectors.
-fn read_serial(f: &mut std::fs::File, start: u64) -> Result<(String, u64), String> {
+fn read_serial(f: &mut Img, start: u64) -> Result<(String, u64), String> {
     let layout = LAYOUTS
         .into_iter()
         .find(|&l| read_sector(f, start, l, 16).is_ok_and(|b| &b[1..6] == b"CD001"))
@@ -174,11 +235,11 @@ fn read_serial(f: &mut std::fs::File, start: u64) -> Result<(String, u64), Strin
 }
 
 /// Sector size of the layout that works for `f` (for the whole-sectors check).
-fn sector_size(f: &mut std::fs::File, start: u64) -> u64 {
+fn sector_size(f: &mut Img, start: u64) -> u64 {
     LAYOUTS.into_iter().find(|&l| read_sector(f, start, l, 16).is_ok_and(|b| &b[1..6] == b"CD001")).map_or(2352, |l| l.0)
 }
 
-/// Identify the disc behind a .cue, .bin or .iso. `Err` = not usable at all (missing file, not a PS1 disc).
+/// Identify the disc behind a .cue, .bin, .iso or .chd. `Err` = not usable at all (missing file, not a PS1 disc).
 pub fn identify(path: &Path) -> Result<Disc, String> {
     let name = |p: &Path| p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
     // (file with the data track, its start sector, every file that must exist)
@@ -195,10 +256,11 @@ pub fn identify(path: &Path) -> Result<Disc, String> {
         }
         (path.to_path_buf(), 0, (vec![path.to_path_buf()], vec![]))
     };
-    let mut f = std::fs::File::open(&data).map_err(|e| format!("Cannot open {} ({e})", name(&data)))?;
+    let mut f = Img::open(&data).map_err(|e| format!("Cannot open {} ({e})", name(&data)))?;
     let ss = sector_size(&mut f, start);
     let mut problem = None;
-    for (i, file) in all.0.iter().enumerate() {
+    // A CHD checks its own hunks; its size says nothing about whole sectors.
+    for (i, file) in all.0.iter().enumerate().filter(|_| !is_chd(&data)) {
         let len = std::fs::metadata(file).map_or(0, |m| m.len());
         let sectors = len / ss;
         if len % ss != 0 && problem.is_none() {
@@ -213,7 +275,7 @@ pub fn identify(path: &Path) -> Result<Disc, String> {
         Ok(x) => x,
         Err(e) => return Err(problem.map_or(e, |p| format!("Disc image incomplete ({p})"))),
     };
-    let avail = (f.metadata().map_or(0, |m| m.len()) / ss).saturating_sub(start);
+    let avail = f.sectors(ss).saturating_sub(start);
     if vol > avail && problem.is_none() {
         problem = Some(format!("{} has {avail} of {vol} sectors", name(&data)));
     }
@@ -308,7 +370,7 @@ pub fn default_roots(extra: &[String]) -> Vec<PathBuf> {
     v
 }
 
-/// .cue / .iso files under `roots`, `depth` folders deep, giving up after `limit` time.
+/// .cue / .iso / .chd files under `roots`, `depth` folders deep, giving up after `limit` time.
 pub fn find_images(roots: &[PathBuf], depth: u32, deadline: std::time::Instant) -> Vec<PathBuf> {
     let mut out = vec![];
     let mut todo: Vec<(PathBuf, u32)> = roots.iter().map(|r| (r.clone(), 0)).collect();
@@ -324,7 +386,7 @@ pub fn find_images(roots: &[PathBuf], depth: u32, deadline: std::time::Instant) 
                 if d < depth && !skip_dir(&name) {
                     todo.push((p, d + 1));
                 }
-            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("cue") || x.eq_ignore_ascii_case("iso")) {
+            } else if p.extension().is_some_and(|x| ["cue", "iso", "chd"].iter().any(|e| x.eq_ignore_ascii_case(e))) {
                 out.push(p);
             }
         }
@@ -421,6 +483,52 @@ mod tests {
         let c = cue(&dir, &to_raw(&iso));
         assert_eq!(identify(&c), Ok(want.clone()));
         assert_eq!(identify(&dir.join("d.bin")), Ok(want));
+    }
+
+    /// Uncompressed CHD v5 of raw 2352-byte sectors (2448-byte frames, 4 per hunk, one CHT2 track).
+    fn to_chd(raw: &[u8]) -> Vec<u8> {
+        let frames = raw.len() / RAW;
+        let (unit, hunk) = (2448usize, 4 * 2448usize);
+        let hunks = frames.div_ceil(4);
+        let mut f = vec![0u8; hunk * (1 + hunks)];
+        let be = |f: &mut Vec<u8>, at: usize, x: u64, n: usize| (0..n).for_each(|i| f[at + i] = (x >> (8 * (n - 1 - i))) as u8);
+        f[..8].copy_from_slice(b"MComprHD");
+        be(&mut f, 8, 124, 4);
+        be(&mut f, 12, 5, 4);
+        be(&mut f, 32, (hunk * hunks) as u64, 8);
+        be(&mut f, 40, 124, 8);
+        be(&mut f, 48, (124 + 4 * hunks) as u64, 8);
+        be(&mut f, 56, hunk as u64, 4);
+        be(&mut f, 60, unit as u64, 4);
+        (0..hunks).for_each(|h| be(&mut f, 124 + 4 * h, 1 + h as u64, 4));
+        let meta = format!("TRACK:1 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:{frames} PREGAP:0 PGTYPE:MODE1 PGSUB:RW POSTGAP:0\0");
+        let at = 124 + 4 * hunks;
+        f[at..at + 4].copy_from_slice(b"CHT2");
+        be(&mut f, at + 5, meta.len() as u64, 3);
+        f[at + 16..at + 16 + meta.len()].copy_from_slice(meta.as_bytes());
+        for (s, sec) in raw.chunks(RAW).enumerate() {
+            f[hunk + s * unit..hunk + s * unit + RAW].copy_from_slice(sec);
+        }
+        f
+    }
+
+    #[test]
+    fn chd_image() {
+        let dir = tmp("chd");
+        std::fs::write(dir.join("is.chd"), to_chd(&to_raw(&make_iso("cdrom:\\SLPS_021.00;1", 24)))).unwrap();
+        assert_eq!(identify(&dir.join("is.chd")), Ok(Disc { serial: "SLPS-02100".into(), problem: None }));
+        std::fs::write(dir.join("bad.chd"), b"MComprHD not really").unwrap();
+        assert!(identify(&dir.join("bad.chd")).unwrap_err().starts_with("Cannot open bad.chd"));
+        let imgs = find_images(&[dir.clone()], 0, std::time::Instant::now() + std::time::Duration::from_secs(5));
+        assert_eq!(imgs.len(), 2);
+    }
+
+    /// PRM_TEST_CHD=<your Innocent Sin .chd> cargo test: a real (compressed) CHD; skipped without it.
+    #[test]
+    fn real_chd() {
+        if let Some(p) = std::env::var_os("PRM_TEST_CHD") {
+            assert_eq!(identify(Path::new(&p)), Ok(Disc { serial: "SLPS-02100".into(), problem: None }));
+        }
     }
 
     #[test]

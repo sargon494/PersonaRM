@@ -262,7 +262,7 @@ impl App {
         let lang = self.settings.language.clone();
         let Some(cue) = disc_for(g, &lang) else {
             let name = if lang == "ja" { "Japanese" } else { "English" };
-            self.error = Some(format!("Set the {name} disc (.cue) first."));
+            self.error = Some(format!("Set the {name} disc (.cue / .chd) first."));
             self.go(ctx, Page::Game);
             return;
         };
@@ -855,7 +855,7 @@ impl App {
         }
         area.show(ui, |ui| {
             heading(ui, "DISCS");
-            hint(ui, &format!("Pick the .cue of your own {name} disc image (Japanese and/or US release). The Language option below chooses which disc boots."));
+            hint(ui, &format!("Pick the .cue or .chd of your own {name} disc image (Japanese and/or US release). The Language option below chooses which disc boots."));
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 find = ui.add_enabled(!scanning, egui::Button::new(caps("Find my discs", 15.0))).clicked();
@@ -884,7 +884,7 @@ impl App {
                 for (code, label) in [("ja", "Japanese disc"), ("en", "English disc")] {
                     grid_row(ui, label, |ui| {
                         let mut p = g.discs.get(code).cloned().unwrap_or_default();
-                        let pick = || rfd::FileDialog::new().add_filter("Disc image", &["cue", "iso"]).pick_file();
+                        let pick = || rfd::FileDialog::new().add_filter("Disc image", &["cue", "chd", "iso"]).pick_file();
                         let v = (path_state(&p, false) == PathState::Found).then(|| {
                             let r = disc::identify_cached(cache, std::path::Path::new(p.trim().trim_matches('"')));
                             disc::verdict(g, code, &r)
