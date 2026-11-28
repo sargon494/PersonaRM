@@ -103,7 +103,7 @@ std::vector<std::string> Launcher::ScanForGameBinaries(const std::string& search
             if (entry.is_regular_file()) {
                 std::string ext = entry.path().extension().string();
                 for (auto& c : ext) c = static_cast<char>(std::tolower(c));
-                if (ext == ".iso" || ext == ".bin" || ext == ".cue" || ext == ".elf" || ext == ".img") {
+                if (ext == ".iso" || ext == ".bin" || ext == ".cue" || ext == ".chd" || ext == ".elf" || ext == ".img") {
                     found.push_back(entry.path().string());
                 }
             }
@@ -162,7 +162,7 @@ int Launcher::LaunchGame() {
             std::cout << "Found candidate: " << candidates[0] << "\n";
             VerifyGameCopy(candidates[0]);
         } else {
-            std::cout << "Place your legitimate copy of Persona 2 (.iso/.bin/.cue) in the game directory.\n";
+            std::cout << "Place your legitimate copy of Persona 2 (.iso/.bin/.cue/.chd) in the game directory.\n";
             std::cout << "Running runtime in self-test / preview mode...\n";
         }
     } else {

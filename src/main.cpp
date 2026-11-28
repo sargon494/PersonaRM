@@ -69,7 +69,7 @@ static void PrintUsage(const char* prog) {
               << "  --swap-disc <1|2>  Switch active disc target\n"
               << "  --verify-disc <f>  Inspect and display technical details of any disc image\n"
               << "  --trace-out <file> Write a PRMTRACE v1 execution trace (docs/TRACE_FORMAT.md)\n"
-              << "  --boot <disc.cue>  Headless boot harness: run the disc's BOOT EXE with the HLE BIOS and\n"
+              << "  --boot <disc>      Headless boot harness: run the disc's BOOT EXE with the HLE BIOS and\n"
               << "                     log milestones (main, scene loop, load_file_by_id/cd_read_start, overlay\n"
               << "                     entries, scene changes, GP1 display mode, first polygon / image, SPU\n"
               << "                     key-on, unimplemented BIOS calls) for --max-frames N (default 600).\n"
@@ -101,7 +101,7 @@ static void PrintUsage(const char* prog) {
               << "                                            JP or US, from a field; docs/MAP_TOUR.md); --warp-at <N> not before frame N\n"
               << "                     --poke-at <N> <addr>=<value>[:<bytes>]  write RAM after frame N (hex)\n"
               << "  --config           Open interactive settings menu\n"
-              << "  --scan [dir]       Scan directory for legal game disc images (.iso/.bin/.cue)\n"
+              << "  --scan [dir]       Scan directory for legal game disc images (.iso/.bin/.cue/.chd)\n"
               << "  --diagnostics      Run full diagnostic suite\n"
               << "  --version          Show launcher version\n"
               << "  --help             Show this help information\n\n"
@@ -1292,7 +1292,7 @@ int main(int argc, char* argv[]) {
             }
             if (std::strcmp(argv[i], "--boot") == 0) {
                 if (i + 1 >= argc) {
-                    std::cerr << "--boot needs a disc image (.cue/.bin/.iso)\n";
+                    std::cerr << "--boot needs a disc image (.cue/.bin/.iso/.chd)\n";
                     return EXIT_FAILURE;
                 }
                 std::string disc = argv[++i];
