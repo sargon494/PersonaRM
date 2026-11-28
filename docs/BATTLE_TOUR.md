@@ -1,0 +1,94 @@
+# Battle and menu tour: battles and menus without playing
+
+The map tour (docs/MAP_TOUR.md) visits every field area. The battle tour does the same for battles and
+the main menu: from one save state in the F0042 field it starts each event battle the way a field event
+does, plays a fixed sequence of turns, opens each main-menu screen with scripted input, and checks every
+case automatically. No game data is in this document or in the repository: only addresses and how to run
+the tour. Screenshots, states and logs stay in a folder outside the repo.
+
+## How the game starts a battle (JP disc 1, SLPS-02785)
+
+Game state block at `0x8007D1E8` (US `0x8007E908`, +0x1720 like the other resident words).
+
+| What | JP | US | Confidence | Evidence |
+|---|---|---|---|---|
+| Event battle id (u8, state +0x1109) | `0x8007E2F1` | `0x8007FA11` | HIGH | stored by the F0042 event function `0x800BE754` (US `0x800C2774`): `sb a0,0x1109`, with the two writes below. The battle overlay (F0789 at `0x800AB000`) reads it: `0x800ADB48` takes the event battle table when it is non-zero and the random formation otherwise; `0x800AD320` checks `id - 1 < 63`. `--warp-battle N` reaches the battle for every N in 1..63 on JP and US; ids 64..255 load the overlay and stay on the white transition frame |
+| Scene mode (u32, state +0x10B0) | `0x8007E298` | `0x8007F9B8` | CONFIRMED | 0x1002 = battle (scene table entry 2, F0789); the same event function writes it, and so does the F0736 dungeon field on a random encounter (`0x800ABAEC`) |
+| Field request byte | `0x800DE798` | `0x800E2F90` | HIGH | value 6 = case 6 of the F0042 per-frame switch (`0x800BECA0`): scene request `0x2E` (F0046, the battle transition) with entry `0x80093004` (US `0x80097004`); the event function stores 6 |
+| Battle end | scene request `0x31A` (F0794, results) entry `0x8009328C` | | HIGH | seen in the harness log after every won, lost or fled battle; the scene mode goes back to the field's |
+
+Random encounters (dungeons, F0736) take another path, documented here for later work:
+
+| What | JP | Confidence | Evidence |
+|---|---|---|---|
+| Formation (u8, +0x1108) | `0x8007E2F0` | MED | row of the formation table `0x8006EFC0` (12 bytes: 5 halfwords, bits 14-15 = enemy slot 1..3, then a word); read by the battle overlay `0x800BAF54` |
+| Enemy kinds (5 x u8, +0x110A) | `0x8007E2F2` | MED | copied from the group table `0x8006ECC0` (3 bytes per group) by `0x80017CFC` |
+| Encounter roll | `0x80017A04` | HIGH | (docs/SETTINGS.md, encounter_rate) zone `+0x1100` -> encounter set (`0x80017B38`, zone rows at `0x8006F9BC`) -> group and formation (`0x80017CFC`, sets at `0x8006FDBC`: 8 rows of chance, group, 6 formations). In the school 3F the first two battles are group 1 and group 3, formation 6 |
+| Forced encounter (F0736 data, u8) | `0x800CABB8` = 2 | MED | the F0736 encounter step skips the roll and starts the battle with what `+0x1108..+0x110E` hold (`0x800ABAB4`) |
+
+A random group can be fought by hand from a dungeon state (`--poke-at` formation, kinds, then `0x800CABB8=2:1`),
+but only groups of that dungeon: the dungeon loads its own demons, and a group from elsewhere ends in address
+errors (group 100 in the school: `unhandled CPU exception code 4`). For that reason the tour uses event
+battles, which bring their own demons and arena from any F0042 field. Group ids found in the tables: 1..214
+with gaps; the US random-encounter addresses are not located.
+
+## Harness option
+
+```
+personarm --boot <disc1.cue> --load-state <F0042 field.state> --warp-battle <1..63> [--warp-at <N>] ...   (JP or US)
+```
+
+At the first frame from `--warp-at` with the scene mode 1 (F0042 field) it writes the battle id, scene mode
+0x1002 and request byte 6, the three writes of the event function. The log shows `warp battle N`, F0046, the
+battle overlay read into `0x800AB000` (US `0x800AF000`), and at the end F0794 and the field again.
+
+## Tour
+
+The JP state of the map tour works (`office_wt.state`: the Kismet office after the opening, docs/MAP_TOUR.md).
+Build the native code for this build first (`personarm_native <disc1.cue>`): the tour runs every case twice.
+
+```
+python tools/battle_tour/battle_tour.py --exe build/Release/Release/personarm.exe --disc <disc1.cue> \
+    --state <out>/office_wt.state --out <out>/battle_tour --battles 1-63 --menus all --jobs 8 \
+    --sdl build/Release/Release/personarm_sdl.exe
+```
+
+Each case runs the headless harness from the state, interpreted and with `--recomp`, frames every 30:
+
+- battle N: `--warp-battle N`, 1800 frames; circle every 60 frames from +300 (行動: one turn of each
+  member's default action; it also advances dialogue and the results), then down x4 and circle (逃走) at +1640;
+- menu: square (main menu), the cursor to the entry, circle, circle again on its first item, then cross x4,
+  1300 frames. Entries: magic, items, status (個人データ), cards (カードリスト), analyze, config, load, save.
+  No memory card is inserted, so load and save stop at the "no card" message.
+
+`<out>/index.html` has one row per case (three interpreter frames, the GPU shot and crops, flags) and
+`summary.md` the flags. `python tools/battle_tour/battle_tour.py --self-test` checks the checker.
+
+| Flag | Meaning |
+|---|---|
+| HIGH no warp / battle not reached | no `warp battle` line, or no battle overlay load after it |
+| HIGH menu did not open | the frame 500 after the state looks like the first one (mean luma difference < 10) |
+| HIGH emulator exception | `unhandled CPU exception` in the log (count and the first EPC) |
+| HIGH hang / crash / engine stopped / BIOS unimplemented | the harness did not run to the end |
+| HIGH black / stuck frame | every frame black after +100, or no frame changed from +300 to the end with input pressed |
+| HIGH native RAM / frames differ | `--recomp` run against the interpreter: RAM hash at the end and every dumped frame |
+| GPU flags | as in the map tour (docs/MAP_TOUR.md, player-config pass): `personarm_sdl` from a state at +450 (battle: the command menu, circle at +30 starts a turn) or +560 (menu: down then up), GPU 4x 120 Hz against software 4x, 90 frames |
+
+The 2 MB RAM images and the native run's frames are deleted once compared; the GPU presents too (`--keep-presents`).
+
+Limits: the office state has Maya alone and an early story point. Magic, status, cards and analyze answer
+"現在は選択できません" there, so those four cases only check the main menu itself; a later state covers them.
+Battles are fought with that party whatever the story expects. Run the tour alone on the machine: two heavy
+runs at once once made eight cases exit with code 1 and truncated logs, and they passed when run again.
+
+## Results (2026-11-28, office state, 63 event battles + 8 menu cases per disc)
+
+| Cases | Disc | Mode | What it looks like |
+|---|---|---|---|
+| b002, b005, b006, b008-b011, b014, b015, b021, b036-b039 (HIGH), b034, b035 (MED) | JP | GPU 4x, interp 120 | one interpolated present (about 80 frames after the GPU pass start, when the battle camera starts to move after the turn starts) shows the arena floor at another angle and lighting (grid lines, lost vignette), then the next exact present is right again: a one-present floor pop on each camera move |
+| b040-b044, b046-b052, b054 | JP and US | interpreter and native alike | address-error exceptions (`code 4` at `0x800132B4` / `0x80013044` JP, `0x80013138` / `0x80012EC8` US) from the battle intro on; the party is not drawn and the battle does not go on. Probably the event expects party members the office state does not have; to be checked on a reference emulator or from a later state |
+| b063 | JP and US | both | address errors from the intro (`0x80012494` JP); the last id the overlay accepts, probably unused |
+| b045, b062 | US only | both | `code 5` (store address error) at EPC `0x3F800048` / `0x1F800048`: a jump outside RAM. Both pass on JP |
+
+Native code matches the interpreter (RAM at the end and every dumped frame) in every case on both discs.
+No menu case is flagged.
