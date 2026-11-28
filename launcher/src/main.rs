@@ -260,7 +260,7 @@ impl App {
             return;
         };
         let lang = self.settings.language.clone();
-        let Some(cue) = disc_for(g, &lang) else {
+        let Some(cue) = disc_to_boot(g, &lang) else {
             let name = if lang == "ja" { "Japanese" } else { "English" };
             self.error = Some(format!("Set the {name} disc (.cue / .chd) first."));
             self.go(ctx, Page::Game);
@@ -855,7 +855,12 @@ impl App {
         }
         area.show(ui, |ui| {
             heading(ui, "DISCS");
-            hint(ui, &format!("Pick the .cue or .chd of your own {name} disc image (Japanese and/or US release). The Language option below chooses which disc boots."));
+            let slots = game_slots(g);
+            hint(ui, &if slots.len() > 1 {
+                format!("Pick the .cue or .chd of your own {name} disc image (Japanese and/or US release). The Language option below chooses which disc boots.")
+            } else {
+                format!("Pick the .cue or .chd of your own {name} disc image (Japanese release).")
+            });
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 find = ui.add_enabled(!scanning, egui::Button::new(caps("Find my discs", 15.0))).clicked();
@@ -881,7 +886,7 @@ impl App {
             }
             ui.add_space(2.0);
             grid("discs").show(ui, |ui| {
-                for (code, label) in [("ja", "Japanese disc"), ("en", "English disc")] {
+                for (code, label) in [("ja", "Japanese disc"), ("en", "English disc")].into_iter().filter(|(c, _)| slots.contains(c)) {
                     grid_row(ui, label, |ui| {
                         let mut p = g.discs.get(code).cloned().unwrap_or_default();
                         let pick = || rfd::FileDialog::new().add_filter("Disc image", &["cue", "chd", "iso"]).pick_file();

@@ -118,9 +118,27 @@ impl Default for LauncherConfig {
                 cover: String::new(),
                 exe: String::new(),
                 args: Vec::new(),
+            }, Game {
+                name: "Persona 2: Innocent Sin".into(),
+                serials: vec!["SLPS-02100".into()],
+                discs: BTreeMap::new(),
+                platform: default_platform(),
+                cover: String::new(),
+                exe: String::new(),
+                args: Vec::new(),
             }],
         }
     }
+}
+
+/// Adds the built-in games a saved launcher.json does not list yet (it was written by an older launcher).
+fn add_new_games(mut c: LauncherConfig) -> LauncherConfig {
+    for d in LauncherConfig::default().games {
+        if !c.games.iter().any(|g| g.serials.iter().any(|s| d.serials.contains(s))) {
+            c.games.push(d);
+        }
+    }
+    c
 }
 
 /// Host actions (`input.hotkeys` = keyboard chord, `input.gamepad_hotkeys` = button held with the hotkey button):
@@ -446,6 +464,18 @@ pub fn disc_for<'a>(g: &'a Game, language: &str) -> Option<&'a str> {
     g.discs.get(language).map(|p| p.trim().trim_matches('"')).filter(|p| !p.is_empty())
 }
 
+/// Language slots ("ja", "en") the game was released in, from its serials.
+pub fn game_slots(g: &Game) -> Vec<&'static str> {
+    ["ja", "en"].into_iter().filter(|s| g.serials.iter().any(|x| crate::disc::Region::of(x).slot() == Some(*s))).collect()
+}
+
+/// Disc to boot: the selected language's, or, for a game never released in that language
+/// (Innocent Sin is Japanese only), the disc of the language it has.
+pub fn disc_to_boot<'a>(g: &'a Game, language: &str) -> Option<&'a str> {
+    let slots = game_slots(g);
+    disc_for(g, language).or_else(|| if slots.contains(&language) { None } else { slots.iter().find_map(|s| disc_for(g, s)) })
+}
+
 // ── paths ──
 
 /// Per-user data root, same one the game uses (`%APPDATA%` on Windows).
@@ -512,7 +542,7 @@ pub fn parse_native_line(line: &str) -> Option<NativeLine> {
 pub(crate) fn strip_bom(t: &str) -> &str { t.strip_prefix('\u{feff}').unwrap_or(t) }
 
 pub fn load_launcher()-> LauncherConfig {
-    std::fs::read_to_string(launcher_json()).ok().and_then(|t| serde_json::from_str(strip_bom(&t)).ok()).unwrap_or_default()
+    add_new_games(std::fs::read_to_string(launcher_json()).ok().and_then(|t| serde_json::from_str(strip_bom(&t)).ok()).unwrap_or_default())
 }
 
 pub(crate) fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
@@ -765,5 +795,21 @@ mod tests {
         assert_eq!(disc_for(&g, "en"), None);
         g.discs.insert("en".into(), "\"b.cue\"".into());
         assert_eq!(disc_for(&g, "en"), Some("b.cue"));
+        // EP has both languages: no fallback to the other disc
+        g.discs.remove("en");
+        assert_eq!((game_slots(&g), disc_to_boot(&g, "en")), (vec!["ja", "en"], None));
+        // Innocent Sin is Japanese only: it boots its Japanese disc whatever the language
+        let mut is = LauncherConfig::default().games.remove(1);
+        assert_eq!((is.name.as_str(), game_slots(&is)), ("Persona 2: Innocent Sin", vec!["ja"]));
+        is.discs.insert("ja".into(), "is.chd".into());
+        assert_eq!((disc_to_boot(&is, "en"), disc_to_boot(&is, "ja")), (Some("is.chd"), Some("is.chd")));
+    }
+
+    #[test]
+    fn older_config_gets_new_games() {
+        let old: LauncherConfig = serde_json::from_str(r#"{"games":[{"name":"P2","serials":["SLPS-02785"],"discs":{"ja":"a.cue"}}]}"#).unwrap();
+        let c = add_new_games(old);
+        assert_eq!(c.games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["P2", "Persona 2: Innocent Sin"]);
+        assert_eq!(add_new_games(c.clone()), c);
     }
 }
