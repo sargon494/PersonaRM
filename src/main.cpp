@@ -99,6 +99,8 @@ static void PrintUsage(const char* prog) {
               << "                                            of power-on; the run continues to --max-frames\n"
               << "                     --warp-map <area>[:<entry>]  map change to a field area, like a door (disc 1,\n"
               << "                                            JP or US, from a field; docs/MAP_TOUR.md); --warp-at <N> not before frame N\n"
+              << "                     --warp-battle <id>     event battle 1..255, as a field event starts one (disc 1,\n"
+              << "                                            JP or US, from a field; docs/BATTLE_TOUR.md); --warp-at as above\n"
               << "                     --poke-at <N> <addr>=<value>[:<bytes>]  write RAM after frame N (hex)\n"
               << "  --config           Open interactive settings menu\n"
               << "  --scan [dir]       Scan directory for legal game disc images (.iso/.bin/.cue)\n"
@@ -838,6 +840,7 @@ struct BootOptions {
     std::vector<Poke> pokes;         // --poke-at: RAM writes after a frame (docs/MAP_TOUR.md)
     int32_t warp_area = -1, warp_entry = -1;  // --warp-map <area>[:<entry>] (docs/MAP_TOUR.md)
     uint64_t warp_at = 0;            // --warp-at <frame>: earliest warp frame (0 = first frame run)
+    int32_t warp_battle = -1;        // --warp-battle <id>: event battle id 1..255 (docs/BATTLE_TOUR.md)
 };
 
 // --warp-map <area>[:<entry>]: decimal or 0x-hex field bank (area) id, optional entry word.
@@ -1001,11 +1004,12 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
         ? BootMilestones{0x80024A14, 0x80023844, 0x80027584, 0x80027500, 0x8007F9B8, 0x8007F9CC}
         : BootMilestones{0x80024760, 0x80023590, 0x800272D0, 0x8002724C, 0x8007E298, 0x8007E2AC};
     // Map change (docs/MAP_TOUR.md): field bank (area) word, entry word, F0042 field request byte.
-    struct WarpAddrs { uint32_t area, entry, request; };
-    const WarpAddrs wa = disc.product_id == "SLPS-02785" ? WarpAddrs{0x8007E33E, 0x8007E340, 0x800DE798}
-                       : disc.product_id == "SLUS-01158" ? WarpAddrs{0x8007FA5E, 0x8007FA60, 0x800E2F90}
-                                                         : WarpAddrs{0, 0, 0};
-    bool warped = false;
+    // Event battle (docs/BATTLE_TOUR.md): battle id byte (game state +0x1109); scene mode and request byte as above.
+    struct WarpAddrs { uint32_t area, entry, request, battle; };
+    const WarpAddrs wa = disc.product_id == "SLPS-02785" ? WarpAddrs{0x8007E33E, 0x8007E340, 0x800DE798, 0x8007E2F1}
+                       : disc.product_id == "SLUS-01158" ? WarpAddrs{0x8007FA5E, 0x8007FA60, 0x800E2F90, 0x8007FA11}
+                                                         : WarpAddrs{0, 0, 0, 0};
+    bool warped = false, battle_warped = false;
     auto hex = [](uint32_t v) { char b[16]; std::snprintf(b, sizeof b, "0x%08X", v); return std::string(b); };
     auto stamp = [&]() {
         return "[BOOT f=" + std::to_string(engine.GetFrameCount()) + " cyc=" +
@@ -1172,6 +1176,20 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
                           << (opt.warp_entry >= 0 ? std::to_string(opt.warp_entry) : std::string("kept")) << "\n";
             }
         }
+        // --warp-battle: what the F0042 event function 0x800BE754 (JP) does (docs/BATTLE_TOUR.md): battle id,
+        // scene mode 0x1002 (battle), request byte 6 (the field asks for F0046, the battle transition).
+        if (opt.warp_battle > 0 && !battle_warped && engine.GetFrameCount() >= opt.warp_at &&
+            (engine.Read(ms.scene_mode, 4) & ~0x1000u) == 1) {
+            battle_warped = true;
+            if (!wa.battle) {
+                std::cerr << "[BOOT] --warp-battle: no battle addresses for this disc\n";
+            } else {
+                engine.Write(wa.battle, static_cast<uint32_t>(opt.warp_battle), 1);
+                engine.Write(ms.scene_mode, 0x1002, 4);
+                engine.Write(wa.request, 6, 1);
+                std::cout << stamp() << "warp battle " << opt.warp_battle << "\n";
+            }
+        }
         for (const auto& p : opt.pokes)
             if (p.frame == engine.GetFrameCount()) {
                 engine.Write(p.addr, p.value, p.size);
@@ -1317,6 +1335,15 @@ int main(int argc, char* argv[]) {
                         std::cerr << "--warp-map needs <area>[:<entry>] (decimal or 0x hex, docs/MAP_TOUR.md)\n";
                         return EXIT_FAILURE;
                     }
+                    if (std::strcmp(argv[k], "--warp-battle") == 0) {
+                        char* end = nullptr;
+                        const unsigned long b = std::strtoul(argv[k + 1], &end, 0);
+                        if (end == argv[k + 1] || *end || b < 1 || b > 255) {
+                            std::cerr << "--warp-battle needs an event battle id 1..255 (docs/BATTLE_TOUR.md)\n";
+                            return EXIT_FAILURE;
+                        }
+                        opt.warp_battle = static_cast<int32_t>(b);
+                    }
                     if (std::strcmp(argv[k], "--warp-at") == 0) opt.warp_at = std::strtoull(argv[k + 1], nullptr, 10);
                     if (std::strcmp(argv[k], "--poke-at") == 0) {
                         BootOptions::Poke p{};
@@ -1373,7 +1400,7 @@ int main(int argc, char* argv[]) {
                 std::strcmp(argv[i], "--watch-pc") == 0 || std::strcmp(argv[i], "--recomp-quantum") == 0 ||
                 std::strcmp(argv[i], "--memcard1") == 0 || std::strcmp(argv[i], "--memcard2") == 0 ||
                 std::strcmp(argv[i], "--mods") == 0 || std::strcmp(argv[i], "--widescreen") == 0 || std::strcmp(argv[i], "--encounters") == 0 ||
-                std::strcmp(argv[i], "--warp-map") == 0 || std::strcmp(argv[i], "--warp-at") == 0 ||
+                std::strcmp(argv[i], "--warp-map") == 0 || std::strcmp(argv[i], "--warp-at") == 0 || std::strcmp(argv[i], "--warp-battle") == 0 ||
                 std::strcmp(argv[i], "--load-state") == 0) { ++i; continue; } // read by --boot
             if (std::strcmp(argv[i], "--save-state-at") == 0 || std::strcmp(argv[i], "--poke-at") == 0) { i += 2; continue; } // read by --boot
             if (std::strcmp(argv[i], "--launch") == 0) {
