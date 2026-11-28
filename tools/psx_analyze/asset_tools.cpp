@@ -143,10 +143,25 @@ static const DiscFileEntry* FindIso(const std::vector<DiscFileEntry>& files, uin
     return nullptr;
 }
 
-bool DiscFiles::Open(const std::string& disc) { return d_.Open(disc) && LoadFilepos(d_, fp_, files_); }
+bool DiscFiles::Open(const std::string& disc) {
+    if (!d_.Open(disc) || !LoadFilepos(d_, fp_, files_)) return false;
+    by_lba_ = d_.GetSectorSize() == 2352;
+    for (uint32_t i = 0; i < fp_.size() && by_lba_; ++i)
+        if ((fp_[i].lba || fp_[i].size) && FindIso(files_, i, fp_[i].lba)) by_lba_ = false;
+    return true;
+}
 
 bool DiscFiles::Read(uint32_t index, std::vector<uint8_t>& out) {
     if (index >= fp_.size() || (!fp_[index].lba && !fp_[index].size)) return false;
+    if (by_lba_) {
+        out.clear();
+        uint8_t s[2352];
+        for (uint32_t lba = fp_[index].lba; out.size() < fp_[index].size; ++lba) {
+            if (!d_.ReadRawSector(lba, s) || s[15] != 2 || (s[18] & 0x20)) return false;  // Mode 2 Form 1 only
+            out.insert(out.end(), s + 24, s + 24 + std::min<size_t>(2048, fp_[index].size - out.size()));
+        }
+        return true;
+    }
     const DiscFileEntry* iso = FindIso(files_, index, fp_[index].lba);
     if (!iso || iso->sector_lba != fp_[index].lba || IsExt(iso->name)) return false;
     return d_.ReadFile(iso->name, out);

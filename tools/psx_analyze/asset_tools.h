@@ -41,13 +41,16 @@ class DiscFiles {
 public:
     bool Open(const std::string& disc);
     size_t Count() const { return fp_.size(); }
-    /// False for empty entries, entries without a matching ISO record, and .EXT streams.
+    /// False for empty entries, entries without a matching ISO record, and .EXT streams. A disc whose
+    /// ISO lists none of its FILEPOS files (Persona 2 Innocent Sin) is read by LBA instead: Form 1
+    /// data sectors only (false at the first Form 2 / XA sector).
     bool Read(uint32_t index, std::vector<uint8_t>& out);
     DiscReader& Reader() { return d_; }
 private:
     DiscReader d_;
     std::vector<FileposEntry> fp_;
     std::vector<DiscFileEntry> files_;
+    bool by_lba_ = false;
 };
 
 /// Commands behind psx_analyze --filepos / --extract-file. Return a process exit code.
