@@ -80,7 +80,7 @@ as-is, unknown ones preserved) with a warning.
 | key | values | default | status |
 |---|---|---|---|
 | `pause_on_focus_loss` | bool | true | honoured: when the game window loses focus, emulation pauses and audio goes silent; both resume on focus. The window is never minimized and never steals focus |
-| `save_dir` | directory path | `""` | honoured: memory card directory. With a recognised disc and no explicit `memcard1`, slot 1 is `<save_dir>/<serial>-1.mcd` (created if missing). Slot 2 and explicit `game.<serial>.memcard1/2` are unaffected / win. Save states go to `<save_dir>/<serial>.state<N>` (settings directory when empty) |
+| `save_dir` | directory path | `""` | honoured: memory card directory. With a recognised disc and no explicit `memcard1`, slot 1 is the disc image's own card `<save_dir>/<serial>-<boot EXE hash>-1.mcd` (created if missing; the 16 hex digits also name the native code cache, so two images of one game, such as Innocent Sin Rev 1 and the fan-translated image, keep separate cards: a translated save does not load on Rev 1). A card from older builds, `<save_dir>/<serial>-1.mcd`, is copied to that name the first time (logged; the old file is kept, never moved or deleted), so existing saves carry over, and with two images of a game each gets its own copy. Slot 2 and explicit `game.<serial>.memcard1/2` are unaffected / win. Save states go to `<save_dir>/<serial>.state<N>` (settings directory when empty) |
 | `language` | string | `"ja"` | **reserved**: stored only, no effect yet |
 
 ### input

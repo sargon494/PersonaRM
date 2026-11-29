@@ -37,9 +37,11 @@ six menu items, the translated image an English one with two.
   every 600 to f14 400 (55.9 frames/s interpreted, 103.6 with TinyCC, headless `--boot`).
 - Launcher: a library entry next to EP, found by its serial (Find my discs, Browse). It has a Japanese disc
   field only, and boots that disc whatever the Language setting is.
-- Memory cards, per-game settings and save-state slot files use the serial `SLPS-02100` (`game.SLPS-02100`
-  in settings.json, `SLPS-02100.state<N>`), so both images share them (but see the cross-image card result
-  below). A save state records the image as `<serial>#<boot EXE hash>` (the hash that names
+- Per-game settings and save-state slot files use the serial `SLPS-02100` (`game.SLPS-02100` in
+  settings.json, `SLPS-02100.state<N>`), so both images share them. Default memory cards are per image:
+  `<save_dir>/SLPS-02100-a031cd51abc89649-1.mcd` (Rev 1) and `SLPS-02100-345e424d62828ac2-1.mcd`
+  (translated), because a translated save breaks Rev 1 (below); a card from older builds
+  (`SLPS-02100-1.mcd`) is copied to each image's name the first time (docs/SETTINGS.md, `save_dir`). A save state records the image as `<serial>#<boot EXE hash>` (the hash that names
   the native cache), so a state made on one image is refused on the other ("state is for another image of
   SLPS-02100"). States written before this (serial only) still load on any image of their serial, as
   older EP states do.
@@ -60,8 +62,10 @@ six menu items, the translated image an English one with two.
     fields); confirming the load gives 552 address errors (`code 4` at `0x8001A86C`, a GPU primitive-list
     walker reading a misaligned pointer, so the drawing list is corrupt) and a black screen, still in scene
     mode 4 at f4 200; the field is never reached. The translated save holds the English name in the
-    translation's text encoding, which Rev 1's text code cannot draw. Players moving from the translated
-    image to Rev 1 need a separate card (per-image cards, or a warning).
+    translation's text encoding, which Rev 1's text code cannot draw. Hence the per-image default cards:
+    with one `save_dir`, `personarm_sdl` on Rev 1 opens its own card, and CONTINUE there answers
+    "セーブされたデータがありません" instead of offering the translated save (checked). An explicit
+    `--memcard1` / `memcard1` path is still shared as given.
 
 ## Engine addresses (boot harness, tours)
 
@@ -127,7 +131,8 @@ From a state at the first free movement (Rev 1: `is_rev1_new_game_to_field.txt` 
 - Only the opening hour was played; battles and areas are reached by warps from the opening state, so the
   party, money and story flags are the opening's. The Velvet Room and the later movies are untested.
   `B(14h)` StopPAD is still unimplemented (logged once, harmless so far).
-- A card saved on the translated image does not load on Rev 1 (see "Cards across images").
+- A card saved on the translated image does not load on Rev 1 (see "Cards across images"); default cards
+  are kept per image for that, explicit card paths are not.
 - Not compared against a reference emulator (PCSX-Redux) yet; the native code is only checked against the
   interpreter.
 
