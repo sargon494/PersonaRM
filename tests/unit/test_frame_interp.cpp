@@ -344,6 +344,27 @@ static void TestStillFloorStaysPut() {
     std::printf("  still floor stays put ok\n");
 }
 
+// The GPU ignores the upper halves of the 3rd and 4th UV words (and a few CLUT / texpage bits); games leave
+// stale data there that changes between frames (P2 battle floor). Such a still quad pairs with itself and
+// stays put; a real CLUT change is another texture and does not pair.
+static void TestUnusedTextureBitsIgnored() {
+    auto quad = [](std::vector<uint32_t>& c, uint32_t clut, uint32_t junk3, uint32_t junk4) {
+        Tag(c), Packet(c, {0x2C808080, XY(10, 20), clut << 16, XY(26, 20), 16, XY(10, 36), junk3 << 16 | 16 << 8,
+                           XY(26, 36), junk4 << 16 | (16 | 16 << 8)});
+    };
+    std::vector<uint32_t> prev, cur, out;
+    quad(prev, 0x3D90, 0x3D90, 0x00BE);
+    quad(cur, 0x3D90 | 0x8000, 0x00BE, 0x3D90);
+    const Match m = MatchPrimitives(prev, cur, 48);
+    assert(m.prims == 1 && m.matched == 1);
+    LerpCommands(prev, cur, m, 0.25, 48, out);
+    assert(out == cur);
+    std::vector<uint32_t> other;
+    quad(other, 0x3DA0, 0x3D90, 0x00BE);
+    assert(MatchPrimitives(prev, other, 48).matched == 0);
+    std::printf("  unused texture bits ignored ok\n");
+}
+
 static std::vector<uint16_t> Picture(const std::vector<uint16_t>& vram, const GpuDisplayArea& d) {
     std::vector<uint16_t> p;
     for (uint32_t row = 0; row < 240; ++row)
@@ -413,6 +434,7 @@ int main() {
     Test2DIsDrawnAsInCur();
     TestStillSceneIsExactAndInOrder();
     TestStillFloorStaysPut();
+    TestUnusedTextureBitsIgnored();
     std::printf("PASS\n");
     return 0;
 }
