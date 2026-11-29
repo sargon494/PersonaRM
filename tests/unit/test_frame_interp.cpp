@@ -345,24 +345,42 @@ static void TestStillFloorStaysPut() {
 }
 
 // The GPU ignores the upper halves of the 3rd and 4th UV words (and a few CLUT / texpage bits); games leave
-// stale data there that changes between frames (P2 battle floor). Such a still quad pairs with itself and
-// stays put; a real CLUT change is another texture and does not pair.
+// stale data there that changes between frames (P2 battle floor). Such a quad pairs with its previous self as
+// it moves; a real CLUT change is another texture and does not pair.
 static void TestUnusedTextureBitsIgnored() {
-    auto quad = [](std::vector<uint32_t>& c, uint32_t clut, uint32_t junk3, uint32_t junk4) {
-        Tag(c), Packet(c, {0x2C808080, XY(10, 20), clut << 16, XY(26, 20), 16, XY(10, 36), junk3 << 16 | 16 << 8,
-                           XY(26, 36), junk4 << 16 | (16 | 16 << 8)});
+    auto quad = [](std::vector<uint32_t>& c, int x, uint32_t clut, uint32_t junk3, uint32_t junk4) {
+        Tag(c), Packet(c, {0x2C808080, XY(x, 20), clut << 16, XY(x + 16, 20), 16, XY(x, 36), junk3 << 16 | 16 << 8,
+                           XY(x + 16, 36), junk4 << 16 | (16 | 16 << 8)});
     };
-    std::vector<uint32_t> prev, cur, out;
-    quad(prev, 0x3D90, 0x3D90, 0x00BE);
-    quad(cur, 0x3D90 | 0x8000, 0x00BE, 0x3D90);
+    std::vector<uint32_t> prev, cur, other;
+    quad(prev, 10, 0x3D90, 0x3D90, 0x00BE);
+    quad(cur, 14, 0x3D90 | 0x8000, 0x00BE, 0x3D90);
     const Match m = MatchPrimitives(prev, cur, 48);
     assert(m.prims == 1 && m.matched == 1);
-    LerpCommands(prev, cur, m, 0.25, 48, out);
-    assert(out == cur);
-    std::vector<uint32_t> other;
-    quad(other, 0x3DA0, 0x3D90, 0x00BE);
+    quad(other, 14, 0x3DA0, 0x3D90, 0x00BE);
     assert(MatchPrimitives(prev, other, 48).matched == 0);
     std::printf("  unused texture bits ignored ok\n");
+}
+
+// A still box whose faces trade shades between frames (P2 field area 321): the top face's colour moves to the
+// bottom face. Matched by colour, the bottom face would pair with the previous top face and the whole box would
+// jump; a polygon exactly where one of the previous frame was is still, so nothing moves.
+static void TestRecolouredStillFacesStayPut() {
+    auto box = [](std::vector<uint32_t>& c, uint32_t top, uint32_t bottom) {
+        Tag(c), Packet(c, {0x22000000 | top, XY(108, 90), XY(132, 94), XY(115, 102)});
+        Tag(c), Packet(c, {0x22000000 | bottom, XY(108, 94), XY(132, 98), XY(115, 106)});
+        Tag(c), Packet(c, {0x2A111208, XY(108, 94), XY(115, 106), XY(108, 90), XY(115, 102)});
+    };
+    std::vector<uint32_t> prev, cur, out;
+    box(prev, 0x1B1D0D, 0x111208);
+    box(cur, 0x111208, 0x1B1D0D);
+    const Match m = MatchPrimitives(prev, cur, 48);
+    assert(m.prims == 3 && m.matched == 3);
+    for (double t : {0.25, 0.5, 0.75}) {
+        LerpCommands(prev, cur, m, t, 48, out);
+        assert(out == cur);
+    }
+    std::printf("  recoloured still faces stay put ok\n");
 }
 
 static std::vector<uint16_t> Picture(const std::vector<uint16_t>& vram, const GpuDisplayArea& d) {
@@ -435,6 +453,7 @@ int main() {
     TestStillSceneIsExactAndInOrder();
     TestStillFloorStaysPut();
     TestUnusedTextureBitsIgnored();
+    TestRecolouredStillFacesStayPut();
     std::printf("PASS\n");
     return 0;
 }

@@ -81,10 +81,22 @@ int32_t Round(double v) { return int32_t(std::lround(v)); }
 Match MatchPrimitives(const std::vector<uint32_t>& prev, const std::vector<uint32_t>& cur, int32_t max_jump) {
     std::unordered_map<uint64_t, std::vector<int32_t>> by_key;
     int slot[4];
+    // A polygon at exactly the place of one of the previous frame (same opcode and vertices) is still, whatever
+    // its colour or texture words say: games recolour faces of still objects (a box whose faces trade shades
+    // between frames would otherwise pair across faces and jump).
+    std::unordered_map<uint64_t, std::vector<int32_t>> by_place;
+    auto place = [&slot](const uint32_t* e, int nv) {
+        uint64_t h = 1469598103934665603ull ^ (e[1] >> 24);
+        for (int k = 0; k < nv; ++k) h = (h ^ (e[1 + slot[k]] & 0x07FF07FF)) * 1099511628211ull;
+        return h;
+    };
     // Only 3D (GTE-projected) polygons move; 2D (sprites, portraits, text, windows, lines) is drawn as in
     // cur: stable at the game's rate beats smooth with wrong partners and sub-frame jitter.
     for (size_t i = 0, tag = 0; i < prev.size(); tag = Tag3D(&prev[i]), i += 1 + prev[i])
-        if (tag && Slots(&prev[i], slot)) by_key[Key(&prev[i + 1], prev[i])].push_back(int32_t(i));
+        if (const int nv = tag ? Slots(&prev[i], slot) : 0) {
+            by_key[Key(&prev[i + 1], prev[i])].push_back(int32_t(i));
+            by_place[place(&prev[i], nv)].push_back(int32_t(i));
+        }
     // Every same-key pair within max_jump on all vertices, cheapest (total vertex travel) first: the true
     // partners of a scrolled floor win before an inserted or removed tile can steal a neighbour's.
     struct Cand { int32_t cost, pk, p; };
@@ -97,6 +109,8 @@ Match MatchPrimitives(const std::vector<uint32_t>& prev, const std::vector<uint3
         const int nv = tag ? Slots(&cur[i], slot) : 0;
         if (!nv) continue;
         ++m.prims;
+        if (auto ip = by_place.find(place(&cur[i], nv)); ip != by_place.end())
+            for (int32_t p : ip->second) cands.push_back({0, pk, p});
         auto it = by_key.find(Key(&cur[i + 1], cur[i]));
         if (it == by_key.end()) continue;
         for (int32_t p : it->second) {
