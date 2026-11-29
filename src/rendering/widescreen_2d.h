@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -16,7 +17,8 @@ namespace personarm {
 /// stretched. The GTE notes every screen XY that RTPS/RTPT produce; the GPU asks whether a primitive's
 /// vertices are among them (as PGXP / DuckStation match GTE output to GP0 vertices). A primitive with no
 /// GTE vertex is 2D, and the order of the GP0 stream tells what kind:
-///  - background: 2D before the frame's first 3D primitive (the battle panorama wall) stays full width;
+///  - background: 2D before the frame's first 3D primitive (the battle panorama wall) stays full width; a
+///    drawing environment returning to the area of this frame's 3D does not start a new frame;
 ///  - screen-anchored overlay: 2D (not a scene sprite) touching the left or right edge of the drawing area
 ///    or covering nearly all of it (fades, the corridor's darkening vignette, letterbox bars), and the
 ///    untextured 2D drawn right after it: left as drawn, so it spans the whole wide picture;
@@ -46,7 +48,7 @@ public:
         ++m_frames;
         if (++m_gen == 0) {  // generation counter wrapped (~18 min): forget everything
             std::fill(m_seen.begin(), m_seen.end(), uint16_t(0));
-            m_gen = 1, m_any = false, m_fallback = false, m_fans.clear(), m_sticky.clear();
+            m_gen = 1, m_gen_3d = 0, m_any = false, m_fallback = false, m_fans.clear(), m_sticky.clear();
         }
     }
     /// GP0 vertex word (signed 11-bit X / Y, drawing offset not applied) produced by the GTE in the last
@@ -69,10 +71,17 @@ public:
     int32_t Den() const { return m_den; }
 
     /// Any GP0 command that is not a polygon, line or rectangle: what follows is HUD 2D. A drawing area or
-    /// offset (E3h-E5h, PutDrawEnv) starts a new frame: 2D before its first 3D is background.
-    void OtherCommand(bool draw_env) {
+    /// offset (E3h-E5h, PutDrawEnv) starts a new frame: 2D before its first 3D is background, unless the
+    /// drawing area went elsewhere and came back, in the frame the 3D was drawn (same VBlank), to the area that
+    /// 3D was drawn in (IS battles draw into a texture between the 3D and the HUD); an offset change alone
+    /// still starts a frame (EP US battle menu). area = drawing area top-left once the command applies.
+    void OtherCommand(bool draw_env, uint32_t area = 0) {
         m_scene = m_group = m_overlay = false;
-        if (draw_env) m_frame_3d = false;
+        if (!draw_env) return;
+        m_area = area;
+        if (area != m_area_3d) m_away = true, m_back = false;
+        else if (m_away) m_away = false, m_back = true;
+        m_frame_3d = m_back && m_gen == m_gen_3d;
     }
 
     /// Squeeze a primitive's X coordinates (VRAM space, drawing offset applied; y likewise) if it is
@@ -82,13 +91,14 @@ public:
     /// fallback).
     int32_t Squeeze2D(const uint32_t* xy, int32_t* x, const int32_t* y, int n, int32_t x1, int32_t x2,
                       bool textured, bool semi, uint32_t tex) {
-        int32_t lo = x[0], hi = x[0], ylo = y[0], hits = 0;
+        int32_t lo = x[0], hi = x[0], ylo = y[0], yhi = y[0], hits = 0;
         for (int i = 0; i < n; ++i) {
             hits += xy && Projected(xy[i]);
-            lo = std::min(lo, x[i]), hi = std::max(hi, x[i]), ylo = std::min(ylo, y[i]);
+            lo = std::min(lo, x[i]), hi = std::max(hi, x[i]), ylo = std::min(ylo, y[i]), yhi = std::max(yhi, y[i]);
         }
         if (hits >= 2) {  // one match can be chance (a glyph on a stale projected point); GTE polygons match fully
             m_frame_3d = m_scene = true, m_group = m_overlay = false;
+            m_area_3d = m_area, m_gen_3d = m_gen, m_away = m_back = false;
             NoteFan(xy, x[0], y[0], n);
             return kNone;
         }
@@ -111,8 +121,15 @@ public:
                 m_anchor = fan != kNone ? fan : FindFan(lo, hi, ylo, (lo + hi + 1) / 2);
             }
             m_group_lo = std::min(m_group_lo, lo), m_group_hi = std::max(m_group_hi, hi);
+            m_piece = {lo, hi, ylo, yhi}, m_piece_tex = tex;
             cx = m_anchor;
         } else {
+            // An opaque untextured polygon inside the scene sprite just drawn (IS dungeon compass: the player
+            // marker in its ring, drawn right after the floor) makes that texture HUD, as the rest of the
+            // compass already is; a character has no untextured pieces.
+            if (m_group && !textured && !semi && xy && n >= 3 && lo >= m_piece[0] && hi <= m_piece[1] &&
+                ylo >= m_piece[2] && yhi <= m_piece[3])
+                m_sticky[m_piece_tex] = {false, m_gen, 0, 0};
             m_group = false;
             // A line starts an overlay only when it spans the whole width: the soft edge of a wipe (1-px
             // gouraud lines, Kismet floor transition) crosses the screen edge but belongs with the wipe.
@@ -206,6 +223,11 @@ private:
     bool m_group = false;     // inside a scene sprite group (one character)
     bool m_overlay = false;   // inside a screen-anchored overlay run
     int32_t m_anchor = 0, m_group_lo = 0, m_group_hi = 0;
+    std::array<int32_t, 4> m_piece{};  // last scene sprite piece: x lo, hi, y lo, hi
+    uint32_t m_piece_tex = 0;
+    uint32_t m_area = 0, m_area_3d = 0;  // drawing area top-left now / of the last 3D primitive
+    uint16_t m_gen_3d = 0;
+    bool m_away = false, m_back = false;  // the drawing area left / came back to the 3D's area since the 3D
     uint32_t m_group_clut = 0;
     uint32_t m_prev_tri = kNoWord;
     bool m_in_fan = false;

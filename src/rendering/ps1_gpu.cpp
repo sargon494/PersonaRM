@@ -356,7 +356,8 @@ void Ps1Gpu::ExecuteGP0Command() {
     }
     if (m_listener) m_listener->OnGp0(*this, m_gp0_packet.data(), m_gp0_packet.size());
 
-    if (m_ws2d && (cmd < 0x20 || cmd > 0x7F)) m_ws2d->OtherCommand(cmd >= 0xE3 && cmd <= 0xE5);
+    if (m_ws2d && (cmd < 0x20 || cmd > 0x7F))  // the drawing area top-left once this command applies (E3h sets it)
+        m_ws2d->OtherCommand(cmd >= 0xE3 && cmd <= 0xE5, cmd == 0xE3 ? w0 & 0x7FFFF : uint32_t(m_drawing.x1 | m_drawing.y1 << 10));
     if (cmd == 0x00 && !m_ws2d) {  // replay: a recorded widescreen squeeze (see Squeeze), NOPs otherwise
         if (((w0 >> 16) & 0xFF) == 0xAB && !m_rsq_words) m_rsq_words = 2;
         else if (m_rsq_words == 2) m_rsq_off = int16_t(w0 & 0xFFFF), m_rsq_words = 1;

@@ -405,6 +405,32 @@ static void TestWidescreenRules() {
     tri3d();
     CHECK_EQ("sticky flips", rect(80, 120, true, false, 7), 100);
 
+    // IS battle: after the 3D the game draws into a texture (another drawing area), then returns to the 3D's
+    // area for the HUD in the same frame: that HUD is squeezed. A new area, or the same one a frame later,
+    // starts a new frame (2D before its 3D is background), and so does an offset change alone (EP US battle menu).
+    tri3d();
+    ws.OtherCommand(true, 0);
+    CHECK_EQ("offset only: background", rect(100, 140, false, false, 0), Widescreen2D::kNone);
+    tri3d();
+    ws.OtherCommand(true, 896);
+    CHECK_EQ("texture area: background", rect(100, 140, false, false, 0), Widescreen2D::kNone);
+    ws.OtherCommand(true, 0);
+    CHECK_EQ("back to the 3D area: HUD", rect(100, 140, false, false, 0), 160);
+    frame();
+    ws.OtherCommand(true, 0);
+    CHECK_EQ("next frame: background", rect(100, 140, false, false, 0), Widescreen2D::kNone);
+
+    // IS dungeon compass: the ring right after the floor is a scene sprite (own centre 256) until an opaque
+    // untextured marker is drawn inside it; from then on the ring's texture is HUD (screen centre 160).
+    tri3d();
+    CHECK_EQ("compass ring: scene", rect(221, 291, true, false, 9), 256);
+    const uint32_t mxy[3] = {XY(256, 300), XY(252, 310), XY(259, 310)};
+    int32_t mx[3] = {256, 252, 259}, my[3] = {104, 114, 114};
+    CHECK_EQ("compass marker: HUD", ws.Squeeze2D(mxy, mx, my, 3, 0, 319, false, false, 0), 160);
+    frame();
+    tri3d();
+    CHECK_EQ("compass ring: HUD", rect(221, 291, true, false, 9), 160);
+
     // Safety net: a centred translucent box (dialogue window) is HUD; an off-centre translucent layer
     // 10..250 cannot be placed: fallback to 4:3 (nothing squeezed, GTE not widened), sticky for
     // kFallbackFrames frames after the last one.
