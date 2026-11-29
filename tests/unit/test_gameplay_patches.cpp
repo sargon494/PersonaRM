@@ -122,6 +122,41 @@ int main() {
     CHECK(BuildRevertPatches(pf).empty() && BuildRevertPatches({}).empty());
     CHECK(TextSpeedGlobal("SLPS-02785") == 0x8007CF14u && TextSpeedGlobal("SLUS_011.58") == 0x8007E634u && TextSpeedGlobal("") == 0);
 
+    // Image ids (Engine::StateDiscId): EP sites match any boot EXE hash of their serial.
+    CHECK(BuildGamePatches("SLPS-02785#0123456789abcdef", fast).size() == 1 && SceneModeAddress("SLUS-01158#00") == 0x8007F9B8u);
+    // Innocent Sin: per image only, never by serial alone (Rev 1 and the translated image differ in layout).
+    const std::string r1 = "SLPS-02100#a031cd51abc89649", tr = "SLPS-02100#345e424d62828ac2";
+    GameplayOptions all = fast;
+    all.encounter_rate = EncounterRate::None;
+    all.skip_fmv = true;
+    CHECK(BuildGamePatches("SLPS-02100", all).empty() && BuildGamePatches("SLPS-02100#0000000000000000", all).empty());
+    CHECK(SceneModeAddress("SLPS-02100") == 0 && TextSpeedGlobal("SLPS-02100") == 0);
+    CHECK(SceneModeAddress(r1) == 0x80079A18u && SceneModeAddress(tr) == 0x8007CAE8u);
+    CHECK(TextSpeedGlobal(r1) == 0x80078184u && TextSpeedGlobal(tr) == 0x8007B254u);
+    const auto ir = BuildGamePatches(r1, all), it = BuildGamePatches(tr, all);
+    CHECK(ir.size() == 3 && it.size() == 3);
+    // text speed: text_init's `sw a2,0xc4(gp)`, the global gp+0xC4
+    CHECK(ir[0].trigger == 0x80078184u && ir[0].only_if_nonzero && ir[0].expect[0].address == 0x8001B358u);
+    CHECK((ir[0].expect[0].bytes == std::vector<uint8_t>{0xC4, 0x00, 0x86, 0xAF}) && (ir[0].write.bytes == std::vector<uint8_t>{1, 0, 0, 0}));
+    CHECK(it[0].trigger == 0x8007B254u && it[0].expect[0].address == 0x8001B658u);
+    // encounters: F92 step at 0x800AB930 (25 words), none zeroes the distance load at +4
+    CHECK(ir[1].trigger == 0x800AB990u && ir[1].expect[0].address == 0x800AB930u && ir[1].expect[0].bytes.size() == 100);
+    CHECK(ir[1].write.address == 0x800AB934u && word(ir[1].write.bytes, 0) == 0x00001821u);
+    CHECK(word(ir[1].expect[0].bytes, 4) == 0x94638C48u && word(it[1].expect[0].bytes, 4) == 0x94638C38u);   // lhu v1,<distance>
+    GameplayOptions ired;
+    ired.encounter_rate = EncounterRate::Reduced;
+    const auto irr = BuildGamePatches(r1, ired);
+    CHECK(irr.size() == 1 && irr[0].write.address == 0x800AB960u && irr[0].write.bytes.size() == 20);
+    CHECK(word(irr[0].write.bytes, 0) == 0x00021C83u && word(irr[0].write.bytes, 4) == 0x04800008u &&
+          word(irr[0].write.bytes, 16) == 0x00031842u);
+    CHECK(word(irr[0].write.bytes, 8) == 0 && word(irr[0].write.bytes, 12) == 0x0802AE62u);   // as guarded
+    const auto irv = BuildRevertPatches(irr);
+    CHECK(irv.size() == 1 && word(irv[0].write.bytes, 0) == 0x00021C43u && word(irv[0].write.bytes, 16) == 0x00031840u);
+    // skip movies: F137's mode-0 jump (word 7 of 0x80093AF4) to the Start check
+    CHECK(ir[2].trigger == 0x80093B50u && ir[2].write.address == 0x80093B10u && word(ir[2].write.bytes, 0) == 0x08024ECBu);
+    CHECK(word(ir[2].expect[0].bytes, 7 * 4) == 0x08024EDBu && word(ir[2].expect[0].bytes, 14 * 4) == 0x2508DC48u);
+    CHECK(word(it[2].expect[0].bytes, 14 * 4) == 0x25080D18u && it[2].write.address == 0x80093B10u);
+
     std::printf("test_gameplay_patches: %d failures\n", g_fail);
     return g_fail == 0 ? 0 : 1;
 }
