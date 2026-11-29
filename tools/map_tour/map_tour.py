@@ -97,7 +97,11 @@ def edge_flags(img169):
             flags.append('HIGH edge step x=%d (%.0f vs %.0f)' % (x, s, med))
     side = (sum(cols[:w // 8]) + sum(cols[w - w // 8:])) / (2 * (w // 8))
     centre = sum(cols[w // 8:w - w // 8]) / (w - 2 * (w // 8))
-    if centre > 30 and side < 0.25 * centre:
+    # Only when the lit picture is cut at the old 4:3 edge: a room narrower than the view (or ending a few
+    # columns beyond it) leaves black bands in 4:3 too, which is the map's void, not a clipped 2D layer.
+    lit = [x for x, c in enumerate(cols) if c > 8]
+    clipped = bool(lit) and (abs(lit[0] - w // 8) <= 3 or abs(lit[-1] - (w - w // 8)) <= 3)
+    if centre > 30 and side < 0.25 * centre and clipped:
         flags.append('MED dark side bands (%.0f vs centre %.0f)' % (side, centre))
     return flags
 
@@ -157,6 +161,8 @@ WINDOW = (-4, 3)       # software frames f-4..f+3 can be on screen at GPU presen
                        # GPU picture of a double-buffered game can also be up to two frames ahead of the display)
 BACK_LEVEL = 0.5       # a present closer to an older frame than to the one already shown, by this mean luma
 JITTER_LEVEL = 8       # GPU present-to-present change, averaged over each 1x pixel's kxk block
+MOVING_LEVEL = 5       # jitter is not judged while the window's software frames change by more than this (mean luma, 1x
+                       # or 4x): an interpolated in-between position of fast motion covers pixels no game frame covers
 JITTER_PIXELS = 20     # 1x pixels that may change between presents while still in the game: MED above
 JITTER_HIGH = 300      # ... HIGH above (a visible flicker rather than a sub-pixel edge wobble)
 LINE_LEVEL = 48        # GPU pixel vs the software frame upscaled (nearest): dither and filtering stay below
@@ -228,7 +234,7 @@ def analyse_gpu(pg, ps, gd, start, k=SCALE):
             pres.append((int(m.group(1)), int(m.group(2)), int(m.group(3)), os.path.join(pg, n)))  # frame, sub-present, phase t
     if not pres or not sw:
         return ['HIGH GPU pass: no pictures'], [], None, {}
-    still = {}
+    still, moving = {}, {}
     def still_mask(f):  # 255 where the software frames of the window agree (grown by one pixel)
         if f not in still:
             fs = [sw.get(i) for i in range(f + WINDOW[0], f + WINDOW[1] + 1)]
@@ -236,8 +242,10 @@ def analyse_gpu(pg, ps, gd, start, k=SCALE):
                 still[f] = None
             else:
                 ch = Image.new('L', fs[-1].size, 0)
+                moving[f] = 0
                 for a, b in zip(fs, fs[1:]):
                     ch = ImageChops.lighter(ch, mask(ImageChops.difference(a, b), 0))
+                    moving[f] = max(moving[f], ImageStat.Stat(ImageChops.difference(a, b)).mean[0])
                 still[f] = ImageChops.invert(ch.filter(ImageFilter.MaxFilter(3)))
         return still[f]
     worst = {'jitter': (0, None), 'lines': (0, None), 'spike': (0, None), 'gross': (0, None), 'back': (0, None)}
@@ -273,7 +281,7 @@ def analyse_gpu(pg, ps, gd, start, k=SCALE):
             worst['gross'] = (gr1, ((0, 0) + base, [small, best1], 1, label))
         sm = still_mask(f)
         if sm is not None:
-            if prev is not None and prev[0] >= f - 1 and prev[2].size == g.size:
+            if prev is not None and prev[0] >= f - 1 and prev[2].size == g.size and moving[f] <= MOVING_LEVEL:
                 sm1 = sm.resize(base, Image.BOX).point(lambda v: 255 if v > 249 else 0)  # still over the whole 1x pixel
                 jit = ImageChops.darker(mask(ImageChops.difference(prev[2], g).resize(base, Image.BOX), JITTER_LEVEL), sm1)
                 if count(jit) > worst['jitter'][0]:
@@ -478,7 +486,7 @@ def main():
     ap.add_argument('--disc')
     ap.add_argument('--state', help='save state in the F0042 field (docs/MAP_TOUR.md)')
     ap.add_argument('--out', required=True, help='output folder (keep it outside the repo)')
-    ap.add_argument('--areas', default='0-127')
+    ap.add_argument('--areas', default='0-323')
     ap.add_argument('--frames', type=int, default=600, help='frames to run after the state (default 600)')
     ap.add_argument('--every', type=int, default=150)
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2))
@@ -526,6 +534,12 @@ if __name__ == '__main__':
                 img.putpixel((x, y), (0, 0, 0))
         assert any('HIGH edge step x=40' in f for f in edge_flags(img)), edge_flags(img)
         assert edge_flags(Image.new('RGB', (320, 240), (90, 90, 90))) == []
+        room = Image.new('RGB', (320, 240), (0, 0, 0))
+        room.paste((120, 120, 120), (60, 0, 260, 240))  # a room narrower than the 4:3 view: void on both sides
+        assert not any('dark side bands' in f for f in edge_flags(room)), edge_flags(room)
+        clip = Image.new('RGB', (320, 240), (0, 0, 0))
+        clip.paste((120, 120, 120), (40, 0, 280, 240))  # lit picture cut exactly at the 4:3 edges
+        assert any('dark side bands' in f for f in edge_flags(clip))
         sw = Image.new('L', (320, 240), 100)
         still = Image.new('L', (1280, 960), 255)
         hi = sw.resize((1280, 960))
@@ -540,6 +554,21 @@ if __name__ == '__main__':
         assert gpu_flags({'inexact': EXACT_PRESENTS}) == []
         assert gpu_flags({'jitter_px': JITTER_HIGH + 1})[0].startswith('HIGH GPU jitter')
         assert gpu_flags({'jitter_px': JITTER_PIXELS, 'line_px': 0, 'spike': 0, 'gross_median': 0}) == []
+        import tempfile
+        def jitter_of(sw_level):  # GPU phase 1 shows a bright spot the software frames never have
+            with tempfile.TemporaryDirectory() as t:
+                pg, ps = (os.path.join(t, x) for x in ('pg', 'ps'))
+                os.makedirs(pg), os.makedirs(ps)
+                for f in range(0, 40):
+                    Image.new('RGB', (16, 16), (sw_level * (f % 2),) * 3).save(os.path.join(ps, 'f%d_0_t0.png' % f))
+                    if f >= 12:
+                        for ph in (0, 1):
+                            im = Image.new('RGB', (16, 16), (sw_level * (f % 2),) * 3)
+                            if ph:
+                                im.paste((255, 255, 255), (4, 4, 8, 8))
+                            im.save(os.path.join(pg, 'f%d_%d_t%d.png' % (f, ph, 25 * ph)))
+                return analyse_gpu(pg, ps, t, 0, 4)[3]['jitter_px']
+        assert jitter_of(0) > 0 and jitter_of(60) == 0  # calm scene is judged, a moving one (change 30 > 5) is not
         print('self-test ok')
     else:
         main()
