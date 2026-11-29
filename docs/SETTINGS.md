@@ -112,13 +112,15 @@ disc is given (`personarm_sdl`, `personarm --boot`, `personarm_native`, the laun
 | `text_speed` | `normal`, `fast`, `instant` | `--text-speed` |
 | `encounter_rate` | `normal` (default), `reduced` (about half the random battles), `none` (no random battles; scripted and boss battles still happen) | `--encounters` |
 | `skip_fmv` | `true`: Start ends any movie (the game's own skip path; without it the new-game opening and some story movies cannot be skipped) | `--skip-fmv` |
-| `battle_speed` | `1` (default), `2`, `3`: emulated frames per 1/60 s while a battle is on screen (scene mode word `& 0xFF == 2`: JP `0x8007E298`, US `0x8007F9B8`). Like fast-forward: one picture in N, battle sound dropped; the field runs at normal speed and the battle itself is the same. Capped by how fast the PC emulates | `--battle-speed` |
+| `battle_speed` | `1` (default), `2`, `3`: emulated frames per 1/60 s while a battle is on screen (scene mode word `& 0xFF == 2`: JP `0x8007E298`, US `0x8007F9B8`; *Innocent Sin* Rev 1 `0x80079A18`, translated `0x8007CAE8`). Like fast-forward: one picture in N, battle sound dropped; the field runs at normal speed and the battle itself is the same. Capped by how fast the PC emulates | `--battle-speed` |
 | `mods` | mods directory | `--mods` |
 | `recomp` | native (recompiled) code, default `true`: the modules `personarm_native` built from this disc on this PC (docs/NATIVE_CODE.md), or those linked into a developer build. None yet or stale: the interpreter runs, with a `[native]` line on stdout | `--recomp`, `--no-recomp` |
 
 Gameplay options (`text_speed`, `encounter_rate`, `skip_fmv`, `battle_speed`) exist for disc 1 of `SLPS-02785` (JP) and
-`SLUS-01158` (US) only (not for *Innocent Sin*, docs/INNOCENT_SIN.md). On another disc, or when the game's code is not the expected one, the option
-is skipped with a line on stderr (`[GAMEPLAY] ... no patch for disc ...` or `[PATCH] ... skipped`) and
+`SLUS-01158` (US), and for *Innocent Sin* (`SLPS-02100`) on its two known images, the Redump "(Japan) (Rev 1)" and the
+fan-translated one ([INNOCENT_SIN.md](INNOCENT_SIN.md#gameplay-options)). The patches are chosen by disc image (serial and
+boot EXE hash, as in save states); the settings stay under `game.SLPS-02100` for both images. On another disc or image,
+or when the game's code is not the expected one, the option is skipped with a line on stderr (`[GAMEPLAY] ... no patch for disc ...` or `[PATCH] ... skipped`) and
 the game runs untouched. Left at their defaults they change nothing. `encounter_rate` and `skip_fmv` rewrite a few
 instructions of the field / movie code each time it is loaded: with `recomp` that code then runs interpreted.
 
