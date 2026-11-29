@@ -151,13 +151,18 @@ stays native.
 
 Checked on Rev 1 (first free movement, the live house (area 15), dungeon 0, event battle 2; 4:3 and 16:9 side by
 side). The 3D view widens with no edge step; field characters keep their shape and place; the battle's 2D
-dialogue box and Joker's portrait are centred at 4:3 at first. Two 2D layers are misplaced:
+dialogue box and Joker's portrait are centred at 4:3. Two 2D layers were misplaced; both are fixed (fix/is-widescreen,
+both images, docs/WIDESCREEN.md):
 
-- **dungeon compass** (F92, top right): the ring and the N/S/E/W letters are squeezed to 4:3 with the HUD, but the
-  player marker in its middle is drawn at the ring's west edge instead of its centre.
-- **event battle 2 dialogue, later pages** (f15000-15200 with Cross pressed every 40 frames): the dialogue box, its
-  text and the portrait are drawn full width (33% too wide) instead of 4:3-centred as on its first page (f12900); no
-  4:3 fallback is logged.
+- **dungeon compass** (F92, top right): the ring is drawn right after the floor (EP draws it after its vignette), so
+  it was taken for a character sprite and kept its own place, while the untextured player marker inside it was HUD
+  and pulled toward the centre (the ring's west edge). An opaque untextured polygon inside the sprite just drawn now
+  makes that texture HUD: from the next frame the whole compass is squeezed with the HUD, as on EP.
+- **event battle 2 dialogue, later pages** (f14900-15300 with Circle pressed every 40 frames): after the 3D the game
+  draws into a texture (drawing area x 896), then sets its screen area again for the HUD. That second drawing
+  environment counted as a new frame, so the box, text and portrait were background (full width). A drawing
+  environment that returns to the area of the frame's 3D before the next VBlank no longer starts a frame. Joker's
+  summon effect, drawn in the same part, is now squeezed toward the centre (4:3 proportions) instead of stretched.
 
 The dungeon's location box is squeezed like other HUD text: at 1x its glyphs lose a pixel column in four (as on EP,
 docs/WIDESCREEN.md). Not fixed.
