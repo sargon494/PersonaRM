@@ -68,7 +68,7 @@ personarm --boot <disc.cue> ... --poke-at <N> <hex addr>=<hex value>[:<bytes 1|2
 
    ```
    python tools/map_tour/map_tour.py --exe build/Release/Release/personarm.exe --disc <disc1.cue> \
-       --state <out>/office.state --out <out>/tour_jp --areas 0-299 --jobs 12
+       --state <out>/office.state --out <out>/tour_jp --areas 0-323 --jobs 12
    ```
 
    Per area it runs the harness twice (4:3 and `--widescreen 16:9`) for 600 frames after the state,
@@ -82,7 +82,7 @@ Flags (16:9 frames are anamorphic, 320 wide; the 4:3 picture covers x = 40..280)
 |---|---|
 | HIGH edge step x=40/280 | a sharp vertical luminance step at the old 4:3 edges on most rows: a 2D layer (fade, tint, shadow) drawn 4:3 only over a widened 3D scene, the "square of shadows" |
 | HIGH hang / crash / engine stopped / BIOS unimplemented / field not reloaded | the harness did not get through the change |
-| MED dark side bands | side bands much darker than the centre |
+| MED dark side bands | side bands much darker than the centre and the lit picture cut at the old 4:3 edge (a room narrower than the view leaves the same void in 4:3: not flagged) |
 | MED 2D bottom mismatch | the message-window area differs between 4:3 and 16:9 (squeezed): 2D pieces may have moved apart; coarse, 3D motion also raises it |
 | LOW black in side band | the side bands show no geometry where the 4:3 frame does: usually a small room with nothing beyond the 4:3 camera |
 | LOW mostly black 4:3 | empty bank, fade or dark room |
@@ -103,7 +103,7 @@ a per-area settings file whose `general.save_dir` holds the state as `<serial>.s
 
 ```
 python tools/map_tour/map_tour.py --exe build/Release/Release/personarm.exe --disc <disc1.cue> \
-    --state <out>/office.state --out <out>/tour_jp_gpu --areas 0-299 --jobs 12 \
+    --state <out>/office.state --out <out>/tour_jp_gpu --areas 0-323 --jobs 12 \
     --sdl build/Release/Release/personarm_sdl.exe
 ```
 
@@ -119,7 +119,7 @@ All comparisons are at 4x; thresholds and counts stay in 1x units.
 | Flag | Check | Threshold (`map_tour.py`) |
 |---|---|---|
 | HIGH GPU present went back in time | a present matches only software frames older than one an earlier present already showed (more than 0.5 mean luma closer to them): the picture steps back, a visible flicker | any |
-| HIGH / MED GPU jitter in a still scene | consecutive GPU presents, block-averaged to 1x, change by more than 8 on still pixels | MED > 20 px, HIGH > 300 px (1x pixels) |
+| HIGH / MED GPU jitter in a still scene | consecutive GPU presents, block-averaged to 1x, change by more than 8 on still pixels, only while the window's software frames change by at most 5 mean luma (`MOVING_LEVEL`: in fast motion an interpolated in-between position covers pixels no game frame covers) | MED > 20 px, HIGH > 300 px (1x pixels) |
 | MED GPU frame differs from software at the same scale | a non-interpolated present equals none of the window's software frames exactly | > 1 present |
 | MED GPU thin stray lines | hi-res pixels more than 48 from the software 4x frame, on still pixels away from software edges (grown by one 1x pixel), that a 3x3 opening removes (1-2 px wide: seams, outlines) | > 400 hi-res px in one present |
 | MED GPU differs from software | median over presents of the mean difference between the GPU present and the best software frame of the window | > 16 |
@@ -129,3 +129,20 @@ All comparisons are at 4x; thresholds and counts stay in 1x units.
 Crops in the sheet: back in time = earlier present, this present, change x4; jitter = present, next
 present, change x4; lines = GPU, software 4x; spike = previous present, this present, software;
 differs = GPU, software (both box-downscaled to 1x for the sheet). The GPU pass runs at 4:3 only (comparison with the 4:3 software frame).
+
+## Area range and full-run results (JP SLPS-02785 and US SLUS-01158, both disc 1)
+
+Field area `n` loads `FILEPOS[0x39 + n]` (8-byte rows: LBA, size in bytes). Banks with real content run
+from area 0 to **323** (F0057..F0380); areas 324..336 are 13 empty `0x800` placeholders, 337..340 load
+non-field data, and from 341 the field is not reloaded (`HIGH field not reloaded`). Inside 0..323 these are
+empty placeholder banks (mostly black frame, not defects): 23 27 47 49 50 51 78 105 106 109 111 162 168 169
+206-208 211-228 261 262 307 308 316 317 (JP also 66 125 145 151, which are only mid-event at frame 600: the
+US run is in a flash or a lit scene there). So `--areas 0-323` is the full tour (default now).
+
+Full tour (4:3 + 16:9 + `--sdl`, 324 areas per disc, `office_wt` / `us_office` states, release build of
+`main` at v0.2.7): no HIGH flag in 4:3 or 16:9 (no edge step at x=40/280, no hang, no unimplemented BIOS
+call), JP and US give the same flags. 19 areas per disc keep a flag after triage, all in the GPU 4x / 120 Hz
+pass: 3, 5, 204, 235, 236, 247, 248, 257, 258, 273, 274, 283, 284, 293, 294, 296, 311, 321, 323.
+Systematic checker false positives fixed here: `MED dark side bands` (a room narrower than the view, 7 areas)
+and `jitter in a still scene` during fast motion (about 28 areas, `MOVING_LEVEL`). One GPU-pass crash in 648
+runs (JP area 85, exit 1 without a message) did not reproduce.
