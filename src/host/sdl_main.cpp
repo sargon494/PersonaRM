@@ -56,13 +56,13 @@ static void Usage() {
                          "  --texture-dump D     write every VRAM texture the game samples as <HASH>_<bits>bit_<WxH>.png into D\n"
                          "  --mods D             mods: D/<mod>/textures/<HASH>.png, D/<mod>/files/Fnnnn.BIN (+ manifest.json priority/serial)\n"
                          "  --text-speed S       dialogue speed: normal (game default), fast or instant; also set by a mod\n"
-                         "                       manifest \"gameplay\": {\"text_speed\": ...} (this flag wins). Disc 1 (JP, US) only\n"
+                         "                       manifest \"gameplay\": {\"text_speed\": ...} (this flag wins). EP disc 1 and IS\n"
                          "  --encounters E       random encounters: normal (default), reduced (about half) or none\n"
-                         "                       (scripted and boss battles stay). Disc 1 (JP, US) only\n"
+                         "                       (scripted and boss battles stay). EP disc 1 and IS\n"
                          "  --skip-fmv           Start ends any movie (the game's own skip; without this flag only\n"
-                         "                       some movies can be skipped). Disc 1 (JP, US) only\n"
+                         "                       some movies can be skipped). EP disc 1 and IS\n"
                          "  --battle-speed N     1 (default), 2 or 3 emulated frames per 1/60 s while in battle (like\n"
-                         "                       fast-forward: one picture in N, battle sound dropped). Disc 1 (JP, US) only\n"
+                         "                       fast-forward: one picture in N, battle sound dropped). EP disc 1 and IS\n"
                          "  --stats             per second: game flips, distinct pictures, interpolable pairs\n"
                          "  --memcard1 F, --memcard2 F   memory card in slot 1/2: raw 128 KB .mcd, created and\n"
                          "                       formatted if missing, rewritten atomically when the game saves\n"
@@ -244,7 +244,7 @@ int main(int argc, char** argv) {
         if (!game.text_speed.empty()) ParseTextSpeed(game.text_speed, gameplay.text_speed);
         if (!game.encounter_rate.empty()) ParseEncounterRate(game.encounter_rate, gameplay.encounter_rate);
         gameplay.skip_fmv = game.skip_fmv.value_or(false);
-        option_patches = BuildGamePatches(engine.DiscSerial(), gameplay);  // logs what the disc lacks
+        option_patches = BuildGamePatches(engine.StateDiscId(), gameplay);  // per image; logs what the disc lacks
         std::vector<GamePatch> patches = option_patches;
         for (const GamePatch& g : patches) std::printf("[gameplay] %s\n", g.name.c_str());
         if (!game.mods.empty()) {
@@ -403,7 +403,7 @@ int main(int argc, char** argv) {
     uint64_t ff_frames = 0;
     // battle_speed: the same, automatically, while the scene mode says battle (game.<serial>.battle_speed).
     int battle_speed = game.battle_speed > 1 ? game.battle_speed : 1;  // F2 changes it live
-    const uint32_t scene_mode_addr = SceneModeAddress(engine.DiscSerial());
+    const uint32_t scene_mode_addr = SceneModeAddress(engine.StateDiscId());
     if (battle_speed > 1 && !scene_mode_addr)
         std::fprintf(stderr, "[gameplay] battle_speed=%d: no battle flag known for disc %s, ignored\n", battle_speed,
                      engine.DiscSerial().empty() ? "(unrecognized)" : engine.DiscSerial().c_str());
@@ -440,9 +440,9 @@ int main(int argc, char** argv) {
     const int pad_ff_alone = host::PadButtonId(cfg.pad_hotkeys.at("fast_forward_alone"));
     uint32_t text_default = 0;  // the game's own text delay, seen while text_speed was normal
     auto toggle_option = [&](host::Hotkey h) {
-        const std::string serial = engine.DiscSerial();
-        if (serial.empty()) { notify("hotkeys: disc not recognised"); return; }
-        const uint32_t text_addr = TextSpeedGlobal(serial);
+        const std::string image = engine.StateDiscId();  // "<serial>#<boot EXE hash>": patches are per image
+        if (engine.DiscSerial().empty()) { notify("hotkeys: disc not recognised"); return; }
+        const uint32_t text_addr = TextSpeedGlobal(image);
         if (text_addr && (game.text_speed.empty() || game.text_speed == "normal")) {
             if (const uint32_t v = engine.Read(text_addr, 4)) text_default = v;
         }
@@ -451,7 +451,7 @@ int main(int argc, char** argv) {
         ParseTextSpeed(game.text_speed.empty() ? "normal" : game.text_speed, gameplay.text_speed);
         ParseEncounterRate(game.encounter_rate.empty() ? "normal" : game.encounter_rate, gameplay.encounter_rate);
         gameplay.skip_fmv = game.skip_fmv.value_or(false);
-        option_patches = BuildGamePatches(serial, gameplay);
+        option_patches = BuildGamePatches(image, gameplay);
         std::vector<GamePatch> all = option_patches;
         all.insert(all.end(), file_patches.begin(), file_patches.end());
         engine.SetGamePatches(std::move(all));
@@ -480,7 +480,7 @@ int main(int argc, char** argv) {
         }
         std::string err;  // persist only this game's key, onto the file as it is now (the launcher may have edited it)
         host::Settings disk = settings_path.empty() ? host::DefaultSettings() : host::LoadSettings(settings_path, nullptr);
-        host::GameSettings& dg = disk.games[serial];
+        host::GameSettings& dg = disk.games[engine.DiscSerial()];
         if (h == host::Hotkey::EncounterRate) dg.encounter_rate = game.encounter_rate;
         else if (h == host::Hotkey::TextSpeed) dg.text_speed = game.text_speed;
         else if (h == host::Hotkey::SkipFmv) dg.skip_fmv = game.skip_fmv;

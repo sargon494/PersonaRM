@@ -37,6 +37,19 @@ std::string Lower(const std::string& s) {
     return t;
 }
 
+// Innocent Sin images (Engine::StateDiscId): same serial, different boot EXEs and code layouts (docs/INNOCENT_SIN.md).
+constexpr const char* kIsRev1 = "SLPS02100#a031cd51abc89649";   // Redump (Japan) (Rev 1)
+constexpr const char* kIsTr = "SLPS02100#345e424d62828ac2";     // fan-translated image
+
+// `image` is a serial ("SLPS-02785", any punctuation) or Engine::StateDiscId ("<serial>#<boot EXE hash>").
+// A site key without '#' matches every image of its serial; one with '#' only that boot EXE.
+bool SiteMatches(const char* key, const std::string& image) {
+    const std::string k = key;
+    const size_t kh = k.find('#'), h = image.find('#');
+    if (Normalize(image.substr(0, h)) != k.substr(0, kh)) return false;
+    return kh == std::string::npos || (h != std::string::npos && Lower(image.substr(h + 1)) == k.substr(kh + 1));
+}
+
 } // namespace
 
 bool ParseTextSpeed(const std::string& text, TextSpeed& out) {
@@ -122,37 +135,40 @@ GameplayOptions LoadGameplayMods(const std::string& mods_dir, const std::string&
     return result;
 }
 
-struct TextSpeedSite { const char* serial; uint32_t store_pc, global; };
+struct TextSpeedSite { const char* disc; uint32_t store_pc, store, global; };
 static const TextSpeedSite kSites[] = {
-    {"SLPS02785", 0x8001C6A0u, 0x8007CF14u},   // JP Deluxe Pack, text_init 0x8001C678
-    {"SLUS01158", 0x8001C734u, 0x8007E634u},   // US, text_init 0x8001C70C
+    {"SLPS02785", 0x8001C6A0u, 0xACE60074u, 0x8007CF14u},   // JP Deluxe Pack, text_init 0x8001C678: sw a2,0x74(a3)
+    {"SLUS01158", 0x8001C734u, 0xACE60074u, 0x8007E634u},   // US, text_init 0x8001C70C
+    // Innocent Sin: text_init 0x8001B334 (translated 0x8001B634) keeps the delay at gp+0xC4: sw a2,0xc4(gp)
+    {kIsRev1, 0x8001B358u, 0xAF8600C4u, 0x80078184u},       // gp 0x800780C0
+    {kIsTr, 0x8001B658u, 0xAF8600C4u, 0x8007B254u},         // gp 0x8007B190
 };
 
-uint32_t TextSpeedGlobal(const std::string& serial) {
-    for (const auto& site : kSites) if (Normalize(serial) == site.serial) return site.global;
+uint32_t TextSpeedGlobal(const std::string& image) {
+    for (const auto& site : kSites) if (SiteMatches(site.disc, image)) return site.global;
     return 0;
 }
 
-std::vector<GamePatch> BuildGamePatches(const std::string& serial, const GameplayOptions& options) {
+std::vector<GamePatch> BuildGamePatches(const std::string& image, const GameplayOptions& options) {
     std::vector<GamePatch> patches;
     // Disc 1: text_init stores the per-glyph delay with `sw a2,0x74(a3)` into a global, which
     // msg_win_create copies into each window (+54) and that into each text node
     // (docs/research/TEXT_SYSTEM.md TS-012). Overwrite it after every store. US addresses are the
-    // same code shifted (docs/research/DISC_US_FORENSICS.md).
-    const std::string disc = Normalize(serial);
+    // same code shifted (docs/research/DISC_US_FORENSICS.md). Innocent Sin has the same text_init with the
+    // global gp-relative; its window create copies it to +0x2A.
     auto unsupported = [&](const char* option, const char* value) {
         PRM_LOG_WARN("GAMEPLAY", std::string(option) + "=" + value + ": no patch for disc " +
-                                     (serial.empty() ? "(unrecognized)" : serial) + ", ignored");
+                                     (image.empty() ? "(unrecognized)" : image) + ", ignored");
     };
     bool found = false;
     for (const auto& site : kSites) {
-        if (disc != site.serial || options.text_speed == TextSpeed::Normal) continue;
+        if (!SiteMatches(site.disc, image) || options.text_speed == TextSpeed::Normal) continue;
         found = true;
         GamePatch g;
         g.name = std::string("text_speed=") + TextSpeedName(options.text_speed);
         g.trigger = site.global;
         g.only_if_nonzero = true;   // crt0 clears it to 0: leave that alone
-        g.expect.push_back({site.store_pc, {0x74, 0x00, 0xE6, 0xAC}});  // sw a2,0x74(a3) of this EXE
+        g.expect.push_back({site.store_pc, Le32(site.store)});  // text_init's store of this EXE
         g.write = {site.global, Le32(options.text_speed == TextSpeed::Fast ? 1u : 0u)};
         patches.push_back(std::move(g));
     }
@@ -168,34 +184,58 @@ std::vector<GamePatch> BuildGamePatches(const std::string& serial, const Gamepla
     // rewrites overlay code right after each load (trigger = its last word, so the whole range is in
     // RAM by then; other overlays loaded at that address fail the guard). With --recomp the patched
     // overlay fails its code hash and runs interpreted.
-    struct EncounterSite { const char* serial; uint32_t base; uint32_t words[15]; };
+    // Innocent Sin: the dungeon field F92 (scene mode 0, also at 0x800AB000) has the same step at 0x800AB930, in
+    // registers: v1 = distance (lhu at +4), halved when bit 30 of the flag word 0x8007C8EC (translated 0x8007F9BC)
+    // is set and doubled when bit 31 is, then `jal` the roll (0x80016E48, translated 0x80017148; accumulator at
+    // state +0x10E4, a roll each 512 units). Scripted encounters enter at +0x44 with v1 = 0x7FFF; the battle
+    // overlay F1 calls the roll itself. Both untouched.
+    struct Edit { uint32_t index, word; };
+    struct EncounterSite { const char* disc; uint32_t base; std::vector<uint32_t> words; Edit none; std::vector<Edit> reduced; };
+    static const Edit kEpNone = {0, 0x00008021u};  // addu s0,zero,zero: nothing walked, nothing rolled
+    // Halve on every path: flag 0xC12 >>1 becomes >>2, flag 0xC13 <<1 becomes x1, else >>1.
+    static const std::vector<Edit> kEpReduced = {
+        {8, 0x00028483u},    // +0x20 sra s0,v0,18 (was 17)
+        {11, 0x1440000Au},   // +0x2C bne v0,zero (was beq): flag 0xC13 skips the halving at +0x38
+        {14, 0x00108043u}};  // +0x38 sra s0,s0,1 (was sll s0,s0,1)
+    static const Edit kIsNone = {1, 0x00001821u};  // +0x04 addu v1,zero,zero (was lhu v1,<distance>)
+    // Halve on every path: bit 30 >>1 becomes >>2, bit 31 <<1 becomes x1, else >>1.
+    static const std::vector<Edit> kIsReduced = {
+        {12, 0x00021C83u},   // +0x30 sra v1,v0,18 (was 17)
+        {13, 0x04800008u},   // +0x34 bltz a0 (was bgez): bit 31 goes straight to the roll, the rest falls to +0x3C
+        {16, 0x00031842u}};  // +0x40 srl v1,v1,1 (was sll v1,v1,1), in the delay slot of +0x3C's jump
     static const EncounterSite kEncounter[] = {
         {"SLPS02785", 0x800ABA5Cu, {0x9470A7C8, 0x00021182, 0x3042007F, 0x0C0091C4, 0xA4A21100, 0x10400003, 0x00101400,
                                     0x0802AEAC, 0x00028443, 0x0C0091C4, 0x24040C13, 0x1040000A, 0x3C02800D, 0x0802AEAD,
-                                    0x00108040}},
+                                    0x00108040}, kEpNone, kEpReduced},
         {"SLUS01158", 0x800AFA5Cu, {0x9470E838, 0x00021182, 0x3042007F, 0x0C009271, 0xA4A21100, 0x10400003, 0x00101400,
                                     0x0802BEAC, 0x00028443, 0x0C009271, 0x24040C13, 0x1040000A, 0x3C02800D, 0x0802BEAD,
-                                    0x00108040}},
+                                    0x00108040}, kEpNone, kEpReduced},
+        {kIsRev1, 0x800AB930u, {0x94420000, 0x94638C48, 0x00021182, 0x3042007F, 0xA48210E8, 0x3C028008, 0x8C44C8EC,
+                                0x3C024000, 0x00821024, 0x10400003, 0x00031400, 0x0802AE62, 0x00021C43, 0x04810008,
+                                0x00000000, 0x0802AE62, 0x00031840, 0x3C028008, 0x24428980, 0x8C5010E4, 0x24037FFF,
+                                0xAC4010E4, 0x00032400, 0x0C005B92, 0x00042403}, kIsNone, kIsReduced},
+        {kIsTr, 0x800AB930u, {0x94420000, 0x94638C38, 0x00021182, 0x3042007F, 0xA48210E8, 0x3C028008, 0x8C44F9BC,
+                              0x3C024000, 0x00821024, 0x10400003, 0x00031400, 0x0802AE62, 0x00021C43, 0x04810008,
+                              0x00000000, 0x0802AE62, 0x00031840, 0x3C028008, 0x2442BA50, 0x8C5010E4, 0x24037FFF,
+                              0xAC4010E4, 0x00032400, 0x0C005C52, 0x00042403}, kIsNone, kIsReduced},
     };
     found = false;
     for (const auto& site : kEncounter) {
-        if (disc != site.serial || options.encounter_rate == EncounterRate::Normal) continue;
+        if (!SiteMatches(site.disc, image) || options.encounter_rate == EncounterRate::Normal) continue;
         found = true;
         GamePatch g;
         g.name = std::string("encounter_rate=") + EncounterRateName(options.encounter_rate);
-        g.trigger = site.base + 14 * 4;
-        g.expect.push_back({site.base, Le32s(site.words, 15)});
+        const uint32_t n = uint32_t(site.words.size());
+        g.trigger = site.base + (n - 1) * 4;
+        g.expect.push_back({site.base, Le32s(site.words.data(), n)});
         if (options.encounter_rate == EncounterRate::None) {
-            const uint32_t w = 0x00008021u;  // addu s0,zero,zero: nothing walked, nothing rolled
-            g.write = {site.base, Le32s(&w, 1)};
+            g.write = {site.base + site.none.index * 4, Le32(site.none.word)};
         } else {
-            // Halve on every path: flag 0xC12 >>1 becomes >>2, flag 0xC13 <<1 becomes x1, else >>1.
-            uint32_t w[7];
-            std::copy(site.words + 8, site.words + 15, w);
-            w[0] = 0x00028483u;  // +0x20 sra s0,v0,18 (was 17)
-            w[3] = 0x1440000Au;  // +0x2C bne v0,zero (was beq): flag 0xC13 skips the halving at +0x38
-            w[6] = 0x00108043u;  // +0x38 sra s0,s0,1 (was sll s0,s0,1)
-            g.write = {site.base + 8 * 4, Le32s(w, 7)};
+            // the guarded words from the first edit to the last, edited
+            const uint32_t lo = site.reduced.front().index, hi = site.reduced.back().index;
+            std::vector<uint32_t> w(site.words.begin() + lo, site.words.begin() + hi + 1);
+            for (const Edit& e : site.reduced) w[e.index - lo] = e.word;
+            g.write = {site.base + lo * 4, Le32s(w.data(), w.size())};
         }
         patches.push_back(std::move(g));
     }
@@ -209,7 +249,10 @@ std::vector<GamePatch> BuildGamePatches(const std::string& serial, const Gamepla
     // movie 1). A skip calls the stream stop (0x800935D0 JP) and takes the game's own "skipped" exit
     // (screen cleared, then back to the caller as at the end). The patch sends mode 0 to the Start
     // check: its `j <no check>` becomes `j <mode 1 check>`. Trigger = last guarded word.
-    struct FmvSite { const char* serial; uint32_t base; uint32_t words[24]; uint32_t jump_to_start_check; };
+    // Innocent Sin: the movie overlay is F137 (same slot); play_movie 0x800939FC dispatches on the mode in fp (1 Start,
+    // 2 Cross, 3 any button; pad bytes 0x8007DC48[], translated 0x80080D18[]) and the same `j` (word 7) skips the checks.
+    // Mode 0 is passed by the field event 0x800BCBD0 (game state +0x10B8; the event at 0x800BED84 plays movie 0x13 so).
+    struct FmvSite { const char* disc; uint32_t base; uint32_t words[24]; uint32_t jump_to_start_check; };
     static const FmvSite kFmv[] = {
         {"SLPS02785", 0x80093B48u, {0x24020002, 0x12A20016, 0x2AA20003, 0x10400005, 0x24020001, 0x12A2000A, 0x3C088008, 0x08024F0C,
                                     0x00000000, 0x24020003, 0x12A20016, 0x24020004, 0x12A20028, 0x00000000, 0x08024F0C, 0x00000000,
@@ -219,10 +262,18 @@ std::vector<GamePatch> BuildGamePatches(const std::string& serial, const Gamepla
                                     0x00000000, 0x24020003, 0x12A20016, 0x24020004, 0x12A20028, 0x00000000, 0x08025F0C, 0x00000000,
                                     0x25084F80, 0x8102000E, 0x00000000, 0x30420080, 0x10400025, 0x00000000, 0x08025F0A, 0x00000000},
          0x08025EE2u},  // j 0x80097B88
+        {kIsRev1, 0x80093AF4u, {0x24020002, 0x13C20010, 0x2BC20003, 0x10400005, 0x24020001, 0x13C20008, 0x3C088008, 0x08024EDB,
+                                0x00000000, 0x24020003, 0x13C2000C, 0x3C088008, 0x08024EDB, 0x00000000, 0x2508DC48, 0x8102000E,
+                                0x08024ED7, 0x30420080, 0x3C088008, 0x2508DC48, 0x81020007, 0x08024ED7, 0x30420080, 0x8102DC48},
+         0x08024ECBu},  // j 0x80093B2C (t0 = 0x80080000 from the delay slot before)
+        {kIsTr, 0x80093AF4u, {0x24020002, 0x13C20010, 0x2BC20003, 0x10400005, 0x24020001, 0x13C20008, 0x3C088008, 0x08024EDB,
+                              0x00000000, 0x24020003, 0x13C2000C, 0x3C088008, 0x08024EDB, 0x00000000, 0x25080D18, 0x8102000E,
+                              0x08024ED7, 0x30420080, 0x3C088008, 0x25080D18, 0x81020007, 0x08024ED7, 0x30420080, 0x81020D18},
+         0x08024ECBu},
     };
     found = false;
     for (const auto& site : kFmv) {
-        if (disc != site.serial || !options.skip_fmv) continue;
+        if (!SiteMatches(site.disc, image) || !options.skip_fmv) continue;
         found = true;
         GamePatch g;
         g.name = "skip_fmv";
@@ -253,9 +304,10 @@ std::vector<GamePatch> BuildRevertPatches(const std::vector<GamePatch>& applied)
     return out;
 }
 
-uint32_t SceneModeAddress(const std::string& serial) {
-    const std::string disc = Normalize(serial);
-    return disc == "SLPS02785" ? 0x8007E298u : disc == "SLUS01158" ? 0x8007F9B8u : 0u;
+uint32_t SceneModeAddress(const std::string& image) {
+    // Innocent Sin keeps it at state +0x1098; its scene table entry 2 is the battle overlay F1 (docs/INNOCENT_SIN.md).
+    return SiteMatches("SLPS02785", image) ? 0x8007E298u : SiteMatches("SLUS01158", image) ? 0x8007F9B8u
+         : SiteMatches(kIsRev1, image) ? 0x80079A18u : SiteMatches(kIsTr, image) ? 0x8007CAE8u : 0u;
 }
 
 } // namespace personarm

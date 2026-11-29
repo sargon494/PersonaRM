@@ -37,10 +37,12 @@ bool ParseGameplayManifest(const std::string& manifest_json, GameplayOptions& ou
 /// "priority" that sets it wins, ties by folder name.
 GameplayOptions LoadGameplayMods(const std::string& mods_dir, const std::string& serial);
 
-/// Patches implementing `options` for the disc `serial` ("SLPS-02785", any punctuation). Empty when
+/// Patches implementing `options` for the disc `image`: Engine::StateDiscId ("<serial>#<boot EXE hash>") or a
+/// bare serial ("SLPS-02785", any punctuation). EP sites match every image of their serial; Innocent Sin's
+/// (SLPS-02100) only their own boot EXE, since its Rev 1 and fan-translated images differ in layout. Empty when
 /// every option is at its default or the game has no patch for it: the engine then runs untouched.
 /// An option the disc has no patch for is logged and left out.
-std::vector<GamePatch> BuildGamePatches(const std::string& serial, const GameplayOptions& options);
+std::vector<GamePatch> BuildGamePatches(const std::string& image, const GameplayOptions& options);
 
 /// For live toggles: patches that undo `applied` ones whose written bytes lie inside one of their `expect`
 /// ranges (the encounter and movie code rewrites). Each guards on the patched bytes being in RAM. Text speed
@@ -48,12 +50,13 @@ std::vector<GamePatch> BuildGamePatches(const std::string& serial, const Gamepla
 std::vector<GamePatch> BuildRevertPatches(const std::vector<GamePatch>& applied);
 
 /// RAM word holding the per-glyph text delay (0 = unknown disc); the game's own value is what "normal" means.
-uint32_t TextSpeedGlobal(const std::string& serial);
+uint32_t TextSpeedGlobal(const std::string& image);
 
-/// RAM word holding the scene mode of the disc (game state +0x10B0: 0x8007E298 JP disc 1, 0x8007F9B8 US), 0 when
-/// unknown. The scene loop loads the overlay of table entry (mode & 0xFF); 2 = F0789, the battle overlay (field
-/// encounters store 0x1002).
-uint32_t SceneModeAddress(const std::string& serial);
+/// RAM word holding the scene mode of the disc (game state +0x10B0: 0x8007E298 JP disc 1, 0x8007F9B8 US; Innocent
+/// Sin +0x1098: 0x80079A18 Rev 1, 0x8007CAE8 translated), 0 when unknown. `image` as for BuildGamePatches. The scene
+/// loop loads the overlay of table entry (mode & 0xFF); 2 = the battle overlay (F0789, IS F1; field encounters
+/// store 0x1002).
+uint32_t SceneModeAddress(const std::string& image);
 inline bool IsBattleScene(uint32_t mode) { return (mode & 0xFFu) == 2u; }
 
 } // namespace personarm
