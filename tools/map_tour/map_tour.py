@@ -7,7 +7,7 @@ Developer tool (not shipped). See docs/MAP_TOUR.md.
         --state <field.state> --out <folder outside the repo> --areas 0-120 [--jobs 6]
 
 Needs Pillow. Writes <out>/<area>/{43,169}/frame_*.png, <out>/<area>/*.log and <out>/index.html.
-JP or US disc 1. --sdl <personarm_sdl.exe> adds the player-config pass (GPU 4x, --interp 120) per area.
+EP disc 1 (JP or US) or Innocent Sin (SLPS-02100). --sdl <personarm_sdl.exe> adds the player-config pass (GPU 4x, --interp 120) per area.
 """
 import argparse
 import concurrent.futures as cf
@@ -23,6 +23,11 @@ try:
     from PIL import Image, ImageChops, ImageFilter, ImageStat
 except ImportError:  # pragma: no cover
     sys.exit("map_tour needs Pillow (pip install pillow)")
+
+
+# Per game: the field overlay the map change reloads (F0042 on EP, F0161 on Innocent Sin) and the full area range.
+FIELD_FILE = {'SLPS-02100': 161}
+AREAS = {'SLPS-02100': '0-396'}
 
 
 def parse_areas(spec):
@@ -401,7 +406,7 @@ def tour_area(o, area, start):
         if tag == '43':
             if 'warp area' not in text:
                 res['flags'].append('HIGH no warp (state not in the F0042 field?)')
-            elif not re.search(r'warp area[\s\S]*load_file_by_id\(id=42 ', text):
+            elif not re.search(r'warp area[\s\S]*load_file_by_id\(id=%d ' % FIELD_FILE.get(o.serial, 42), text):
                 res['flags'].append('HIGH field not reloaded')
             m = re.search(r'unimplemented:([^\n]*)', text)
             if m and m.group(1).strip() != 'none':
@@ -486,7 +491,7 @@ def main():
     ap.add_argument('--disc')
     ap.add_argument('--state', help='save state in the F0042 field (docs/MAP_TOUR.md)')
     ap.add_argument('--out', required=True, help='output folder (keep it outside the repo)')
-    ap.add_argument('--areas', default='0-323')
+    ap.add_argument('--areas', help='default: every area of the game (EP 0-323, IS 0-396)')
     ap.add_argument('--frames', type=int, default=600, help='frames to run after the state (default 600)')
     ap.add_argument('--every', type=int, default=150)
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2))
@@ -514,7 +519,7 @@ def main():
     start = int(m.group(1))
     m = re.search(r'\] disc (\S+) entry', text)
     o.serial = m.group(1) if m else 'unknown'
-    areas = parse_areas(o.areas)
+    areas = parse_areas(o.areas or AREAS.get(o.serial, '0-323'))
     results = []
     with cf.ProcessPoolExecutor(o.jobs) as ex:  # processes: the GPU-pass image analysis is CPU bound
         for r in ex.map(functools.partial(tour_area, o, start=start), areas):

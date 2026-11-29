@@ -1,0 +1,15 @@
+# personarm --boot <innocent_sin_rev1.cue> --memcard1 <card.mcd> --input-script docs/examples/is_rev1_continue_from_card1.txt --max-frames 4000
+# Persona 2: Innocent Sin, Redump "(Japan) (Rev 1)" image, slot 1 holding the save of is_rev1_save_to_card1.txt:
+# title, CONTINUE (preselected when the card has a save), slot 1, FILE 1, confirm. The field (F0161, area 15, the
+# live house) is back by f3260. Lines: <frame> <button> [<hold frames, default 5>].
+# skip the opening movie, then the title
+1900 start
+2100 start
+# CONTINUE
+2260 circle
+# load slot prompt: 差込口1
+2560 circle
+# file list: FILE 1
+2860 circle
+# "FILE1のデータをロードします よろしいですか?" はい
+3160 circle
