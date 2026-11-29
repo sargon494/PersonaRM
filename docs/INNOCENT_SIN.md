@@ -38,18 +38,30 @@ six menu items, the translated image an English one with two.
 - Launcher: a library entry next to EP, found by its serial (Find my discs, Browse). It has a Japanese disc
   field only, and boots that disc whatever the Language setting is.
 - Memory cards, per-game settings and save-state slot files use the serial `SLPS-02100` (`game.SLPS-02100`
-  in settings.json, `SLPS-02100.state<N>`), so both images share them; whether a card saved on one image
-  loads on the other is untested.
-- Memory card (Rev 1): the game's own save menu writes FILE 1 (`BISLPS-021000`) to a fresh `--memcard1`
-  card, and CONTINUE loads it back into the field. Scripts from power-on:
-  [is_rev1_save_to_card1.txt](examples/is_rev1_save_to_card1.txt) (with `--warp-map 15 --warp-at 12350`:
-  the opening keeps セーブ greyed, see "Save disabled" below, so the script moves to the live house, whose
-  scene ends with saving allowed; "セーブが終了しました" at ~f16 000) and
-  [is_rev1_continue_from_card1.txt](examples/is_rev1_continue_from_card1.txt) (title, CONTINUE, slot 1,
-  FILE 1: scene mode 1 and F0161 in area 15 by f3 260). A save state records the image as `<serial>#<boot EXE hash>` (the hash that names
+  in settings.json, `SLPS-02100.state<N>`), so both images share them (but see the cross-image card result
+  below). A save state records the image as `<serial>#<boot EXE hash>` (the hash that names
   the native cache), so a state made on one image is refused on the other ("state is for another image of
   SLPS-02100"). States written before this (serial only) still load on any image of their serial, as
   older EP states do.
+- Memory card, both images: the game's own save menu writes FILE 1 (`BISLPS-021000`) to a fresh
+  `--memcard1` card, and CONTINUE loads it back into the field. Scripts from power-on:
+  [is_rev1_save_to_card1.txt](examples/is_rev1_save_to_card1.txt) (Rev 1, with `--warp-map 15 --warp-at 12350`)
+  and [is_save_to_card1.txt](examples/is_save_to_card1.txt) (translated, `--warp-map 15 --warp-at 13950`). The
+  opening keeps セーブ / Save greyed ("Save disabled" below, confirmed on both images: 1 at the first free
+  movement, 0 once the live house's scene has run), so the scripts move to the live house, whose scene ends
+  with saving allowed; "セーブが終了しました" / "Saving complete." at ~f16 000 / ~f17 600.
+  [is_rev1_continue_from_card1.txt](examples/is_rev1_continue_from_card1.txt) works on both images (title,
+  CONTINUE, slot 1, FILE 1): scene mode 1 and F0161 in area 15 by f3 260. Loading rewrites one byte of the
+  card (`0x1F80`, the card's write-test frame), nothing in the save.
+- Cards across images:
+  - a Rev 1 save on the translated image: CONTINUE lists it (the Japanese name shows as `?/?/?`, the
+    translation's font has no kana) and loads it into the field (area 15, f3 253). Works.
+  - a translated save on Rev 1: **fails**. The file list draws the entry garbled (no name, misplaced
+    fields); confirming the load gives 552 address errors (`code 4` at `0x8001A86C`, a GPU primitive-list
+    walker reading a misaligned pointer, so the drawing list is corrupt) and a black screen, still in scene
+    mode 4 at f4 200; the field is never reached. The translated save holds the English name in the
+    translation's text encoding, which Rev 1's text code cannot draw. Players moving from the translated
+    image to Rev 1 need a separate card (per-image cards, or a warning).
 
 ## Engine addresses (boot harness, tours)
 
@@ -73,7 +85,7 @@ Game state block: `0x80078980` (Rev 1) / `0x8007BA50` (translated); EP JP `0x800
 | Entry / room word (s16, `+0x1116`) | `0x80079A96` | `0x8007CB66` | `0x8007E340` | MEDIUM | indexes the scene table `0x8006DE90` (8-byte rows) in `0x80027A60`, the twin of EP's; 8 in the first free movement. Not changed by the warp (the area's own script picks its start), not traced further |
 | Field request byte (u8, F0161 data) | `0x800D70A8` | `0x800D72F8` | `0x800DE798` | HIGH | F0161's per-frame handler `0x800BB930` (translated `0x800BBB7C`) switches on it (jump table `0x800AB084`, 16 cases); 1..5 request scene `0xA4` (F0164, map change) entry `0x80093134`, 6 requests `0xA5` (F0165, battle transition) entry `0x80094254` |
 | Event battle id (u8, `+0x10F1`) | `0x80079A71` | `0x8007CB41` | `0x8007E2F1` | HIGH | the F0161 event function `0x800BCBAC` (translated `0x800BCDF8`) stores it with scene mode 0x1002 and request byte 6, as EP's `0x800BE754` does; the battle overlay (read to `0x800AB000`) indexes a 64-byte table at `0x8010C56C` with it |
-| Save disabled (u32, `+0x110C`) | `0x80079A8C` | (`0x8007CB5C`, by the shift) | | HIGH | 1 greys セーブ in the main menu (`0x8009BE60` of the menu overlay, also bit `0x200` of `0x8007C880`); set by an event-script opcode (`0x8002B298`), cleared when F0161 starts. The opening sets it |
+| Save disabled (u32, `+0x110C`) | `0x80079A8C` | `0x8007CB5C` | | HIGH | 1 greys セーブ in the main menu (`0x8009BE60` of the menu overlay, also bit `0x200` of `0x8007C880`); set by an event-script opcode (`0x8002B298`, translated `0x8002B534`), cleared when F0161 starts (`0x800AB970` / `0x800AB98C`); watched on both images: 1 at the first free movement, 0 after the live house scene. The opening sets it |
 
 The map change: `--warp-map N` logs `scene request id 0xFFFFFFFF -> 0x000000A4`, `load_file_by_id(164)`, then
 `load_file_by_id(161)` (the field reloaded). The battle: `--warp-battle N` logs scene mode `0x1002`, F0165 and a
@@ -91,10 +103,12 @@ From a state at the first free movement (Rev 1: `is_rev1_new_game_to_field.txt` 
   and the GPU 4x / 120 Hz pass. No hang, crash or unimplemented BIOS call; both images give the same flags.
   31 areas flagged, of which 8 are real GPU renderer differences (one present stepping back in a scroll, a
   thin light beam one pixel off, line ends a few levels off); the rest are checker artefacts.
-- **Battle tour** ([BATTLE_TOUR.md](BATTLE_TOUR.md#innocent-sin-slps-02100)), Rev 1: event battles 1-70 and the
-  8 main-menu cases. Valid ids are 1-60 (id 18 unused); native code matches the interpreter in every case;
-  no GPU flag; 14 battles hit address-error exceptions with the one-member party of the opening state.
+- **Battle tour** ([BATTLE_TOUR.md](BATTLE_TOUR.md#innocent-sin-slps-02100)), both images: event battles 1-70
+  and the 8 main-menu cases. Valid ids are 1-60 (id 18 unused); native code matches the interpreter in every
+  case; no GPU flag; the menus pass. Some battles hit address-error exceptions with the one-member party of
+  the opening state: 14 ids on Rev 1, 7 on the translated image (same code sites, shifted by `+0x300`).
 - **Memory card**: see "What works".
+
 ## What it needed
 
 - **HLE BIOS**: libapi's `_patch_pad` takes the address of `B(5Bh)` from the B0 table and calls `+884h` /
@@ -113,8 +127,7 @@ From a state at the first free movement (Rev 1: `is_rev1_new_game_to_field.txt` 
 - Only the opening hour was played; battles and areas are reached by warps from the opening state, so the
   party, money and story flags are the opening's. The Velvet Room and the later movies are untested.
   `B(14h)` StopPAD is still unimplemented (logged once, harmless so far).
-- The memory card scripts cover Rev 1 only; the translated image's save menu is the same code (shifted) but
-  was not run.
+- A card saved on the translated image does not load on Rev 1 (see "Cards across images").
 - Not compared against a reference emulator (PCSX-Redux) yet; the native code is only checked against the
   interpreter.
 
