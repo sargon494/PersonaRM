@@ -9,7 +9,8 @@ Developer tool (not shipped). See docs/BATTLE_TOUR.md.
         --state <F0042 field.state> --out <folder outside the repo> --battles 1-60 --menus all [--jobs 12] \
         [--sdl build/Release/Release/personarm_sdl.exe]
 
-Needs Pillow; reuses the GPU analysis of tools/map_tour/map_tour.py. JP or US disc 1.
+Needs Pillow; reuses the GPU analysis of tools/map_tour/map_tour.py. EP disc 1 (JP or US) or Innocent Sin
+(the battle overlay and the main menu sit where EP has them).
 """
 import argparse
 import concurrent.futures as cf
