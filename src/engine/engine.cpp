@@ -2,6 +2,7 @@
 #include "core/save_manager.h"
 #include "core/logger.h"
 #include "core/state_io.h"
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
@@ -495,10 +496,20 @@ bool Engine::BootFromDisc(const std::string& disc_path) {
         return false;
     }
 
-    return BootExecutable(exe_payload.data(), exe_payload.size());
+    if (!BootExecutable(exe_payload.data(), exe_payload.size())) return false;
+    char hash[20];
+    std::snprintf(hash, sizeof hash, "%016llx",
+                  static_cast<unsigned long long>(recomp::Fnv1a64(exe_payload.data(), exe_payload.size())));
+    m_state_disc = m_trace_disc + "#" + hash;
+    return true;
+}
+
+bool Engine::StateDiscMatches(const std::string& saved, const std::string& running) {
+    return saved == running || (saved.find('#') == std::string::npos && saved == running.substr(0, running.find('#')));
 }
 
 bool Engine::BootExecutable(const uint8_t* exe_buffer, size_t exe_size) {
+    m_state_disc = m_trace_disc;  // BootFromDisc adds the EXE hash once this succeeds
     Reset();
     SetupMemoryBus();
     if (m_config.enable_bios_hle) {
@@ -1191,7 +1202,7 @@ void Engine::SaveState(std::vector<uint8_t>& out) {
     char magic[8];
     std::memcpy(magic, kStateMagic, 8);
     uint32_t version = kStateVersion;
-    std::string serial = m_trace_disc, build = BuildId();
+    std::string serial = m_state_disc, build = BuildId();
     uint64_t frame = m_frame_counter;
     io.Raw(magic, 8);
     io(version);
@@ -1217,9 +1228,13 @@ bool Engine::LoadState(const std::vector<uint8_t>& in, std::string* err) {
     io.Seq(build);
     io(frame);
     if (!io.Ok()) return fail("truncated save state header");
-    if (serial != m_trace_disc)
-        return fail("state is for disc " + (serial.empty() ? std::string("(unrecognized)") : serial) + ", the running disc is " +
-                    (m_trace_disc.empty() ? std::string("(unrecognized)") : m_trace_disc));
+    if (!StateDiscMatches(serial, m_state_disc)) {
+        const std::string saved_serial = serial.substr(0, serial.find('#'));
+        if (saved_serial == m_trace_disc)
+            return fail("state is for another image of " + (m_trace_disc.empty() ? std::string("(unrecognized)") : m_trace_disc));
+        return fail("state is for disc " + (saved_serial.empty() ? std::string("(unrecognized)") : saved_serial) +
+                    ", the running disc is " + (m_trace_disc.empty() ? std::string("(unrecognized)") : m_trace_disc));
+    }
     // The format version guards the layout; another build of the same format loads (states survive updates).
     if (build != BuildId())
         PRM_LOG_WARN("ENGINE", "loading a state made by build " + build + " into build " + BuildId());

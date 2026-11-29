@@ -35,10 +35,12 @@ six menu items, the translated image an English one with two.
   every 600 to f14 400 (55.9 frames/s interpreted, 103.6 with TinyCC, headless `--boot`).
 - Launcher: a library entry next to EP, found by its serial (Find my discs, Browse). It has a Japanese disc
   field only, and boots that disc whatever the Language setting is.
-- Save states, memory cards and per-game settings use the serial `SLPS-02100` (`game.SLPS-02100` in
-  settings.json), so both images share them. Memory card saves are presumably compatible; save states are
-  not, and a state made on one image must not be loaded on the other (the state header checks the serial,
-  not the EXE).
+- Memory cards, per-game settings and save-state slot files use the serial `SLPS-02100` (`game.SLPS-02100`
+  in settings.json, `SLPS-02100.state<N>`), so both images share them; memory card saves are presumably
+  compatible (untested). A save state records the image as `<serial>#<boot EXE hash>` (the hash that names
+  the native cache), so a state made on one image is refused on the other ("state is for another image of
+  SLPS-02100"). States written before this (serial only) still load on any image of their serial, as
+  older EP states do.
 
 ## What it needed
 
@@ -60,7 +62,6 @@ six menu items, the translated image an English one with two.
   untested. `B(14h)` StopPAD is still unimplemented (logged once, harmless so far).
 - Not compared against a reference emulator (PCSX-Redux) yet; the native code is only checked against the
   interpreter.
-- Save state slots are shared by the two images (see above).
 
 ## Credits
 

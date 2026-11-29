@@ -315,7 +315,7 @@ static void TestEngine() {
     rejected(bad);
     {  // another build of the same format version loads (warning only)
         std::vector<uint8_t> other = state;
-        other[8 + 4 + 8 + e.DiscSerial().size() + 8] ^= 1;  // first byte of the build id
+        other[8 + 4 + 8 + e.StateDiscId().size() + 8] ^= 1;  // first byte of the build id
         std::string why;
         CHECK(e.LoadState(other, &why) && e.GetFrameCount() == 3);
         CHECK(e.LoadState(after, &why) && e.GetFrameCount() == frame1);
@@ -331,6 +331,13 @@ static void TestEngine() {
     rejected(bad);
     rejected({});
     e.Shutdown();
+
+    // Image identity (serial#exe hash): same image, another image of the serial, a state from before the hash.
+    CHECK(Engine::StateDiscMatches("SLPS-02100#a031cd51abc89649", "SLPS-02100#a031cd51abc89649"));
+    CHECK(!Engine::StateDiscMatches("SLPS-02100#345e424d62828ac2", "SLPS-02100#a031cd51abc89649"));
+    CHECK(Engine::StateDiscMatches("SLPS-02785", "SLPS-02785#748194e9fdc41c94"));
+    CHECK(!Engine::StateDiscMatches("SLUS-01158", "SLPS-02785#748194e9fdc41c94"));
+    CHECK(Engine::StateDiscMatches("", ""));  // bare BootExecutable, nothing recognised
 }
 
 int main() {
