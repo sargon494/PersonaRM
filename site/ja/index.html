@@ -71,12 +71,12 @@
                 <p class="eyebrow">ネイティブ PC ランタイム · ペルソナ2 罰</p>
                 <h1><span class="l1">ゲームをネイティブで動かす。</span> <span class="l2">コピーはご自身で。</span></h1>
                 <p class="lead">
-                    「ペルソナ2 罰」を PC で動かすオープンソースのランチャー兼ランタイムです。非常に実験的ですが、
+                    「ペルソナ2 罰」を PC で動かすオープンソースのランチャー兼ランタイムです。「ペルソナ2 罪」は初期対応です。非常に実験的ですが、
                     イントロ、ストーリーシーン、自由移動、最初の戦闘はすでに動作します。
                 </p>
                 <div class="actions">
                     <div class="dl">
-                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">v0.2.7 をダウンロード</a>
+                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">v0.3.0 をダウンロード</a>
                         <small>Windows / Linux · ディスクはご自身で用意 · 実験的</small>
                     </div>
                     <a class="btn" href="https://github.com/sargon494/PersonaRM">ソースを見る</a>
@@ -101,7 +101,7 @@
                 </article>
                 <article class="card reveal">
                     <h3>あなたのディスク、あなたのファイル</h3>
-                    <p>お持ちのコピーから作ったディスクイメージを指定します。対応:日本版(ディスク 1、主なターゲット)と米国英語版。日本版のディスク 2(プロモーション用ディスク)も起動します。</p>
+                    <p>お持ちのコピーから作ったディスクイメージを指定します。対応:日本版(ディスク 1、主なターゲット)と米国英語版、「ペルソナ2 罪」(日本版、初期対応)。日本版のディスク 2(プロモーション用ディスク)も起動します。ディスクイメージは .cue/.bin、.iso、.chd に対応します。</p>
                 </article>
                 <article class="card reveal">
                     <h3>ランチャーが製品です</h3>
@@ -118,6 +118,7 @@
             <p class="intro reveal">非常に実験的で、まだ最後まで遊べるわけではありません。現在動作するもの:</p>
             <ul class="today reveal">
                 <li>イントロ、タイトル画面、ニューゲーム、ストーリーシーン、自由移動、最初の戦闘。</li>
+                <li>ペルソナ2 罪:初期対応。電源投入から最初の自由移動まで、ネイティブコードで動作します。</li>
                 <li>メモリーカードのセーブとロード、ステートセーブ。</li>
                 <li>Linux x64(v0.2.6 から):Ubuntu で検証済み。v0.2.7 から GPU レンダラーも Linux で動作します(Vulkan)。現在はソフトウェア Vulkan ドライバーでのみ検証済みです。</li>
                 <li>ネイティブコード(再コンパイル、Windows と Linux):インタプリタより約 2 倍速く、日本版ディスク 1 で結果は同一。</li>
@@ -132,7 +133,13 @@
                     <p><strong>戦闘</strong> 最初の戦闘は遊べます。ストーリーの残りはこれからプレイして確認します。</p>
                 </li>
                 <li><span class="chip works">動作</span>
-                    <p><strong>セーブ</strong> メモリーカードとステートセーブ。</p>
+                    <p><strong>ペルソナ2 罰</strong> このフェーズは完了しました。自動チェックでは、日本版と米国版のディスクのすべてのフィールドエリア(0〜323)を 4:3、16:9、GPU 4x・120 Hz で訪れ、全 63 のイベント戦闘とメインメニューを確認しました。ネイティブコードはインタプリタと、GPU はソフトウェアレンダラーと比較しています。チェックから修正した点は、120 Hz の戦闘で床が 1 フレームだけ光る問題と、120 Hz で静止しているオブジェクトが跳ねる問題です。既知の問題:米国版のイベント戦闘 45 と 62 でエラーが発生します(調査中)。プレイヤーからの報告も引き続き歓迎します。</p>
+                </li>
+                <li><span class="chip progress">初期対応</span>
+                    <p><strong>ペルソナ2 罪</strong>(日本版、SLPS-02100)は、電源投入からイントロ、タイトル、ニューゲーム、名前入力を経て最初の自由移動まで、音声付きでネイティブコードにより起動します。日本語オリジナル版ディスク(Rev 1)とファン翻訳のディスクイメージで検証しました。ランチャーではペルソナ2 罰の隣に表示されます。最初の自由移動より先はまだ検証していません(戦闘、セーブ、後半のストーリーは未確認)。</p>
+                </li>
+                <li><span class="chip works">動作</span>
+                    <p><strong>セーブ</strong> メモリーカードとステートセーブ。ステートは作成したディスクイメージを記録し、同じゲームの別のイメージで作ったステートは読み込めません。以前のステートも読み込めます。</p>
                 </li>
                 <li><span class="chip works">動作</span>
                     <p><strong>フレームレートと解像度</strong> 30/60/90/120 fps(90 と 120 では 3D の背景だけを補間するため、テクスチャのちらつきはありません)、GPU レンダラーで 4K まで。高解像度での細い線やタイルの継ぎ目は修正済みです。GPU レンダラーでメニューのポートレートとテキストがちらつく問題も修正済みです。 4x では GPU レンダラーの画像がソフトウェアレンダラーと完全に一致し、静止した場面やメニューに残っていたちらつきもなくなりました。</p>
@@ -162,11 +169,11 @@
             <ol class="steps">
                 <li class="reveal">
                     <h3>正規のコピーを用意する</h3>
-                    <p>お持ちのコピーの<em>ペルソナ2 罰</em>のディスクが必要です。ディスクイメージとして用意してください。</p>
+                    <p>お持ちのコピーの<em>ペルソナ2 罰</em>(または<em>ペルソナ2 罪</em>)のディスクが必要です。ディスクイメージとして用意してください。</p>
                 </li>
                 <li class="reveal">
                     <h3>PersonaRM をダウンロードする</h3>
-                    <p><a href="https://github.com/sargon494/PersonaRM/releases/latest">最新リリース</a>(v0.2.7)から
+                    <p><a href="https://github.com/sargon494/PersonaRM/releases/latest">最新リリース</a>(v0.3.0)から
                         Windows 用の zip、または Linux x64 用の tar.gz をダウンロードし、展開して <code>PersonaRM.exe</code> を実行します(Linux では <code>tar xzf</code> で展開し、<code>./PersonaRM</code> を実行)。</p>
                 </li>
                 <li class="reveal">
@@ -222,7 +229,7 @@ personarm_sdl "/path/to/disc1.cue" --recomp --memcard1 "/path/to/card1.mcd"</cod
                 </article>
                 <article class="feature reveal">
                     <h3>ディスクの処理</h3>
-                    <p>ISO 9660 と生の CD-ROM XA イメージを <code>.cue</code> の解決付きで扱い、ゲームのデータファイルをマップするツールも備えます。開発者向けのマップツアーは、すべてのフィールドエリアを自動で読み込んで見た目の問題を探します(日本版ディスク 1 の 300 エリアすべてが読み込まれます)。</p>
+                    <p>ISO 9660、生の CD-ROM XA イメージ、<code>.chd</code> を <code>.cue</code> の解決付きで扱い、ゲームのデータファイルをマップするツールも備えます。開発者向けのマップツアーは、すべてのフィールドエリアを自動で読み込んで見た目の問題を探します(日本版と米国版のディスクで、フィールドエリア 0〜323 のすべてが読み込まれます)。</p>
                 </article>
                 <article class="feature reveal">
                     <h3>表示モード</h3>
@@ -234,7 +241,7 @@ personarm_sdl "/path/to/disc1.cue" --recomp --memcard1 "/path/to/card1.mcd"</cod
                 </article>
                 <article class="feature reveal">
                     <h3>メモリーカードとセーブ</h3>
-                    <p><code>--memcard1</code> と <code>--memcard2</code> で標準の 128 KB カードファイルを指定します。ステートセーブはマシン全体をいつでも保存します。</p>
+                    <p><code>--memcard1</code> と <code>--memcard2</code> で標準の 128 KB カードファイルを指定します。ステートセーブはマシン全体をいつでも保存します。各ステートは作成したディスクイメージを記録し、同じゲームの別のイメージのステートは読み込めません。</p>
                 </article>
             </div>
             <h3 class="sub reveal">開発に参加する</h3>
@@ -270,7 +277,7 @@ personarm_sdl "/path/to/disc1.cue" --recomp --memcard1 "/path/to/card1.mcd"</cod
             <h2><em>降りる</em>準備はできましたか?</h2>
             <p>ランチャーをダウンロードし、ご自身のディスクを指定して PLAY を押すだけです。</p>
             <div class="dl">
-                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">v0.2.7 をダウンロード</a>
+                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">v0.3.0 をダウンロード</a>
                 <small>Windows / Linux · ディスクはご自身で用意 · 実験的</small>
             </div>
             <p class="dev-note">開発者の方は <a href="https://github.com/sargon494/PersonaRM">クローンしてソースからビルド</a>してください。</p>

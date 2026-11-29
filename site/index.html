@@ -67,12 +67,12 @@
                 <p class="eyebrow">Native PC runtime · Persona 2: Eternal Punishment</p>
                 <h1><span class="l1">Run the game natively.</span> <span class="l2">Bring your own copy.</span></h1>
                 <p class="lead">
-                    An open-source launcher and runtime for Persona 2: Eternal Punishment on PC. Very experimental:
+                    An open-source launcher and runtime for Persona 2: Eternal Punishment, with early support for Persona 2: Innocent Sin, on PC. Very experimental:
                     the intro, story scenes, free movement and the first battles already run.
                 </p>
                 <div class="actions">
                     <div class="dl">
-                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Download v0.2.7</a>
+                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Download v0.3.0</a>
                         <small>Windows and Linux · bring your own disc · experimental</small>
                     </div>
                     <a class="btn" href="https://github.com/sargon494/PersonaRM">View source</a>
@@ -99,7 +99,7 @@
                 <article class="card reveal">
                     <h3>Your disc, your files</h3>
                     <p>Point it at a disc image from a copy you own. Supported: the Japanese release (disc 1, the main
-                        target) and the US English release. The Japanese disc 2, a promo disc, also boots.</p>
+                        target), the US English release and Persona 2: Innocent Sin (Japan, early support). The Japanese disc 2, a promo disc, also boots. Disc images can be .cue/.bin, .iso or .chd.</p>
                 </article>
                 <article class="card reveal">
                     <h3>The launcher is the product</h3>
@@ -117,6 +117,7 @@
             <p class="intro reveal">Very experimental, and not fully playable yet. What works today:</p>
             <ul class="today reveal">
                 <li>Intro, title screen, new game, story scenes, free movement and the first battles.</li>
+                <li>Persona 2: Innocent Sin: early support, from power-on to the first free movement.</li>
                 <li>Saving and loading memory cards, and save states.</li>
                 <li>Linux x64 from v0.2.6: tested on Ubuntu. Since v0.2.7 the GPU renderer also runs on Linux (Vulkan), tested so far only on a software Vulkan driver.</li>
                 <li>Native code (recompiled, Windows and Linux): about 2x faster than the interpreter, with identical results on JP disc 1.</li>
@@ -132,7 +133,13 @@
                         checked.</p>
                 </li>
                 <li><span class="chip works">Works</span>
-                    <p><strong>Saves</strong> Memory cards, plus save states.</p>
+                    <p><strong>Eternal Punishment</strong> This phase is complete. Automated checks visit every field area (0-323) on the JP and US discs in 4:3, 16:9 and GPU 4x at 120 Hz, and all 63 event battles plus the main menus, comparing native code with the interpreter and the GPU with the software renderer. Fixed from those checks: a one-frame floor flash in battles at 120 Hz, and a still object jumping at 120 Hz. Known: US event battles 45 and 62 raise errors (under investigation). Player reports are still welcome.</p>
+                </li>
+                <li><span class="chip progress">Early support</span>
+                    <p><strong>Persona 2: Innocent Sin</strong> (Japan, SLPS-02100) boots from power-on through the intro, title, new game and name entry to the first free movement, with sound, using native code. Tested with the original Japanese disc (Rev 1) and a fan-translated disc image. It appears in the launcher next to Eternal Punishment. Not yet tested past the first free movement: battles, saving and the later story are untested.</p>
+                </li>
+                <li><span class="chip works">Works</span>
+                    <p><strong>Saves</strong> Memory cards, plus save states. A save state records the disc image it was made on; one from another image of the same game is refused. Older states still load.</p>
                 </li>
                 <li><span class="chip works">Works</span>
                     <p><strong>Frame rate and resolution</strong> 30/60/90/120 fps (at 90 and 120 only 3D scenery is interpolated, so no texture jitter); up to 4K with the GPU renderer. Stray lines and tile seams at high resolution are fixed. Portraits and text no longer jitter in menus on the GPU renderer. At 4x it now draws exactly the same image as the software renderer, with no residual shimmer on static scenes and menus.</p>
@@ -162,13 +169,13 @@
             <ol class="steps">
                 <li class="reveal">
                     <h3>Get a legal copy</h3>
-                    <p>You need the disc of <em>Persona 2: Eternal Punishment</em>, from a copy you own, as a disc image.
+                    <p>You need the disc of <em>Persona 2: Eternal Punishment</em> (or <em>Persona 2: Innocent Sin</em>), from a copy you own, as a disc image.
                     </p>
                 </li>
                 <li class="reveal">
                     <h3>Download PersonaRM</h3>
                     <p>Get the Windows zip (or the Linux x64 tar.gz) from the <a href="https://github.com/sargon494/PersonaRM/releases/latest">latest
-                            release</a> (v0.2.7), unzip it and run <code>PersonaRM.exe</code>. On Linux, unpack the tar.gz with <code>tar xzf</code> and run <code>./PersonaRM</code>.</p>
+                            release</a> (v0.3.0), unzip it and run <code>PersonaRM.exe</code>. On Linux, unpack the tar.gz with <code>tar xzf</code> and run <code>./PersonaRM</code>.</p>
                 </li>
                 <li class="reveal">
                     <h3>Set your disc and press PLAY</h3>
@@ -226,8 +233,8 @@ personarm_sdl "/path/to/disc1.cue" --recomp --memcard1 "/path/to/card1.mcd"</cod
                 </article>
                 <article class="feature reveal">
                     <h3>Disc handling</h3>
-                    <p>ISO 9660 and raw CD-ROM XA images with <code>.cue</code> resolution, plus tools that map the
-                        game's data files. A developer map tour loads every field area automatically to find visual problems (all 300 JP disc 1 areas load).</p>
+                    <p>ISO 9660, raw CD-ROM XA images and <code>.chd</code> with <code>.cue</code> resolution, plus tools that map the
+                        game's data files. A developer map tour loads every field area automatically to find visual problems (every field area, 0-323, on the JP and US discs).</p>
                 </article>
                 <article class="feature reveal">
                     <h3>Display modes</h3>
@@ -241,7 +248,7 @@ personarm_sdl "/path/to/disc1.cue" --recomp --memcard1 "/path/to/card1.mcd"</cod
                 <article class="feature reveal">
                     <h3>Memory card and saves</h3>
                     <p>Standard 128 KB card files via <code>--memcard1</code> and <code>--memcard2</code>. Save states
-                        snapshot the whole machine at any moment.</p>
+                        snapshot the whole machine at any moment. Each state records its disc image; a state from another image of the same game is refused.</p>
                 </article>
             </div>
             <h3 class="sub reveal">Work on it</h3>
@@ -282,7 +289,7 @@ personarm_sdl "/path/to/disc1.cue" --recomp --memcard1 "/path/to/card1.mcd"</cod
             <h2>Ready to <em>descend</em>?</h2>
             <p>Download the launcher, point it at your own disc and press PLAY.</p>
             <div class="dl">
-                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Download v0.2.7</a>
+                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Download v0.3.0</a>
                 <small>Windows and Linux · bring your own disc · experimental</small>
             </div>
             <p class="dev-note">Developer? <a href="https://github.com/sargon494/PersonaRM">Clone and build from source</a>.</p>
