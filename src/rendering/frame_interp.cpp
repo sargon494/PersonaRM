@@ -58,7 +58,10 @@ uint64_t Key(const uint32_t* w, uint32_t n) {
         int slot[4];
         uint32_t words = 0;
         const int nv = VertexSlots(cmd, slot, words);
-        for (int k = 0; k < nv; ++k) mix(w[slot[k] + 1]);  // UV (+ CLUT / texpage) after each vertex
+        // UV after each vertex, plus CLUT (1st) / texpage (2nd): only the bits the GPU reads (psx-spx). Games
+        // leave stale data in the unused halves (P2 battle floor: it changes while the floor stands still).
+        static constexpr uint32_t kUsed[4] = {0x7FFFFFFF, 0x09FFFFFF, 0xFFFF, 0xFFFF};
+        for (int k = 0; k < nv; ++k) mix(w[slot[k] + 1] & kUsed[k]);
     }
     if (rect)
         for (uint32_t i = 2; i < n; ++i) mix(w[i]);  // UV word and/or size word
