@@ -35,7 +35,7 @@ with gaps; the US random-encounter addresses are not located.
 ## Harness option
 
 ```
-personarm --boot <disc1.cue> --load-state <F0042 field.state> --warp-battle <1..63> [--warp-at <N>] ...   (JP or US)
+personarm --boot <disc1.cue> --load-state <F0042 field.state> --warp-battle <1..63> [--warp-at <N>] ...   (EP JP or US; IS 1..60)
 ```
 
 At the first frame from `--warp-at` with the scene mode 1 (F0042 field) it writes the battle id, scene mode
@@ -92,3 +92,35 @@ runs at once once made eight cases exit with code 1 and truncated logs, and they
 
 Native code matches the interpreter (RAM at the end and every dumped frame) in every case on both discs.
 No menu case is flagged.
+
+## Innocent Sin (SLPS-02100)
+
+The same three writes start an event battle: the F0161 event function `0x800BCBAC` (Rev 1; translated
+`0x800BCDF8`) stores request byte 6, scene mode 0x1002 and the battle id at game state `+0x10F1`
+(addresses per image in [INNOCENT_SIN.md](INNOCENT_SIN.md#engine-addresses-boot-harness-tours)). The field asks
+for F0165 (the battle transition) and the battle overlay is read to `0x800AB000`, the slot the tour checks. The
+battle overlay looks the id up in a byte table at `0x8010C56C` (Rev 1); its entries are non-zero for ids 1-60
+except 18. The main menu has the EP layout (2 x 4, the same entries), so `battle_tour.py` runs unchanged.
+
+```
+personarm_native <IS Rev 1 .cue>
+python tools/battle_tour/battle_tour.py --exe build/Release/Release/personarm.exe --disc <IS Rev 1 .cue> \
+    --state <out>/r1_field.state --out <out>/battle_r1 --battles 1-70 --menus all --jobs 8 \
+    --sdl build/Release/Release/personarm_sdl.exe
+```
+
+The state is the first free movement (docs/MAP_TOUR.md, Innocent Sin): the party is Tatsuya alone.
+
+Results (2026-11-29, Rev 1, 70 ids + 8 menu cases): native code matches the interpreter in all 78 cases (RAM
+and every frame); no GPU 4x / 120 Hz flag; every menu case is ok (save is greyed in the opening state, so
+m_save only checks the menu).
+
+| Cases | What it looks like | Verdict |
+|---|---|---|
+| 1-4, 7-10, 12, 14, 16, 19, 23-40, 44, 45, 48-60 (45 ids) | the battle starts, turns are played, it ends or runs | ok |
+| b005, b013, b015, b021, b041, b043, b047 | address errors (`code 4` at `0x80012C74`, a model data walker in resident code) from the intro, tens of thousands; the arena, the enemies and Tatsuya are drawn and the battle goes on | the event expects party members the state does not have (as the EP b040-b054); interpreter and native alike; to check from a later state |
+| b006, b011, b017, b020, b022, b042, b046 | a few address errors (`code 4` at `0x80012FE8`, or a jump to the scratchpad `0x1F8000xx`) | same |
+| b018 | one `code 5` at `0x1F800140` | table entry 0: unused id |
+| b061-b070 | stuck white frame, hangs (timeout) or a jump to the scratchpad | outside the table (ids 61-64 are 0, 65 on is other data): not battles |
+
+Crops and frames: `<out>/battle_r1/bNNN/interp/`.

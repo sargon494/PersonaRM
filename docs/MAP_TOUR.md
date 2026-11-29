@@ -43,7 +43,7 @@ Kismet office), `--max-frames 17550 --save-state-at 17550 <out>/us_office.state`
 ## Harness options
 
 ```
-personarm --boot <disc1.cue> --load-state <field.state> --warp-map <area>[:<entry>] [--warp-at <N>] ...   (JP or US)
+personarm --boot <disc1.cue> --load-state <field.state> --warp-map <area>[:<entry>] [--warp-at <N>] ...   (EP JP or US, or IS)
 personarm --boot <disc.cue> ... --poke-at <N> <hex addr>=<hex value>[:<bytes 1|2|4>]   (repeatable)
 ```
 
@@ -146,3 +146,42 @@ pass: 3, 5, 204, 235, 236, 247, 248, 257, 258, 273, 274, 283, 284, 293, 294, 296
 Systematic checker false positives fixed here: `MED dark side bands` (a room narrower than the view, 7 areas)
 and `jitter in a still scene` during fast motion (about 28 areas, `MOVING_LEVEL`). One GPU-pass crash in 648
 runs (JP area 85, exit 1 without a message) did not reproduce.
+
+## Innocent Sin (SLPS-02100)
+
+The same engine: the map-change overlay is F0164, the field F0161, and the addresses are in
+[INNOCENT_SIN.md](INNOCENT_SIN.md#engine-addresses-boot-harness-tours) (keyed by image: Rev 1 and the
+fan-translated `.chd` have different boot EXEs). Area `n` loads `FILEPOS[181 + n]`. Banks with field content
+run from area 0 to **396** (sizes in whole sectors); from 397 on the rows are other data (sizes not a multiple
+of `0x800`) and the field is not reloaded. `map_tour.py` knows the serial: `--areas` defaults to 0-396 and the
+reload check looks for F0161.
+
+The state: the first free movement behind the school,
+
+```
+personarm --boot <IS Rev 1 .cue> --input-script docs/examples/is_rev1_new_game_to_field.txt \
+    --max-frames 12350 --save-state-at 12350 <out>/r1_field.state
+personarm --boot <IS translated .chd> --input-script docs/examples/is_new_game_to_field.txt \
+    --max-frames 13950 --save-state-at 13950 <out>/tr_field.state
+python tools/map_tour/map_tour.py --exe build/Release/Release/personarm.exe --disc <IS .cue/.chd> \
+    --state <out>/r1_field.state --out <out>/map_r1 --jobs 12 --sdl build/Release/Release/personarm_sdl.exe
+```
+
+Most areas start their own event scene (the warp keeps the opening's story flags), so the frames are often
+mid-dialogue; that is still the area's 3D scene and 2D layer.
+
+Full run (2026-11-29, 397 areas per image, 4:3 + 16:9 + `--sdl`, release build of this branch): no hang,
+crash, unimplemented BIOS call or field-not-reloaded; Rev 1 and the translated image give the same flags.
+11 areas end on a black or mostly black frame (fade or empty bank: 20 21 96-99 130 163 225 246 362).
+31 areas flagged HIGH/MED per image; after triage:
+
+| Area | Mode | What it looks like | Verdict |
+|---|---|---|---|
+| 206 | GPU 4x, interp 120 | in a slowly scrolling scene (floor of the Aquarius room) one present shows the frame before the one already shown: a one-present step back | real (minor) |
+| 35 | GPU 4x | thin vertical stage-light beams (1 px wide at 1x, semi-transparent) drawn one 1x pixel to the right of the software 4x frame and not over the character's face; 41 presents | real (minor) |
+| 144, 151, 153, 158, 165, 167 | GPU 4x | the speed-line effect scene: a few dozen hi-res pixels at line ends differ by 2..24 levels from software 4x; invisible | real (cosmetic) |
+| 374 | 16:9 | `HIGH edge step x=280`: half the frame is black, so the typical column step is ~1 and a tree edge at x=280 counts as a step; no seam in the picture | artefact |
+| 183 206 222 260 292 293 315 316 334-337 353 354 367-370 377 | GPU 4x, interp 120 | `MED spike` at f+60/61, when the held right starts the walk and the camera starts to pan: the exact present is one game frame behind the software frame of the same number (allowed by the window); pairs of areas are the same scene | artefact |
+| 85, 319, 321, 381 | GPU 4x, interp 120 | `MED jitter` 33-120 px: scenes that keep moving slowly at 30 fps (camera drift, an idle animation) under `MOVING_LEVEL`; the interpolated present lies between its two game frames | artefact |
+
+Crops: `<out>/map_r1/<area>/gpu/crop_*.png` (`crop_back.png` for 206, `crop_gross.png` for the "differs" ones).
