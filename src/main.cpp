@@ -97,10 +97,10 @@ static void PrintUsage(const char* prog) {
               << "                     --save-state-at <N> <file>  write a save state at the end of frame N\n"
               << "                     --load-state <file>    start from a save state (same disc and build) instead\n"
               << "                                            of power-on; the run continues to --max-frames\n"
-              << "                     --warp-map <area>[:<entry>]  map change to a field area, like a door (disc 1,\n"
-              << "                                            JP or US, from a field; docs/MAP_TOUR.md); --warp-at <N> not before frame N\n"
-              << "                     --warp-battle <id>     event battle 1..255, as a field event starts one (disc 1,\n"
-              << "                                            JP or US, from a field; docs/BATTLE_TOUR.md); --warp-at as above\n"
+              << "                     --warp-map <area>[:<entry>]  map change to a field area, like a door (EP disc 1\n"
+              << "                                            JP or US, or IS; from a field; docs/MAP_TOUR.md); --warp-at <N> not before frame N\n"
+              << "                     --warp-battle <id>     event battle 1..255, as a field event starts one (EP disc 1\n"
+              << "                                            JP or US, or IS; from a field; docs/BATTLE_TOUR.md); --warp-at as above\n"
               << "                     --poke-at <N> <addr>=<value>[:<bytes>]  write RAM after frame N (hex)\n"
               << "  --config           Open interactive settings menu\n"
               << "  --scan [dir]       Scan directory for legal game disc images (.iso/.bin/.cue/.chd)\n"
@@ -997,19 +997,27 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
     personarm::DiscReader probe;
     probe.Open(disc_path);
     const auto disc = personarm::DiscReader::IdentifyPersona2(probe.DetectBootExecutable());
+    // Innocent Sin (docs/INNOCENT_SIN.md): its two images have different boot EXEs (Rev 1 and the
+    // fan-translated one, whose code and data are shifted), so they are told apart by the EXE hash.
+    const std::string& image = engine.StateDiscId();
+    const bool is_rev1 = image == "SLPS-02100#a031cd51abc89649", is_tr = image == "SLPS-02100#345e424d62828ac2";
     // US disc 1 addresses: docs/research/DISC_US_FORENSICS.md (same functions as JP disc 1, shifted).
-    const BootMilestones ms = disc.product_id == "SLPS-02786"
+    const BootMilestones ms = is_rev1 ? BootMilestones{0x80022164, 0x80021118, 0x80024734, 0x800245C8, 0x80079A18, 0x80079A2C}
+        : is_tr ? BootMilestones{0x80022464, 0x80021418, 0x800249D0, 0x80024864, 0x8007CAE8, 0x8007CAFC}
+        : disc.product_id == "SLPS-02786"
         ? BootMilestones{0x80022F10, 0x8002113C, 0x800254E0, 0x8002541C, 0x8007A7F8, 0x8007A80C}
         : disc.product_id == "SLUS-01158"
         ? BootMilestones{0x80024A14, 0x80023844, 0x80027584, 0x80027500, 0x8007F9B8, 0x8007F9CC}
         : disc.recognized
         ? BootMilestones{0x80024760, 0x80023590, 0x800272D0, 0x8002724C, 0x8007E298, 0x8007E2AC}
-        : BootMilestones{};  // another game (Innocent Sin): no P2EP addresses
+        : BootMilestones{};  // another image: no addresses
     // Map change (docs/MAP_TOUR.md): field bank (area) word, entry word, F0042 field request byte.
     // Event battle (docs/BATTLE_TOUR.md): battle id byte (game state +0x1109); scene mode and request byte as above.
     struct WarpAddrs { uint32_t area, entry, request, battle; };
     const WarpAddrs wa = disc.product_id == "SLPS-02785" ? WarpAddrs{0x8007E33E, 0x8007E340, 0x800DE798, 0x8007E2F1}
                        : disc.product_id == "SLUS-01158" ? WarpAddrs{0x8007FA5E, 0x8007FA60, 0x800E2F90, 0x8007FA11}
+                       : is_rev1 ? WarpAddrs{0x80079A94, 0x80079A96, 0x800D70A8, 0x80079A71}
+                       : is_tr ? WarpAddrs{0x8007CB64, 0x8007CB66, 0x800D72F8, 0x8007CB41}
                                                          : WarpAddrs{0, 0, 0, 0};
     bool warped = false, battle_warped = false;
     auto hex = [](uint32_t v) { char b[16]; std::snprintf(b, sizeof b, "0x%08X", v); return std::string(b); };
@@ -1017,7 +1025,7 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
         return "[BOOT f=" + std::to_string(engine.GetFrameCount()) + " cyc=" +
                std::to_string(engine.GetCycles()) + "] ";
     };
-    std::cout << stamp() << "disc " << (disc.recognized ? disc.product_id : std::string("unknown"))
+    std::cout << stamp() << "disc " << (disc.recognized ? disc.product_id : is_rev1 || is_tr ? std::string("SLPS-02100") : std::string("unknown"))
               << " entry pc=" << hex(engine.GetCpu().GetPC()) << " sp=" << hex(engine.GetCpu().GetGPR(29)) << "\n";
 
     struct PendingLoad { uint32_t ra, sp, id; };
