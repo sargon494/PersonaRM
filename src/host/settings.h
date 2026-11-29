@@ -94,9 +94,16 @@ GameSettings GameFor(const Settings& s, const std::string& serial);
 /// value as text ("reduced", "2", "on").
 std::string CycleGameOption(GameSettings& g, Hotkey h);
 
-/// Card path for a slot: the game's explicit memcard, else (slot 0, known serial, save_dir set)
-/// <save_dir>/<serial>-1.mcd, else "" (no card).
-std::string MemcardFor(const Settings& s, const GameSettings& g, const std::string& serial, int slot);
+/// Card path for a slot: the game's explicit memcard, else (slot 0, known disc, save_dir set) the image's
+/// own card <save_dir>/<serial>-<boot EXE hash>-1.mcd, else "" (no card). `image` is Engine::StateDiscId()
+/// ("<serial>#<hash>"; a bare serial gives the pre-per-image name <serial>-1.mcd). Per image, because two
+/// images of one game can write saves the other cannot read (Innocent Sin translated vs Rev 1).
+std::string MemcardFor(const Settings& s, const GameSettings& g, const std::string& image, int slot);
+
+/// Before opening the default card of MemcardFor: when it does not exist and the pre-per-image card
+/// <save_dir>/<serial>-<slot>.mcd does, copy that one to it (never move or delete it) and return the old
+/// path ("" when nothing was copied). Explicit memcard paths are never touched.
+std::string AdoptLegacyMemcard(const Settings& s, const GameSettings& g, const std::string& image, int slot);
 
 struct Binding { std::string name; uint16_t bit; };
 /// Flat name -> pad bit list of a keyboard/gamepad map (several names per action are fine).

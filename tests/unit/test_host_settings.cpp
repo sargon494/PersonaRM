@@ -136,7 +136,8 @@ int main() {
     VideoSettings v30, v90;
     v30.fps_target = 30, v90.fps_target = 90;
     CHECK(PresentHz(v30) == 30 && InterpHz(v30) == 0 && PresentHz(v90) == 90 && InterpHz(v90) == 90);
-    CHECK(MemcardFor(n, GameSettings{}, "SLPS-02192", 0).find("SLPS-02192-1.mcd") != std::string::npos);
+    CHECK(MemcardFor(n, GameSettings{}, "SLPS-02192", 0).find("SLPS-02192-1.mcd") != std::string::npos);  // bare serial
+    CHECK(MemcardFor(n, GameSettings{}, "SLPS-02192#0123456789abcdef", 0).find("SLPS-02192-0123456789abcdef-1.mcd") != std::string::npos);
     CHECK(MemcardFor(n, GameSettings{}, "SLPS-02192", 1).empty() && MemcardFor(n, GameSettings{}, "", 0).empty());
     GameSettings gx; gx.memcard[0] = "mine.mcd";
     CHECK(MemcardFor(n, gx, "SLPS-02192", 0) == "mine.mcd");
@@ -164,6 +165,29 @@ int main() {
     CHECK(Slurp(f) == DumpSettings(r));
     CHECK(LoadSettings((dir / "missing.json").string(), &w).video.window_scale == 3);
     fs::remove_all(dir);
+
+    // Memory cards per image: <serial>-<exe hash>-1.mcd; a pre-per-image <serial>-1.mcd is copied, never moved.
+    {
+        Settings cs = DefaultSettings();
+        cs.save_dir = (dir / "cards").string();
+        fs::create_directories(cs.save_dir);
+        const std::string id = "SLPS-02100#a031cd51abc89649";
+        const fs::path card = fs::path(cs.save_dir) / "SLPS-02100-a031cd51abc89649-1.mcd";
+        const fs::path legacy = fs::path(cs.save_dir) / "SLPS-02100-1.mcd";
+        CHECK(MemcardFor(cs, GameSettings{}, id, 0) == card.string());
+        CHECK(AdoptLegacyMemcard(cs, GameSettings{}, id, 0).empty());  // nothing to copy
+        { std::ofstream(legacy, std::ios::binary) << "old save"; }
+        CHECK(AdoptLegacyMemcard(cs, GameSettings{}, id, 0) == legacy.string());
+        CHECK(Slurp(card) == "old save" && Slurp(legacy) == "old save" && !fs::exists(card.string() + ".tmp"));
+        { std::ofstream(card, std::ios::binary) << "this image"; }
+        CHECK(AdoptLegacyMemcard(cs, GameSettings{}, id, 0).empty() && Slurp(card) == "this image");  // never overwritten
+        CHECK(AdoptLegacyMemcard(cs, GameSettings{}, "SLPS-02100#345e424d62828ac2", 0) == legacy.string());  // other image: own copy
+        GameSettings ge; ge.memcard[0] = (dir / "explicit.mcd").string();
+        CHECK(MemcardFor(cs, ge, id, 0) == ge.memcard[0]);
+        CHECK(AdoptLegacyMemcard(cs, ge, id, 0).empty() && !fs::exists(ge.memcard[0]));  // explicit path untouched
+        CHECK(MemcardFor(cs, GameSettings{}, id, 1).empty());
+        fs::remove_all(dir);
+    }
 
     // Present rect: stretch, integer scaling, fallback.
     Rect p = PresentRect(1920, 1080, true, false, 240);

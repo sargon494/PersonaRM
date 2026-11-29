@@ -212,10 +212,13 @@ int main(int argc, char** argv) {
     std::string card_path[2];
     for (int slot = 0; slot < 2; ++slot) {
         std::string err;
-        card_path[slot] = host::MemcardFor(eff, game, engine.DiscSerial(), slot);
+        // Default cards are per image (serial + boot EXE hash); a card from before that is copied over once.
+        card_path[slot] = host::MemcardFor(eff, game, engine.StateDiscId(), slot);
         if (!card_path[slot].empty()) {
             std::error_code ec;
             std::filesystem::create_directories(std::filesystem::path(card_path[slot]).parent_path(), ec);
+            const std::string from = host::AdoptLegacyMemcard(eff, game, engine.StateDiscId(), slot);
+            if (!from.empty()) std::printf("memcard%d: copied %s to %s (the old card is kept)\n", slot + 1, from.c_str(), card_path[slot].c_str());
         }
         if (!card_path[slot].empty() && !cards[slot].Open(card_path[slot], &err)) {
             std::fprintf(stderr, "memcard%d: %s\n", slot + 1, err.c_str());

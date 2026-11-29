@@ -326,11 +326,28 @@ GameSettings GameFor(const Settings& s, const std::string& serial) {
     return it == s.games.end() ? GameSettings{} : it->second;
 }
 
-std::string MemcardFor(const Settings& s, const GameSettings& g, const std::string& serial, int slot) {
+std::string MemcardFor(const Settings& s, const GameSettings& g, const std::string& image, int slot) {
     if (!g.memcard[slot].empty()) return g.memcard[slot];
-    if (slot == 0 && !serial.empty() && !s.save_dir.empty())
-        return (std::filesystem::path(s.save_dir) / (serial + "-1.mcd")).string();
-    return "";
+    if (slot != 0 || image.empty() || s.save_dir.empty()) return "";
+    std::string name = image;
+    std::replace(name.begin(), name.end(), '#', '-');
+    return (std::filesystem::path(s.save_dir) / (name + "-" + std::to_string(slot + 1) + ".mcd")).string();
+}
+
+std::string AdoptLegacyMemcard(const Settings& s, const GameSettings& g, const std::string& image, int slot) {
+    namespace fs = std::filesystem;
+    const std::string card = g.memcard[slot].empty() ? MemcardFor(s, g, image, slot) : "";
+    const size_t hash = image.find('#');
+    if (card.empty() || hash == std::string::npos) return "";
+    const fs::path legacy = fs::path(s.save_dir) / (image.substr(0, hash) + "-" + std::to_string(slot + 1) + ".mcd");
+    std::error_code ec;
+    if (fs::exists(card, ec) || !fs::is_regular_file(legacy, ec)) return "";
+    // Copy to a temporary name, then rename: a copy cut short never looks like the image's card.
+    const fs::path tmp = card + ".tmp";
+    fs::copy_file(legacy, tmp, fs::copy_options::overwrite_existing, ec);
+    if (!ec) fs::rename(tmp, card, ec);
+    if (ec) { fs::remove(tmp, ec); return ""; }
+    return legacy.string();
 }
 
 std::vector<Binding> FlattenBindings(const BindMap& m) {

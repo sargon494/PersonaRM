@@ -124,3 +124,11 @@ m_save only checks the menu).
 | b061-b070 | stuck white frame, hangs (timeout) or a jump to the scratchpad | outside the table (ids 61-64 are 0, 65 on is other data): not battles |
 
 Crops and frames: `<out>/battle_r1/bNNN/interp/`.
+
+Translated image (same day, `tr_field.state` at f13 950, `personarm_native` run for its EXE): again native =
+interpreter in all 78 cases, no GPU flag, every menu case ok. Address errors in b006, b013, b017, b020, b021,
+b022, b043 only, at the Rev 1 code sites shifted by `+0x300` (`0x80012F74`, `0x800132E8`, or a jump to the
+scratchpad); b005, b011, b015, b018, b041, b042, b046 and b047 pass there. Which battles fault varies with the
+image because the faulting code reads data the missing party members would have set up (stale RAM differs);
+it supports the party explanation rather than a fault tied to one id. Outside the table (61-70) b061, b063,
+b065 stick on the white frame and b066, b068, b070 fault or hang; the others reach a frame that keeps changing.
