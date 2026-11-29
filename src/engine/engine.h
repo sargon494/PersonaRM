@@ -178,6 +178,13 @@ public:
     uint64_t PatchesSkipped(size_t i) const { return i < m_patch_skipped.size() ? m_patch_skipped[i] : 0; }
     /// Serial of the recognized disc ("SLPS-02785"), empty when the boot executable is not a known one.
     const std::string& DiscSerial() const { return m_trace_disc; }
+    /// Image identity written into save states: "<serial>#<boot EXE hash>" after BootFromDisc (the hash that
+    /// names the native code cache), so two images of one serial (Innocent Sin Rev 1 / translated) keep
+    /// their states apart; just the serial after a bare BootExecutable.
+    const std::string& StateDiscId() const { return m_state_disc; }
+    /// True when a state written for `saved` may load on `running` (both StateDiscId forms): equal, or a
+    /// state from before the hash (no '#') whose serial is the running one.
+    static bool StateDiscMatches(const std::string& saved, const std::string& running);
     const std::vector<uint8_t>& GetScratchpad() const { return m_scratchpad; }
     void SetScratchpad(const std::vector<uint8_t>& sp) { m_scratchpad = sp; }
     void SetFrameCount(uint64_t count) { m_frame_counter = count; }
@@ -442,6 +449,7 @@ private:
     trace::ITraceSink* m_trace = nullptr;
     std::string m_trace_path;  // --trace-out
     std::string m_trace_disc;  // header "disc" (product id when recognized)
+    std::string m_state_disc;  // StateDiscId()
     std::unique_ptr<std::ofstream> m_trace_file;
     std::unique_ptr<trace::TraceWriter> m_trace_writer;
 };
