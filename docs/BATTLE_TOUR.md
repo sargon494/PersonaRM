@@ -88,7 +88,19 @@ runs at once once made eight cases exit with code 1 and truncated logs, and they
 | b002, b005, b006, b008-b011, b014, b015, b021, b036-b039 (HIGH), b034, b035 (MED) | JP | GPU 4x, interp 120 | one interpolated present (about 80 frames after the GPU pass start, when the battle camera starts to move after the turn starts) shows the arena floor at another angle and lighting (grid lines, lost vignette), then the next exact present is right again: a one-present floor pop on each camera move |
 | b040-b044, b046-b052, b054 | JP and US | interpreter and native alike | address-error exceptions (`code 4` at `0x800132B4` / `0x80013044` JP, `0x80013138` / `0x80012EC8` US) from the battle intro on; the party is not drawn and the battle does not go on. Probably the event expects party members the office state does not have; to be checked on a reference emulator or from a later state |
 | b063 | JP and US | both | address errors from the intro (`0x80012494` JP); the last id the overlay accepts, probably unused |
-| b045, b062 | US only | both | `code 5` (store address error) at EPC `0x3F800048` / `0x1F800048`: a jump outside RAM. Both pass on JP |
+| b045, b062 | US only | both | `code 5` (store address error) at EPC `0x3F800048` / `0x1F800048`: a jump outside RAM. Both pass on JP. Test-state artefact, the same cause as b040-b054 (below) |
+
+b045 / b062 on US, traced (2026-11-29): from about f18300 the resident walker that faults in b040-b054 (called
+from `0x80012CB8`, the code 4 sites `0x80013138` / `0x80012EC8`) runs with a pointer just past the end of the
+2 MB RAM (`t1` = `0x802008D5` in b062, `0x8020E1DD` in b045) and stores halfwords through it (`sh` at
+`0x80013614`, `0x80013638`, `0x80013648`, value `0x00F2`). `0x80200000+` is a RAM mirror on the console too (the BIOS sets an
+8 MB mirrored window; the game's own stack lives at `0x807FFxxx`), so the stores land in the kernel area:
+b062 overwrites `B(17h)` ReturnFromException in the B0 table (`0x8D0` -> `0x00F20000`; the game's next
+ReturnFromException jumps there), b045 the priority-0 interrupt chain head (`0x8000E1C0`; the next interrupt
+calls `0x20202020`). The emulator does what the hardware would with these stores; the walker reads data the
+missing party members would have set up, and which ids fault, and how, depends on stale RAM (JP: address
+errors in the other ids, none in 45 and 62). No PCSX-Redux comparison: the reference gate (G1) only runs
+from power-on, not from a save state.
 
 Native code matches the interpreter (RAM at the end and every dumped frame) in every case on both discs.
 No menu case is flagged.

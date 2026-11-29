@@ -105,8 +105,8 @@ From a state at the first free movement (Rev 1: `is_rev1_new_game_to_field.txt` 
 
 - **Map tour** ([MAP_TOUR.md](MAP_TOUR.md#innocent-sin-slps-02100)): areas 0-396 on both images, 4:3, 16:9
   and the GPU 4x / 120 Hz pass. No hang, crash or unimplemented BIOS call; both images give the same flags.
-  31 areas flagged, of which 8 are real GPU renderer differences (one present stepping back in a scroll, a
-  thin light beam one pixel off, line ends a few levels off); the rest are checker artefacts.
+  31 areas flagged; none is a GPU renderer bug: 7 are the documented thin-line design (light beams and speed
+  lines are GP0 lines, drawn thin on the GPU and as s x s blocks by software 4x), the rest checker artefacts.
 - **Battle tour** ([BATTLE_TOUR.md](BATTLE_TOUR.md#innocent-sin-slps-02100)), both images: event battles 1-70
   and the 8 main-menu cases. Valid ids are 1-60 (id 18 unused); native code matches the interpreter in every
   case; no GPU flag; the menus pass. Some battles hit address-error exceptions with the one-member party of
