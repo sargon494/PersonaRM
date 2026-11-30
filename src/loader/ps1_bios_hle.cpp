@@ -633,6 +633,7 @@ bool Ps1BiosHle::ExecuteCall(BiosVector vec, uint32_t func_code, CpuContext& cpu
             case 0x2A: HandleMemCopy(cpu, ram, ram_size); break;
             case 0x2B: HandleMemSet(cpu, ram, ram_size); break;
             case 0x39: HandleHeapInit(cpu); break;                  // InitHeap(addr, size)
+            case 0x3F: HandleStdPuts(cpu, ram, ram_size); break;    // printf(fmt, ...): logs fmt unformatted, v0=0 (Innocent Sin: libgpu ResetGraph)
             case 0x44: cpu.SetGPR(2, 0); break;                     // FlushCache: no I-cache modelled
             case 0x49:                                              // GPU_cw(gp0cmd)
                 if (m_io_write) m_io_write(kGp0, cpu.GetGPR(4), 4);

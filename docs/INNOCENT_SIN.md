@@ -3,7 +3,8 @@
 The second game PersonaRM boots, after *Eternal Punishment*. Status: **boots and plays to the first free
 movement**, interpreted and with native code; the boot harness can then change map and start event battles
 (the map and battle tours cover every field area, 60 event battles and the main menu), and a memory card save
-loads back. The story past the opening has not been played by hand.
+loads back. The story was then played by input script, with the game's own logic, to free movement in Sumaru
+Prison after the Joker battle (translated image, "Story played" below).
 
 | | |
 |---|---|
@@ -173,17 +174,59 @@ docs/WIDESCREEN.md). Not fixed.
   `+894h` (the real kernel's pad driver start/stop) and zeroes `+594h..+5BFh`. The HLE kernel now has
   `jr ra` at both (the HLE pad needs neither). `A(13h)` setjmp is implemented (the game hooks a setjmp buffer
   as the interrupt exit with `HookEntryInt`; it used to jump to 0), and `A(2Fh)` rand / `A(30h)` srand.
+  `A(3Fh)` printf logs its format string (libgpu's ResetGraph prints `ResetGraph:jtb=%08x,env=%08x` at each scene change; it was reported as
+  unimplemented, with the same v0 = 0).
 - **Native code**: some overlay functions have stack frames of 4 KB or more, for which Win64 TinyCC calls
   `__chkstk`; the generated DLL now carries TinyCC's own `__chkstk`.
 - Gameplay options: their own patch sites per image (below). File mods are still keyed by EP serials and stay
   off. `--widescreen` is a GTE-wide setting, not a disc patch: it applies, and the map tour's 16:9 pass shows no
   edge step (2D layers: below).
 
+## Story played (2026-11-30)
+
+Played by input script on the translated image, with the game's own logic (no warp, no poke) from power-on to
+free movement in Sumaru Prison, f95 000 (about 26 minutes of game time):
+[is_tr_story_to_prison.txt](examples/is_tr_story_to_prison.txt). The script's header lists the frames of each
+step. What the opening asks for (the PS1 order differs from the PSP remake's guides):
+
+1. The back door at the bike racks opens with circle while facing it (up, then circle); the school is a dungeon
+   field (F92, compass and auto-map on triangle) even before the Joker scene.
+2. Saeko is never where the students say. The talks that move the story: the boy in the 1F main entrance hall,
+   the girl in the 2F west corridor, the student by the 3F west stairway, then out through the glass door at the
+   1F west end into the courtyard (F161, area 259): Principal Hanya by the statue, back to the boy ("she went
+   into the courtyard"), out again to Professor Ideal by the fountain (talk twice), back to the boy ("headed to
+   the parking lot"), then the bike racks door: Saeko's scene starts at once.
+3. From there the story runs by itself with circle: Lisa, the motorcycle movie, Eikichi's band in the prison, the
+   Persona awakening and first battle, the Persona movie, Philemon's room, the Joker game and the Joker battle,
+   then free movement in the prison.
+
+Talking needs the right facing: walk 12 frames into the person, then circle within ~15 frames; a circle with
+nobody in front plays Tatsuya's lighter animation. A circle pressed on the last page closes the talk and the
+next one starts it again, so each talk's circles stop at its last page.
+
+Checked on this segment (release build, headless `--boot`):
+
+| Check | Result |
+|---|---|
+| Errors in the log | none; no exception, no unimplemented call apart from `B(14h)` StopPAD (logged once). `A(3Fh)` printf (libgpu's `ResetGraph:jtb=...` line) is now handled: it logs the format string, v0 = 0 as before |
+| Native code (`personarm_native`, 50 modules, `--recomp`) vs interpreter | f13 950-34 600 (the school talks and the courtyard): RAM and 52/52 frames identical, 70.4 frames/s interpreted, 104.8 native; f34 600-95 000 (scenes, both movies, both battles, Philemon's room): RAM and 61/61 frames identical, 63.5 frames/s interpreted, 109.5 native |
+| Movies | scene mode 9 / F137: the ride f52 703-53 185 (482 frames), the Persona movie f65 788-68 144; pictures decoded (MDEC) |
+| Sound | `--dump-audio` f46 000-54 000: every second non-silent (RMS 1 600-2 700 of 32 767) through the scenes and the ride movie |
+| Battles | the two story battles (F165, scene mode 0x1002) run to their end and the field comes back (F161) |
+| Memory card | courtyard, saving allowed (`+0x110C` = 0): Save, slot 1, FILE 1, "Saving complete." (play time 00:09:08), [is_tr_save_courtyard_to_card1.txt](examples/is_tr_save_courtyard_to_card1.txt); a fresh boot with [is_rev1_continue_from_card1.txt](examples/is_rev1_continue_from_card1.txt) loads it into the courtyard (area 259, F161) by f3 262. In the prison the game greys Save itself (`+0x110C` = 1) |
+| The committed scripts from power-on | `is_tr_story_to_prison.txt` (native code) ends at f95 000 with the same cycle count and RAM as the segment runs; `is_tr_save_courtyard_to_card1.txt` writes FILE 1 and the continue script loads it into area 259 |
+
+Rev 1: the same inputs shifted by the opening's 1 600 frames go through the back door into the school (F92 at
+f12 906) and up to 2F, then fall out of step (the Japanese text pages close at other frames, so a circle meant to
+close a talk opens it again). Rev 1 past the school's first talk is not played.
+
 ## What is missing / unknown
 
-- Only the opening hour was played; battles and areas are reached by warps from the opening state, so the
-  party, money and story flags are the opening's. The Velvet Room and the later movies are untested.
-  `B(14h)` StopPAD is still unimplemented (logged once, harmless so far).
+- The story was played to free movement in Sumaru Prison (translated image, f95 000). Not reached yet: the
+  first real dungeon with random battles (Seven Sisters High after the Joker, reached through Hirasaka) and its
+  boss, the shops, the Velvet Room's Persona services. The prison's spiral staircase was not found by script
+  (the stairs are not entered by walking into them from the sides tried). Rev 1 is played only to the school's
+  2F (above). `B(14h)` StopPAD is still unimplemented (logged once, harmless so far).
 - A card saved on the translated image does not load on Rev 1 (see "Cards across images"); default cards
   are kept per image for that, explicit card paths are not.
 - Not compared against a reference emulator (PCSX-Redux) yet; the native code is only checked against the
