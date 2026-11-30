@@ -68,7 +68,7 @@ A JIT is not planned: the PS1 workload does not call for one.
 
 1. **Innocent Sin phase complete** (the items above), released as a minor version.
 2. **Step 5, first routines:** CD (faster loading), pad (lower input latency) and video playback, each checked against the current code before it replaces it.
-3. **Host layer polish:** widescreen known issues, GPU renderer gaps, the SPU interpolation table, and controller glyphs.
+3. **Host layer polish:** first, a PGXP-style precision option: keep the sub-pixel vertex positions the GTE computes, so the scenery no longer wobbles when the camera moves in depth (the original PS1 rounds them to whole pixels). It is for the GPU renderer at 2x or more, off by default. Then frame pacing that follows the display's refresh rate (for example 144 Hz) or works with vsync, the widescreen known issues, GPU renderer gaps, the SPU interpolation table, and controller glyphs.
 4. **Multi-game launcher:** a game library (grid of games, a page per game) that stays light, ready for games from other consoles. v1.0 is kept for this launcher, not for a single game.
 
 **Future games** (planned, no dates, nothing playable yet): the launcher is meant to host more Atlus games. Next on the wish list: Digital Devil Saga 1 & 2 (PlayStation 2) and Shin Megami Tensei IV and Shin Megami Tensei IV: Apocalypse (Nintendo 3DS). Each needs its own new console core, so these are long-term.
