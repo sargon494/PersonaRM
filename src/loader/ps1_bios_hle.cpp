@@ -671,6 +671,7 @@ bool Ps1BiosHle::ExecuteCall(BiosVector vec, uint32_t func_code, CpuContext& cpu
             }
             case 0x12: HandlePadInit(cpu); break; // InitPAD(buf1, siz1, buf2, siz2) (InitPAD2)
             case 0x13: cpu.SetGPR(2, 1); break;   // StartPAD: shortcut, libpad drives SIO0 directly
+            case 0x14: cpu.SetGPR(2, 0); break;   // StopPAD: StartPAD starts no HLE driver, so nothing to stop (IS)
             case 0x17: ReturnFromException(cpu, ram, ram_size); ret = false; break;
             case 0x18: Wr(ram, ram_size, kHookPtr, Kseg0(kDefaultHook)); cpu.SetGPR(2, 0); break; // ResetEntryInt
             case 0x19: Wr(ram, ram_size, kHookPtr, cpu.GetGPR(4)); cpu.SetGPR(2, 0); break;       // HookEntryInt(jmp_buf)
