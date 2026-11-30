@@ -1,0 +1,1318 @@
+# personarm --boot <innocent_sin.chd> --input-script docs/examples/is_tr_story_to_prison.txt --max-frames 95000
+# Persona 2: Innocent Sin, the fan-translated image (is_new_game_to_field.txt is its first 13 950 frames), played
+# by the game's own logic from the first free movement:
+#   ~f14 400  the back door of Seven Sisters High (bike racks) opens: the school (dungeon field F92)
+#   ~f15 900  1F: the boy in the main entrance hall ("Master Joker"; Saeko was seen near the stairs)
+#   ~f19 000  2F: the girl in the west corridor; ~f24 000 3F: the student by the west stairway
+#   ~f28 700  the courtyard (glass door, 1F west); Principal Hanya by the statue (~f29 600), a student by the fence,
+#             back inside to the boy (~f32 300, "she went into the courtyard"), out again
+#   ~f34 570  Professor Ideal by the fountain (two talks), back inside to the boy ("headed to the parking lot")
+#   ~f41 500  the bike racks: Saeko, then Lisa; the ride (movie, f52 703-53 185), Eikichi's band at the prison,
+#             the Persona awakening and the first battle (f61 858-65 787), the Persona movie (f65 788-68 144),
+#             Philemon's room (~f68 200), the Joker game and the battle with Joker (f82 980-86 861)
+#   ~f94 800  free movement in Sumaru Prison (saving disabled there, as the game intends)
+# From f34 660 on the script presses circle every 60 frames. Lines: <frame> <button> [<hold frames, default 5>].
+1900 start
+2100 start
+2200 down
+2260 circle
+2400 circle
+2460 circle
+2520 circle
+2580 circle
+2640 circle
+2700 circle
+2760 circle
+2820 circle
+2880 circle
+2940 circle
+3000 circle
+3060 circle
+3120 circle
+3180 circle
+3240 circle
+3300 circle
+3360 circle
+3420 circle
+3480 circle
+3540 circle
+3600 circle
+3660 circle
+3720 circle
+3780 circle
+3840 circle
+3900 circle
+3960 circle
+4020 circle
+4080 circle
+4140 circle
+4200 circle
+4260 circle
+4320 circle
+4380 circle
+4440 circle
+4500 circle
+4560 circle
+4620 circle
+4680 circle
+4740 circle
+4800 circle
+4860 circle
+4920 circle
+4980 circle
+5040 circle
+5100 circle
+5160 circle
+5220 circle
+5280 circle
+5340 circle
+5400 circle
+5460 circle
+5520 circle
+5580 circle
+5640 circle
+5700 circle
+5760 circle
+5820 circle
+5880 circle
+5940 circle
+6000 circle
+6060 circle
+6120 circle
+6180 circle
+6240 circle
+6300 circle
+6360 circle
+6420 circle
+6480 circle
+6540 circle
+6600 circle
+6660 circle
+6720 circle
+6780 circle
+6840 circle
+6900 circle
+6960 circle
+7020 circle
+7080 circle
+7140 circle
+7200 circle
+7260 circle
+7320 circle
+7380 circle
+7440 circle
+7500 circle
+7560 circle
+7620 circle
+7680 circle
+7740 circle
+7800 circle
+7860 circle
+7920 circle
+7980 circle
+8040 circle
+8100 circle
+8160 circle
+8220 circle
+8280 circle
+8340 circle
+8400 circle
+8460 circle
+8520 circle
+8580 circle
+8640 circle
+8700 circle
+8760 circle
+8820 circle
+8880 circle
+8940 circle
+9000 circle
+9060 circle
+9120 circle
+9180 circle
+9240 circle
+9300 circle
+9360 circle
+9420 circle
+9480 circle
+9700 down
+9780 circle
+9860 up
+9920 circle
+10040 circle
+10100 circle
+10160 circle
+10220 circle
+10280 circle
+10340 circle
+10400 circle
+10460 circle
+10520 circle
+10580 circle
+10640 circle
+10700 circle
+10760 circle
+10820 circle
+10880 circle
+10940 circle
+11000 circle
+11060 circle
+11120 circle
+11180 circle
+11240 circle
+11300 circle
+11360 circle
+11420 circle
+11480 circle
+11540 circle
+11600 circle
+11660 circle
+11720 circle
+11780 circle
+11840 circle
+11900 circle
+11960 circle
+12020 circle
+12080 circle
+12140 circle
+12200 circle
+12260 circle
+12320 circle
+12380 circle
+12440 circle
+12500 circle
+12560 circle
+12620 circle
+12680 circle
+12740 circle
+12800 circle
+12860 circle
+12920 circle
+12980 circle
+13040 circle
+13100 circle
+13160 circle
+13220 circle
+13280 circle
+13340 circle
+13400 circle
+13460 circle
+13520 circle
+13580 circle
+13960 right 90
+14060 down 40
+14110 right 130
+14250 up 30
+14360 circle
+14710 up 270
+14990 right 850
+15860 circle
+15920 circle
+15980 circle
+16040 circle
+16100 circle
+16160 circle
+16220 circle
+16280 circle
+16340 circle
+16400 circle
+16460 circle
+16520 circle
+16580 circle
+16700 circle
+16810 left 790
+17610 up 170
+17920 down 150
+18080 right 850
+18950 circle
+19010 circle
+19070 circle
+19130 circle
+19190 circle
+19250 circle
+19310 circle
+19370 circle
+19430 circle
+19490 circle
+19550 circle
+19610 circle
+19710 left 905
+20625 up 160
+20905 down 150
+21065 right 700
+21775 down 80
+21865 right 600
+22475 up 400
+22895 down 40
+22945 left 500
+23610 down 20
+23640 left 30
+23680 circle
+23740 circle
+23800 up 25
+23830 left 30
+23870 circle
+23950 circle
+24010 circle
+24070 circle
+24130 circle
+24190 circle
+24250 circle
+24310 circle
+24370 circle
+24430 circle
+24490 circle
+24550 circle
+24610 circle
+24670 circle
+24730 circle
+24790 circle
+24850 circle
+24910 circle
+24970 circle
+25010 circle 1
+25090 up 15
+25115 left 200
+25325 down 30
+25365 left 542
+25917 up 160
+26157 right 99
+26266 up 170
+26516 down 70
+26596 right 780
+27386 up 300
+27696 right 200
+27906 down 600
+28520 left 5
+28540 circle 2
+28620 down 5
+28640 circle 2
+28910 down 150
+29070 right 200
+29280 down 200
+29500 right 12
+29565 up 12
+29580 circle 3
+29700 circle 3
+29760 circle 3
+29820 circle 3
+29880 circle 3
+29940 circle 3
+30000 circle 3
+30060 circle 3
+30120 circle 3
+30180 circle 3
+30240 circle 3
+30300 circle 3
+30410 up 200
+30620 left 200
+30830 up 150
+30990 right 15
+31020 up 8
+31040 circle 3
+31410 up 200
+31620 left 180
+31810 down 60
+31880 down 15
+31898 circle 3
+31923 right 15
+31941 circle 3
+31966 down 15
+31984 circle 3
+32009 right 15
+32027 circle 3
+32150 down 4
+32170 circle 3
+32250 down 4
+32250 right 4
+32270 circle 3
+32350 right 8
+32370 circle 3
+32480 circle 3
+32570 circle 3
+32650 up 60
+32720 right 150
+32880 down 200
+33100 down 5
+33120 circle 3
+33310 down 150
+33470 right 200
+33680 down 200
+33890 right 300
+34210 down 12
+34226 circle 3
+34256 down 12
+34272 circle 3
+34302 right 12
+34318 circle 3
+34348 down 12
+34364 circle 3
+34394 left 12
+34410 circle 3
+34440 up 6
+34456 circle 3
+34486 right 20
+34502 circle 3
+34532 down 20
+34548 circle 3
+34660 circle 3
+34720 circle 3
+34780 circle 3
+34840 circle 3
+34900 circle 3
+34960 circle 3
+35020 circle 3
+35080 circle 3
+35140 circle 3
+35200 circle 3
+35260 circle 3
+35320 circle 3
+35380 circle 3
+35440 circle 3
+35500 circle 3
+35560 circle 3
+35620 circle 3
+35680 circle 3
+35740 circle 3
+35800 circle 3
+35860 circle 3
+35920 circle 3
+35980 circle 3
+36040 circle 3
+36100 circle 3
+36160 circle 3
+36220 circle 3
+36280 circle 3
+36340 circle 3
+36400 circle 3
+36460 circle 3
+36520 circle 3
+36580 circle 3
+36640 circle 3
+36700 circle 3
+36760 circle 3
+36820 circle 3
+37310 left 300
+37620 up 200
+37830 left 200
+38040 up 150
+38200 left 15
+38270 up 8
+38290 circle 3
+38610 up 200
+38820 left 100
+38930 down 120
+39110 right 12
+39126 circle 3
+39156 right 12
+39172 circle 3
+39202 up 8
+39218 circle 3
+39248 right 12
+39264 circle 3
+39440 circle 3
+39500 circle 3
+39610 up 20
+39640 down 6
+39656 left 780
+40446 down 330
+40796 left 25
+40831 down 20
+40861 circle 4
+41200 circle 3
+41260 circle 3
+41320 circle 3
+41380 circle 3
+41440 circle 3
+41500 circle 3
+41560 circle 3
+41620 circle 3
+41680 circle 3
+41740 circle 3
+41800 circle 3
+41860 circle 3
+41920 circle 3
+41980 circle 3
+42040 circle 3
+42100 circle 3
+42160 circle 3
+42220 circle 3
+42280 circle 3
+42340 circle 3
+42400 circle 3
+42460 circle 3
+42520 circle 3
+42580 circle 3
+42640 circle 3
+42700 circle 3
+42760 circle 3
+42820 circle 3
+42880 circle 3
+42940 circle 3
+43000 circle 3
+43060 circle 3
+43120 circle 3
+43180 circle 3
+43240 circle 3
+43300 circle 3
+43360 circle 3
+43420 circle 3
+43480 circle 3
+43540 circle 3
+43600 circle 3
+43660 circle 3
+43720 circle 3
+43780 circle 3
+43840 circle 3
+43900 circle 3
+43960 circle 3
+44020 circle 3
+44080 circle 3
+44140 circle 3
+44200 circle 3
+44260 circle 3
+44320 circle 3
+44380 circle 3
+44440 circle 3
+44500 circle 3
+44560 circle 3
+44620 circle 3
+44680 circle 3
+44740 circle 3
+44800 circle 3
+44860 circle 3
+44920 circle 3
+44980 circle 3
+45040 circle 3
+45100 circle 3
+45160 circle 3
+45220 circle 3
+45280 circle 3
+45340 circle 3
+45400 circle 3
+45460 circle 3
+45520 circle 3
+45580 circle 3
+45640 circle 3
+45700 circle 3
+45760 circle 3
+45820 circle 3
+45880 circle 3
+45940 circle 3
+46000 circle 3
+46060 circle 3
+46120 circle 3
+46180 circle 3
+46240 circle 3
+46300 circle 3
+46360 circle 3
+46420 circle 3
+46480 circle 3
+46540 circle 3
+46600 circle 3
+46660 circle 3
+46720 circle 3
+46780 circle 3
+46840 circle 3
+46900 circle 3
+46960 circle 3
+47020 circle 3
+47080 circle 3
+47140 circle 3
+47200 circle 3
+47260 circle 3
+47320 circle 3
+47380 circle 3
+47440 circle 3
+47500 circle 3
+47560 circle 3
+47620 circle 3
+47680 circle 3
+47740 circle 3
+47800 circle 3
+47860 circle 3
+47920 circle 3
+47980 circle 3
+48040 circle 3
+48100 circle 3
+48160 circle 3
+48220 circle 3
+48280 circle 3
+48340 circle 3
+48400 circle 3
+48460 circle 3
+48520 circle 3
+48580 circle 3
+48640 circle 3
+48700 circle 3
+48760 circle 3
+48820 circle 3
+48880 circle 3
+48940 circle 3
+49000 circle 3
+49060 circle 3
+49120 circle 3
+49180 circle 3
+49240 circle 3
+49300 circle 3
+49360 circle 3
+49420 circle 3
+49480 circle 3
+49540 circle 3
+49600 circle 3
+49660 circle 3
+49720 circle 3
+49780 circle 3
+49840 circle 3
+49900 circle 3
+49960 circle 3
+50020 circle 3
+50080 circle 3
+50140 circle 3
+50200 circle 3
+50260 circle 3
+50320 circle 3
+50380 circle 3
+50440 circle 3
+50500 circle 3
+50560 circle 3
+50620 circle 3
+50680 circle 3
+50740 circle 3
+50800 circle 3
+50860 circle 3
+50920 circle 3
+50980 circle 3
+51040 circle 3
+51100 circle 3
+51160 circle 3
+51220 circle 3
+51280 circle 3
+51340 circle 3
+51400 circle 3
+51460 circle 3
+51520 circle 3
+51580 circle 3
+51640 circle 3
+51700 circle 3
+51760 circle 3
+51820 circle 3
+51880 circle 3
+51940 circle 3
+52000 circle 3
+52060 circle 3
+52120 circle 3
+52180 circle 3
+52240 circle 3
+52300 circle 3
+52360 circle 3
+52420 circle 3
+52480 circle 3
+52540 circle 3
+52600 circle 3
+52660 circle 3
+52720 circle 3
+52780 circle 3
+52840 circle 3
+52900 circle 3
+52960 circle 3
+53020 circle 3
+53080 circle 3
+53140 circle 3
+53200 circle 3
+53260 circle 3
+53320 circle 3
+53380 circle 3
+53440 circle 3
+53500 circle 3
+53560 circle 3
+53620 circle 3
+53680 circle 3
+53740 circle 3
+53800 circle 3
+53860 circle 3
+53920 circle 3
+53980 circle 3
+54040 circle 3
+54100 circle 3
+54160 circle 3
+54220 circle 3
+54280 circle 3
+54340 circle 3
+54400 circle 3
+54460 circle 3
+54520 circle 3
+54580 circle 3
+54640 circle 3
+54700 circle 3
+54760 circle 3
+54820 circle 3
+54880 circle 3
+54940 circle 3
+55000 circle 3
+55060 circle 3
+55120 circle 3
+55180 circle 3
+55240 circle 3
+55300 circle 3
+55360 circle 3
+55420 circle 3
+55480 circle 3
+55540 circle 3
+55600 circle 3
+55660 circle 3
+55720 circle 3
+55780 circle 3
+55840 circle 3
+55900 circle 3
+55960 circle 3
+56020 circle 3
+56080 circle 3
+56140 circle 3
+56200 circle 3
+56260 circle 3
+56320 circle 3
+56380 circle 3
+56440 circle 3
+56500 circle 3
+56560 circle 3
+56620 circle 3
+56680 circle 3
+56740 circle 3
+56800 circle 3
+56860 circle 3
+56920 circle 3
+56980 circle 3
+57040 circle 3
+57100 circle 3
+57160 circle 3
+57220 circle 3
+57280 circle 3
+57340 circle 3
+57400 circle 3
+57460 circle 3
+57520 circle 3
+57580 circle 3
+57640 circle 3
+57700 circle 3
+57760 circle 3
+57820 circle 3
+57880 circle 3
+57940 circle 3
+58000 circle 3
+58060 circle 3
+58120 circle 3
+58180 circle 3
+58240 circle 3
+58300 circle 3
+58360 circle 3
+58420 circle 3
+58480 circle 3
+58540 circle 3
+58600 circle 3
+58660 circle 3
+58720 circle 3
+58780 circle 3
+58840 circle 3
+58900 circle 3
+58960 circle 3
+59020 circle 3
+59080 circle 3
+59140 circle 3
+59200 circle 3
+59260 circle 3
+59320 circle 3
+59380 circle 3
+59440 circle 3
+59500 circle 3
+59560 circle 3
+59620 circle 3
+59680 circle 3
+59740 circle 3
+59800 circle 3
+59860 circle 3
+59920 circle 3
+59980 circle 3
+60040 circle 3
+60100 circle 3
+60160 circle 3
+60220 circle 3
+60280 circle 3
+60340 circle 3
+60400 circle 3
+60460 circle 3
+60520 circle 3
+60580 circle 3
+60640 circle 3
+60700 circle 3
+60760 circle 3
+60820 circle 3
+60880 circle 3
+60940 circle 3
+61000 circle 3
+61060 circle 3
+61120 circle 3
+61180 circle 3
+61240 circle 3
+61300 circle 3
+61360 circle 3
+61420 circle 3
+61480 circle 3
+61540 circle 3
+61600 circle 3
+61660 circle 3
+61720 circle 3
+61780 circle 3
+61840 circle 3
+61900 circle 3
+61960 circle 3
+62020 circle 3
+62080 circle 3
+62140 circle 3
+62200 circle 3
+62260 circle 3
+62320 circle 3
+62380 circle 3
+62440 circle 3
+62500 circle 3
+62560 circle 3
+62620 circle 3
+62680 circle 3
+62740 circle 3
+62800 circle 3
+62860 circle 3
+62920 circle 3
+62980 circle 3
+63040 circle 3
+63100 circle 3
+63160 circle 3
+63220 circle 3
+63280 circle 3
+63340 circle 3
+63400 circle 3
+63460 circle 3
+63520 circle 3
+63580 circle 3
+63640 circle 3
+63700 circle 3
+63760 circle 3
+63820 circle 3
+63880 circle 3
+63940 circle 3
+64000 circle 3
+64060 circle 3
+64120 circle 3
+64180 circle 3
+64240 circle 3
+64300 circle 3
+64360 circle 3
+64420 circle 3
+64480 circle 3
+64540 circle 3
+64600 circle 3
+64660 circle 3
+64720 circle 3
+64780 circle 3
+64840 circle 3
+64900 circle 3
+64960 circle 3
+65020 circle 3
+65080 circle 3
+65140 circle 3
+65200 circle 3
+65260 circle 3
+65320 circle 3
+65380 circle 3
+65440 circle 3
+65500 circle 3
+65560 circle 3
+65620 circle 3
+65680 circle 3
+65740 circle 3
+65800 circle 3
+65860 circle 3
+65920 circle 3
+65980 circle 3
+66040 circle 3
+66100 circle 3
+66160 circle 3
+66220 circle 3
+66280 circle 3
+66340 circle 3
+66400 circle 3
+66460 circle 3
+66520 circle 3
+66580 circle 3
+66640 circle 3
+66700 circle 3
+66760 circle 3
+66820 circle 3
+66880 circle 3
+66940 circle 3
+67000 circle 3
+67060 circle 3
+67120 circle 3
+67180 circle 3
+67240 circle 3
+67300 circle 3
+67360 circle 3
+67420 circle 3
+67480 circle 3
+67540 circle 3
+67600 circle 3
+67660 circle 3
+67720 circle 3
+67780 circle 3
+67840 circle 3
+67900 circle 3
+67960 circle 3
+68020 circle 3
+68080 circle 3
+68140 circle 3
+68200 circle 3
+68260 circle 3
+68320 circle 3
+68380 circle 3
+68440 circle 3
+68500 circle 3
+68560 circle 3
+68620 circle 3
+68680 circle 3
+68740 circle 3
+68800 circle 3
+68860 circle 3
+68920 circle 3
+68980 circle 3
+69040 circle 3
+69100 circle 3
+69160 circle 3
+69220 circle 3
+69280 circle 3
+69340 circle 3
+69400 circle 3
+69460 circle 3
+69520 circle 3
+69580 circle 3
+69640 circle 3
+69700 circle 3
+69760 circle 3
+69820 circle 3
+69880 circle 3
+69940 circle 3
+70000 circle 3
+70060 circle 3
+70120 circle 3
+70180 circle 3
+70240 circle 3
+70300 circle 3
+70360 circle 3
+70420 circle 3
+70480 circle 3
+70540 circle 3
+70600 circle 3
+70660 circle 3
+70720 circle 3
+70780 circle 3
+70840 circle 3
+70900 circle 3
+70960 circle 3
+71020 circle 3
+71080 circle 3
+71140 circle 3
+71200 circle 3
+71260 circle 3
+71320 circle 3
+71380 circle 3
+71440 circle 3
+71500 circle 3
+71560 circle 3
+71620 circle 3
+71680 circle 3
+71740 circle 3
+71800 circle 3
+71860 circle 3
+71920 circle 3
+71980 circle 3
+72040 circle 3
+72100 circle 3
+72160 circle 3
+72220 circle 3
+72280 circle 3
+72340 circle 3
+72400 circle 3
+72460 circle 3
+72520 circle 3
+72580 circle 3
+72640 circle 3
+72700 circle 3
+72760 circle 3
+72820 circle 3
+72880 circle 3
+72940 circle 3
+73000 circle 3
+73060 circle 3
+73120 circle 3
+73180 circle 3
+73240 circle 3
+73300 circle 3
+73360 circle 3
+73420 circle 3
+73480 circle 3
+73540 circle 3
+73600 circle 3
+73660 circle 3
+73720 circle 3
+73780 circle 3
+73840 circle 3
+73900 circle 3
+73960 circle 3
+74020 circle 3
+74080 circle 3
+74140 circle 3
+74200 circle 3
+74260 circle 3
+74320 circle 3
+74380 circle 3
+74440 circle 3
+74500 circle 3
+74560 circle 3
+74620 circle 3
+74680 circle 3
+74740 circle 3
+74800 circle 3
+74860 circle 3
+74920 circle 3
+74980 circle 3
+75040 circle 3
+75100 circle 3
+75160 circle 3
+75220 circle 3
+75280 circle 3
+75340 circle 3
+75400 circle 3
+75460 circle 3
+75520 circle 3
+75580 circle 3
+75640 circle 3
+75700 circle 3
+75760 circle 3
+75820 circle 3
+75880 circle 3
+75940 circle 3
+76000 circle 3
+76060 circle 3
+76120 circle 3
+76180 circle 3
+76240 circle 3
+76300 circle 3
+76360 circle 3
+76420 circle 3
+76480 circle 3
+76540 circle 3
+76600 circle 3
+76660 circle 3
+76720 circle 3
+76780 circle 3
+76840 circle 3
+76900 circle 3
+76960 circle 3
+77020 circle 3
+77080 circle 3
+77140 circle 3
+77200 circle 3
+77260 circle 3
+77320 circle 3
+77380 circle 3
+77440 circle 3
+77500 circle 3
+77560 circle 3
+77620 circle 3
+77680 circle 3
+77740 circle 3
+77800 circle 3
+77860 circle 3
+77920 circle 3
+77980 circle 3
+78040 circle 3
+78100 circle 3
+78160 circle 3
+78220 circle 3
+78280 circle 3
+78340 circle 3
+78400 circle 3
+78460 circle 3
+78520 circle 3
+78580 circle 3
+78640 circle 3
+78700 circle 3
+78760 circle 3
+78820 circle 3
+78880 circle 3
+78940 circle 3
+79000 circle 3
+79060 circle 3
+79120 circle 3
+79180 circle 3
+79240 circle 3
+79300 circle 3
+79360 circle 3
+79420 circle 3
+79480 circle 3
+79540 circle 3
+79600 circle 3
+79660 circle 3
+79720 circle 3
+79780 circle 3
+79840 circle 3
+79900 circle 3
+79960 circle 3
+80020 circle 3
+80080 circle 3
+80140 circle 3
+80200 circle 3
+80260 circle 3
+80320 circle 3
+80380 circle 3
+80440 circle 3
+80500 circle 3
+80560 circle 3
+80620 circle 3
+80680 circle 3
+80740 circle 3
+80800 circle 3
+80860 circle 3
+80920 circle 3
+80980 circle 3
+81040 circle 3
+81100 circle 3
+81160 circle 3
+81220 circle 3
+81280 circle 3
+81340 circle 3
+81400 circle 3
+81460 circle 3
+81520 circle 3
+81580 circle 3
+81640 circle 3
+81700 circle 3
+81760 circle 3
+81820 circle 3
+81880 circle 3
+81940 circle 3
+82000 circle 3
+82060 circle 3
+82120 circle 3
+82180 circle 3
+82240 circle 3
+82300 circle 3
+82360 circle 3
+82420 circle 3
+82480 circle 3
+82540 circle 3
+82600 circle 3
+82660 circle 3
+82720 circle 3
+82780 circle 3
+82840 circle 3
+82900 circle 3
+82960 circle 3
+83020 circle 3
+83080 circle 3
+83140 circle 3
+83200 circle 3
+83260 circle 3
+83320 circle 3
+83380 circle 3
+83440 circle 3
+83500 circle 3
+83560 circle 3
+83620 circle 3
+83680 circle 3
+83740 circle 3
+83800 circle 3
+83860 circle 3
+83920 circle 3
+83980 circle 3
+84040 circle 3
+84100 circle 3
+84160 circle 3
+84220 circle 3
+84280 circle 3
+84340 circle 3
+84400 circle 3
+84460 circle 3
+84520 circle 3
+84580 circle 3
+84640 circle 3
+84700 circle 3
+84760 circle 3
+84820 circle 3
+84880 circle 3
+84940 circle 3
+85000 circle 3
+85060 circle 3
+85120 circle 3
+85180 circle 3
+85240 circle 3
+85300 circle 3
+85360 circle 3
+85420 circle 3
+85480 circle 3
+85540 circle 3
+85600 circle 3
+85660 circle 3
+85720 circle 3
+85780 circle 3
+85840 circle 3
+85900 circle 3
+85960 circle 3
+86020 circle 3
+86080 circle 3
+86140 circle 3
+86200 circle 3
+86260 circle 3
+86320 circle 3
+86380 circle 3
+86440 circle 3
+86500 circle 3
+86560 circle 3
+86620 circle 3
+86680 circle 3
+86740 circle 3
+86800 circle 3
+86860 circle 3
+86920 circle 3
+86980 circle 3
+87040 circle 3
+87100 circle 3
+87160 circle 3
+87220 circle 3
+87280 circle 3
+87340 circle 3
+87400 circle 3
+87460 circle 3
+87520 circle 3
+87580 circle 3
+87640 circle 3
+87700 circle 3
+87760 circle 3
+87820 circle 3
+87880 circle 3
+87940 circle 3
+88000 circle 3
+88060 circle 3
+88120 circle 3
+88180 circle 3
+88240 circle 3
+88300 circle 3
+88360 circle 3
+88420 circle 3
+88480 circle 3
+88540 circle 3
+88600 circle 3
+88660 circle 3
+88720 circle 3
+88780 circle 3
+88840 circle 3
+88900 circle 3
+88960 circle 3
+89020 circle 3
+89080 circle 3
+89140 circle 3
+89200 circle 3
+89260 circle 3
+89320 circle 3
+89380 circle 3
+89440 circle 3
+89500 circle 3
+89560 circle 3
+89620 circle 3
+89680 circle 3
+89740 circle 3
+89800 circle 3
+89860 circle 3
+89920 circle 3
+89980 circle 3
+90040 circle 3
+90100 circle 3
+90160 circle 3
+90220 circle 3
+90280 circle 3
+90340 circle 3
+90400 circle 3
+90460 circle 3
+90520 circle 3
+90580 circle 3
+90640 circle 3
+90700 circle 3
+90760 circle 3
+90820 circle 3
+90880 circle 3
+90940 circle 3
+91000 circle 3
+91060 circle 3
+91120 circle 3
+91180 circle 3
+91240 circle 3
+91300 circle 3
+91360 circle 3
+91420 circle 3
+91480 circle 3
+91540 circle 3
+91600 circle 3
+91660 circle 3
+91720 circle 3
+91780 circle 3
+91840 circle 3
+91900 circle 3
+91960 circle 3
+92020 circle 3
+92080 circle 3
+92140 circle 3
+92200 circle 3
+92260 circle 3
+92320 circle 3
+92380 circle 3
+92440 circle 3
+92500 circle 3
+92560 circle 3
+92620 circle 3
+92680 circle 3
+92740 circle 3
+92800 circle 3
+92860 circle 3
+92920 circle 3
+92980 circle 3
+93040 circle 3
+93100 circle 3
+93160 circle 3
+93220 circle 3
+93280 circle 3
+93340 circle 3
+93400 circle 3
+93460 circle 3
+93520 circle 3
+93580 circle 3
+93640 circle 3
+93700 circle 3
+93760 circle 3
+93820 circle 3
+93880 circle 3
+93940 circle 3
+94000 circle 3
+94060 circle 3
+94120 circle 3
+94180 circle 3
+94240 circle 3
+94300 circle 3
+94360 circle 3
+94420 circle 3
+94480 circle 3
+94540 circle 3
+94600 circle 3
+94660 circle 3
+94720 circle 3
+94780 circle 3
+94840 circle 3
+94900 circle 3
+94960 circle 3
