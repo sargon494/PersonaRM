@@ -185,3 +185,9 @@ crash, unimplemented BIOS call or field-not-reloaded; Rev 1 and the translated i
 | 85, 319, 321, 381 | GPU 4x, interp 120 | `MED jitter` 33-120 px: scenes that keep moving slowly at 30 fps (camera drift, an idle animation) under `MOVING_LEVEL`; the interpolated present lies between its two game frames | artefact |
 
 Crops: `<out>/map_r1/<area>/gpu/crop_*.png` (`crop_back.png` for 206, `crop_gross.png` for the "differs" ones).
+
+Re-run (2026-11-30, release build of `main` after the IS 16:9 fix of the shared 2D classifier, both images, same
+states and options): the same 31 flagged areas with the same flags on each image, and every 4:3 and 16:9 frame
+(2 x 397 per image) byte-identical to the 2026-11-29 run: the classifier change touches no field area at this
+story point (the dungeon compass is F92, not reached by `--warp-map`). The table above stands. The later fix
+for IS battle characters during summons (docs/BATTLE_TOUR.md) leaves every Rev 1 map frame byte-identical too.

@@ -75,6 +75,7 @@ Each case runs the headless harness from the state, interpreted and with `--reco
 | GPU flags | as in the map tour (docs/MAP_TOUR.md, player-config pass): `personarm_sdl` from a state at +450 (battle: the command menu, circle at +30 starts a turn) or +560 (menu: down then up), GPU 4x 120 Hz against software 4x, 90 frames |
 
 The 2 MB RAM images and the native run's frames are deleted once compared; the GPU presents too (`--keep-presents`).
+`--widescreen 16:9` runs the interpreter and native cases at 16:9 (the GPU pass stays 4:3, as in the map tour).
 
 Limits: the office state has Maya alone and an early story point. Magic, status, cards and analyze answer
 "現在は選択できません" there, so those four cases only check the main menu itself; a later state covers them.
@@ -144,3 +145,22 @@ scratchpad); b005, b011, b015, b018, b041, b042, b046 and b047 pass there. Which
 image because the faulting code reads data the missing party members would have set up (stale RAM differs);
 it supports the party explanation rather than a fault tied to one id. Outside the table (61-70) b061, b063,
 b065 stick on the white frame and b066, b068, b070 fault or hang; the others reach a frame that keeps changing.
+
+Re-run (2026-11-30 to 12-04, release build of `main` after the IS 16:9 fix of the shared 2D classifier, same
+states): at 4:3 both images give the same flags as above and every interpreter frame is byte-identical to the
+2026-11-29 run; native = interpreter in every case. At 16:9 (`--widescreen 16:9`, ids 1-64 and the menus) the
+flags are the 4:3 ones (the same ids fault, with other counts and sites: the 16:9 GTE changes the stale RAM the
+faulting walker reads, e.g. translated b006 first faults at `0x1F800044`), native = interpreter in every case
+and no menu case is flagged. Against a build before the classifier change, 7 Rev 1 battles (b001-b003, b005,
+b007, b030, b033) have different 16:9 frames, all during a Persona summon: the dialogue box and the summon
+effect are now squeezed (the intended change), but the characters, which IS draws before the floor
+(background) and draws again after the summon's texture pass, were squeezed a second time toward the centre,
+away from their shadows. Fixed (`widescreen_2d.h`: there a texture drawn as background in the last frames,
+over a shadow fan and never drawn as HUD in an ordinary frame, stays background); the status panel, drawn in
+the same part, stays HUD. With the fix, the 16:9 flags are unchanged on both images and native = interpreter;
+the summon frames of 7 Rev 1 and 15 translated battles change (characters and enemies back at their place).
+
+EP JP at 16:9 (63 battles + 8 menus, `office_wt.state`): the same flags as a build before the change (the known
+b040-b054 / b063 address errors only), native = interpreter; 9 cases (b023-b030, b036) differ, only by the
+Persona summon sprite, now squeezed to 4:3 proportions instead of stretched (as IS's); the characters fix
+changes 4 of them again, in one frame each. The 2D layout elsewhere is unchanged.
