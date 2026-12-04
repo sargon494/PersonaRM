@@ -186,7 +186,7 @@ def tour_case(o, case, start):
     with open(os.path.join(d, 'input.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(script) + '\n')
     base = ['--boot', o.disc, '--load-state', o.state, '--max-frames', str(stop), '--every', str(EVERY),
-            '--input-script', os.path.join(d, 'input.txt')] + (['--warp-battle', str(key)] if kind == 'battle' else [])
+            '--input-script', os.path.join(d, 'input.txt')] + (['--warp-battle', str(key)] if kind == 'battle' else []) +            (['--widescreen', o.widescreen] if o.widescreen else [])
     res = {'name': name, 'kind': kind, 'id': key, 'flags': []}
     runs = {}
     for tag, extra in (('interp', []), ('native', ['--recomp'])):
@@ -288,6 +288,7 @@ def main():
     ap.add_argument('--title', default='PersonaRM battle and menu tour')
     ap.add_argument('--sdl', help='personarm_sdl.exe: also compare GPU 4x 120 Hz with software 4x')
     ap.add_argument('--keep-presents', action='store_true')
+    ap.add_argument('--widescreen', help="e.g. 16:9: the harness runs (interpreter and native) use it; the GPU pass stays 4:3")
     o = ap.parse_args()
     o.exe, o.disc, o.state, o.out = (os.path.abspath(p) for p in (o.exe, o.disc, o.state, o.out))
     o.sdl = os.path.abspath(o.sdl) if o.sdl else None

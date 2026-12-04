@@ -273,6 +273,8 @@ static void TestEventSemantics() {
     const uint32_t b5b = Rd32(ram, 0x874 + 4 * 0x5B) & 0x1FFFFF;
     CHECK_EQ("startPad is jr ra", Rd32(ram, b5b + 0x884), 0x03E00008);
     CHECK_EQ("stopPad is jr ra", Rd32(ram, b5b + 0x894), 0x03E00008);
+    call(0xB0, 0x14);  // StopPAD (IS, before main): handled, not logged as unimplemented
+    CHECK_EQ("StopPAD implemented", bios.GetUnimplementedCalls().count(0xB014), 0);
 }
 
 // Memory card "no card inserted": requests end with EvSpTIMOUT (psx-spx "Memory Card BIOS Functions").

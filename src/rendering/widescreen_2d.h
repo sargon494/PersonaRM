@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "core/logger.h"
@@ -18,7 +19,8 @@ namespace personarm {
 /// vertices are among them (as PGXP / DuckStation match GTE output to GP0 vertices). A primitive with no
 /// GTE vertex is 2D, and the order of the GP0 stream tells what kind:
 ///  - background: 2D before the frame's first 3D primitive (the battle panorama wall) stays full width; a
-///    drawing environment returning to the area of this frame's 3D does not start a new frame;
+///    drawing environment returning to the area of this frame's 3D does not start a new frame, and there a
+///    texture drawn as background in the last frames stays background;
 ///  - screen-anchored overlay: 2D (not a scene sprite) touching the left or right edge of the drawing area
 ///    or covering nearly all of it (fades, the corridor's darkening vignette, letterbox bars), and the
 ///    untextured 2D drawn right after it: left as drawn, so it spans the whole wide picture;
@@ -48,7 +50,7 @@ public:
         ++m_frames;
         if (++m_gen == 0) {  // generation counter wrapped (~18 min): forget everything
             std::fill(m_seen.begin(), m_seen.end(), uint16_t(0));
-            m_gen = 1, m_gen_3d = 0, m_any = false, m_fallback = false, m_fans.clear(), m_sticky.clear();
+            m_gen = 1, m_gen_3d = 0, m_any = false, m_fallback = false, m_fans.clear(), m_sticky.clear(), m_bg.clear(), m_hud.clear();
         }
     }
     /// GP0 vertex word (signed 11-bit X / Y, drawing offset not applied) produced by the GTE in the last
@@ -103,7 +105,23 @@ public:
             return kNone;
         }
         m_prev_tri = kNoWord;
-        if (!m_frame_3d) return kNone;
+        if (!m_frame_3d) {
+            if (textured) m_bg[tex] = m_gen;
+            return kNone;
+        }
+        // Back in the 3D's area after drawing into a texture (IS battle summons): a texture drawn as background
+        // in the last frames over a shadow, and not used as HUD in an ordinary frame, stays background (IS battle characters come
+        // before the floor), not HUD.
+        if (m_back && textured) {
+            auto it = m_bg.find(tex);
+            // a texture used as HUD in an ordinary frame (the status panel, before a summon of any length) is not a character
+            const bool hud = m_hud.count(tex) != 0;
+            if (it != m_bg.end() && uint16_t(m_gen - it->second) <= kKeepFrames && !hud &&
+                FindFan(lo, hi, ylo, kNone) != kNone) {
+                it->second = m_gen;
+                return kNone;
+            }
+        }
         if (!textured) m_scene = false;
         const bool scene = textured && Sticky(tex, m_scene);
         const int32_t w = x2 - x1 + 1;
@@ -145,6 +163,7 @@ public:
             m_overlay = false;
             if (semi && (hi - lo) * 4 >= w * 3 && std::abs(lo + hi - x1 - x2) * 8 > w) Uncertain(lo, hi, ylo);
         }
+        if (textured && !scene && !m_back) m_hud.insert(tex);
         if (Fallback()) return kNone;
         for (int i = 0; i < n; ++i) x[i] = Squeeze(x[i], cx);
         return cx;
@@ -233,6 +252,8 @@ private:
     bool m_in_fan = false;
     std::vector<Fan> m_fans;
     std::unordered_map<uint32_t, StickyEntry> m_sticky;
+    std::unordered_map<uint32_t, uint16_t> m_bg;   // texture -> generation last drawn as background
+    std::unordered_set<uint32_t> m_hud;            // textures drawn as HUD (not back in the 3D's area)
 };
 
 } // namespace personarm
