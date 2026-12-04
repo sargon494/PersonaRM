@@ -27,6 +27,7 @@ struct VideoSettings {
     int resolution_scale = 1;              // internal resolution (display only): software 1..4, gpu 1..9; 0 = "auto" (gpu)
     int fast_forward_max = 4;              // 2..16: fast-forward speed cap (x real time)
     std::string widescreen = "off";        // off | W:H wider than 4:3 (16:9, 21:9...): GTE widescreen, docs/WIDESCREEN.md
+    bool pgxp = false;                     // PGXP-style vertex precision (gpu renderer at 2x or more), docs/PGXP.md
 };
 /// --interp value behind fps_target: 90, 120... (above 60), else 0 (off).
 inline int InterpHz(const VideoSettings& v) { return v.fps_target > 60 ? v.fps_target : 0; }

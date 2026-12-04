@@ -2,6 +2,7 @@
 #include "core/logger.h"
 #include "rendering/vram_texture_hook.h"
 #include "rendering/widescreen_2d.h"
+#include <cmath>
 #include <cstring>
 #include <algorithm>
 #include <cstdlib>
@@ -358,7 +359,15 @@ void Ps1Gpu::ExecuteGP0Command() {
 
     if (m_ws2d && (cmd < 0x20 || cmd > 0x7F))  // the drawing area top-left once this command applies (E3h sets it)
         m_ws2d->OtherCommand(cmd >= 0xE3 && cmd <= 0xE5, cmd == 0xE3 ? w0 & 0x7FFFF : uint32_t(m_drawing.x1 | m_drawing.y1 << 10));
-    if (cmd == 0x00 && !m_ws2d) {  // replay: a recorded widescreen squeeze (see Squeeze), NOPs otherwise
+    if (cmd == 0x00 && m_prec_replay && !m_rsq_words && (m_prec_left || (w0 & 0xFFFF0000u) == kLogPrecise)) {
+        // replay: a recorded precise polygon (see DrawPolygon), its words read before anything else
+        if (m_prec_left) {
+            m_prec_words[3 * m_prec_n - m_prec_left] = w0;
+            m_prec_ready = --m_prec_left == 0;
+        } else {
+            m_prec_n = std::clamp<int>(w0 & 0xF, 0, 4), m_prec_left = 3 * m_prec_n, m_prec_ready = false;
+        }
+    } else if (cmd == 0x00 && !m_ws2d) {  // replay: a recorded widescreen squeeze (see Squeeze), NOPs otherwise
         if (((w0 >> 16) & 0xFF) == 0xAB && !m_rsq_words) m_rsq_words = 2;
         else if (m_rsq_words == 2) m_rsq_off = int16_t(w0 & 0xFFFF), m_rsq_words = 1;
         else if (m_rsq_words == 1) m_rsq_num = w0 & 0xFFF, m_rsq_den = std::max<int32_t>(1, (w0 >> 12) & 0xFFF), m_rsq_words = 0, m_rsq_ready = true;
@@ -586,6 +595,30 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
     // psx-spx "GPU Rendering Attributes" (E1h bit 9): dithering applies to gouraud-shaded
     // and texture-blended (modulated) primitives only.
     f.dither = ((m_texpage >> 9) & 1) && (gouraud || (f.textured && !f.raw));
+    // PGXP: every vertex's precise position and depth, from the GTE (live) or the log (replay).
+    float gx[4], gy[4], gw[4];
+    bool precise = false;
+    if (m_pgxp) {
+        precise = true;
+        for (int i = 0; i < n && precise; ++i) precise = m_pgxp->Precise(xyw[i], gx[i], gy[i], gw[i]);
+        if (precise && m_cmd_log && !m_cmd_log->empty()) {  // before the packet (and the 3D tag inserted next)
+            uint32_t rec[14] = {uint32_t(1 + 3 * n), kLogPrecise | uint32_t(n)};
+            for (int i = 0; i < n; ++i)
+                rec[2 + 3 * i] = uint32_t(std::lround(gx[i] * kPreciseOne)) & 0xFFFFFF,
+                rec[3 + 3 * i] = uint32_t(std::lround(gy[i] * kPreciseOne)) & 0xFFFFFF,
+                rec[4 + 3 * i] = std::min<uint32_t>(uint32_t(gw[i]), 0xFFFFFF);
+            m_cmd_log->insert(m_cmd_log->end() - std::ptrdiff_t(m_gp0_packet.size() + 1), rec, rec + 2 + 3 * n);
+        }
+    } else if (m_prec_ready && m_prec_n == n) {
+        precise = true;
+        for (int i = 0; i < n; ++i) {
+            const uint32_t* r = &m_prec_words[3 * i];
+            gx[i] = float(int32_t(r[0] << 8) >> 8) / kPreciseOne, gy[i] = float(int32_t(r[1] << 8) >> 8) / kPreciseOne;
+            gw[i] = float(r[2] & 0xFFFFFF);
+            precise = precise && gw[i] > 0;
+        }
+    }
+    m_prec_ready = false;
     if (m_cmd_log && m_proj && !m_cmd_log->empty()) {
         int hits = 0;
         for (int i = 0; i < n; ++i) hits += m_proj->Projected(xyw[i]);
@@ -600,7 +633,12 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
         if (Squeeze(xyw, x, y, n, f.textured, f.semi, (m_texpage & 0x1FF) | uint32_t(f.clut) << 16) != Widescreen2D::kNone) {
             for (int i = 0; i < n; ++i) v[i].x = x[i];
             if (m_listener) m_listener->OnSqueeze(x, n);
+            precise = false;
         }
+    }
+    if (precise && m_listener) {
+        for (int i = 0; i < n; ++i) gx[i] += float(m_drawing.offset_x), gy[i] += float(m_drawing.offset_y);
+        m_listener->OnPrecise(gx, gy, gw, n);
     }
 
     // psx-spx "GPU Render Polygon Commands": a quad is drawn as triangles (v0,v1,v2) and (v1,v2,v3).

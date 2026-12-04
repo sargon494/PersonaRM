@@ -111,6 +111,9 @@ public:
     /// Frame interpolation: track GTE projections (the widescreen tracker, else a separate one) and tag 3D
     /// polygons in the GPU command log (Ps1Gpu::SetProjectionTracker). Display-only.
     void TrackProjections(bool on);
+    /// PGXP-style precision (docs/PGXP.md): the GTE keeps sub-pixel positions and depths of projected
+    /// vertices and the GPU hands them to its draw listener (and the command log). Display-only.
+    void SetPrecision(bool on);
     const Ps1Gpu& GetGpu() const { return m_gpu; }
     SpuEmulator& GetSpu() { return m_spu; }
     const SpuEmulator& GetSpu() const { return m_spu; }
@@ -341,6 +344,7 @@ private:
     std::unique_ptr<Widescreen2D> m_ws2d;
     std::unique_ptr<Widescreen2D> m_proj;  // TrackProjections without widescreen
     bool m_track_proj = false;
+    bool m_pgxp = false;
     void WireProjections();
     SpuEmulator m_spu;
     Ps1BiosHle& m_bios;

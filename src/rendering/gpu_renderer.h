@@ -61,6 +61,7 @@ public:
     void OnLine(const Ps1Gpu& gpu, int32_t ax, int32_t ay, uint32_t ac, int32_t bx, int32_t by, uint32_t bc, bool gouraud,
                 bool semi) override;
     void OnSqueeze(const int32_t* x, int n) override;
+    void OnPrecise(const float* x, const float* y, const float* w, int n) override;
     void OnFlip(const Ps1Gpu& gpu) override;
     /// HD texture replacement (--mods): textured primitives sampling a replaced upload draw from its HD
     /// image (rendering/vram_texture_hook.h). Null = off.
@@ -74,6 +75,7 @@ private:
         // Polygons (kExact): the triangle's three vertices, the same in each, for the CPU's integer lerp.
         // tri[0..2] fine x | y << 16 (int16), tri[3] uv0 | uv1 << 16, tri[4..6] rgb, tri[7] uv2 (uv = u | v << 8).
         uint32_t tri[8];
+        float w = 1;  // PGXP: clip w (depth) for perspective-correct UV and colour; 1 = affine, as the PS1
     };
     // Textures by index (Op::Whole, Present sources).
     enum Tex : uint8_t { kHi, kHi2, kSnap0, kSnap1, kTmp, kTexCount };
@@ -94,6 +96,8 @@ private:
         float r[4], g[4], b[4], u[4], v[4];         // rectangle: u/v corners in u[0..1], v[0..1]
         uint32_t attr[4], hd[2];
         int32_t hd_tex;
+        bool precise = false;                       // PGXP: px/py/pw hold the GTE's sub-pixel positions, depths
+        float px[4], py[4], pw[4];
     };
 
     void Emit(const Vtx* v, size_t n, uint8_t pipe, const Rect& clip);

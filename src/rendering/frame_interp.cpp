@@ -72,6 +72,19 @@ uint64_t Key(const uint32_t* w, uint32_t n) {
 bool Tag3D(const uint32_t* e) { return e[0] == 1 && e[1] == Ps1Gpu::kLog3D; }
 
 int32_t Sx(uint32_t v) { return static_cast<int32_t>((v & 0x7FF) << 21) >> 21; }
+
+// PGXP: header index of the precise entry ([1 + 3n, kLogPrecise | n, x, y, w per vertex]) of the polygon whose
+// entry is at i, logged before its 3D tag; SIZE_MAX when it has none.
+size_t PreciseOf(const std::vector<uint32_t>& log, size_t i, int nv) {
+    const size_t len = size_t(2 + 3 * nv);
+    if (nv < 3 || i < 2 + len || log[i - 2] != 1 || log[i - 1] != Ps1Gpu::kLog3D) return SIZE_MAX;
+    const size_t r = i - 2 - len;
+    return log[r] == uint32_t(1 + 3 * nv) && log[r + 1] == (Ps1Gpu::kLogPrecise | uint32_t(nv)) ? r : SIZE_MAX;
+}
+// Coordinate c (0 = x, 1 = y) of vertex k of the precise entry at r, in pixels.
+double PreciseAt(const std::vector<uint32_t>& log, size_t r, int k, int c) {
+    return double(int32_t(log[r + 2 + 3 * k + c] << 8) >> 8) / Ps1Gpu::kPreciseOne;
+}
 // Offsets (not positions) are rounded, half away from zero: ties go the same way for every vertex moving
 // the same way, wherever it is on screen (positions straddling 0 would round apart).
 int32_t Round(double v) { return int32_t(std::lround(v)); }
@@ -141,7 +154,8 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
         out[w] = (uint32_t(Sx(cur[w]) - ox) & 0xFFFF) | uint32_t(Sx(cur[w] >> 16) - oy) << 16;
     };
     // Pass 1: the motion (cur - prev) of every vertex of a usable pair, keyed by its position in cur.
-    struct Vote { uint32_t xy; int32_t dx, dy, prim; size_t w; };  // w: the vertex word in cur
+    struct Vote { uint32_t xy; int32_t dx, dy, prim; size_t w; double fx, fy; };  // w: the vertex word in cur
+    // fx, fy: the motion of the precise positions (PGXP) when both packets have them, else dx, dy.
     std::vector<Vote> votes;
     int32_t prims = 0;
     size_t pk = 0;
@@ -151,9 +165,12 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
         const int nv = Slots(&cur[i], slot);
         Vote v[4];
         bool ok = true;
+        const size_t rc = PreciseOf(cur, i, nv), rp = rc == SIZE_MAX ? SIZE_MAX : PreciseOf(prev, size_t(p), nv);
         for (int k = 0; k < nv && ok; ++k) {
             const uint32_t a = prev[p + 1 + slot[k]], b = cur[i + 1 + slot[k]];
-            v[k] = {b & 0x07FF07FF, Sx(b) - Sx(a), Sx(b >> 16) - Sx(a >> 16), prims, i + 1 + slot[k]};
+            v[k] = {b & 0x07FF07FF, Sx(b) - Sx(a), Sx(b >> 16) - Sx(a >> 16), prims, i + 1 + slot[k], 0, 0};
+            v[k].fx = rp != SIZE_MAX ? PreciseAt(cur, rc, k, 0) - PreciseAt(prev, rp, k, 0) : v[k].dx;
+            v[k].fy = rp != SIZE_MAX ? PreciseAt(cur, rc, k, 1) - PreciseAt(prev, rp, k, 1) : v[k].dy;
             ok = std::abs(v[k].dx) <= max_jump && std::abs(v[k].dy) <= max_jump;
         }
         if (ok && nv >= 3) votes.insert(votes.end(), v, v + nv), ++prims;
@@ -192,7 +209,7 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
         for (size_t i = a; i < b && b - a > 1; ++i)
             if (!same[i] && (cluster || odd[size_t(votes[i].prim)] == worst)) wrong[size_t(votes[i].prim)] = 1;
     }
-    struct Field { int32_t dx, dy, root; };
+    struct Field { int32_t dx, dy, root; double fx, fy; };  // fx, fy: mean precise motion (PGXP)
     std::vector<Field> field;
     std::unordered_map<uint32_t, int32_t> at;   // vertex position in cur -> field entry (its largest group)
     std::unordered_map<size_t, int32_t> own;    // vertex word of a voting pair -> the entry of its group
@@ -217,12 +234,17 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
                             grp[v] = grp[u], grew = true;
             }
             xs.clear(), ys.clear();
+            double fx = 0, fy = 0;
             for (size_t v = 0; v < idx.size(); ++v)
-                if (grp[v] == grp[u]) xs.push_back(votes[idx[v]].dx), ys.push_back(votes[idx[v]].dy), own[votes[idx[v]].w] = int32_t(field.size());
+                if (grp[v] == grp[u]) {
+                    xs.push_back(votes[idx[v]].dx), ys.push_back(votes[idx[v]].dy), own[votes[idx[v]].w] = int32_t(field.size());
+                    fx += votes[idx[v]].fx, fy += votes[idx[v]].fy;
+                }
+            fx /= double(xs.size()), fy /= double(xs.size());
             std::nth_element(xs.begin(), xs.begin() + (xs.size() - 1) / 2, xs.end());
             std::nth_element(ys.begin(), ys.begin() + (ys.size() - 1) / 2, ys.end());
             if (xs.size() > best_n) best_n = xs.size(), best = int32_t(field.size());
-            field.push_back({xs[(xs.size() - 1) / 2], ys[(ys.size() - 1) / 2], int32_t(field.size())});
+            field.push_back({xs[(xs.size() - 1) / 2], ys[(ys.size() - 1) / 2], int32_t(field.size()), fx, fy});
         }
         if (best >= 0) at[votes[a].xy] = best;
     }
@@ -243,13 +265,16 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
         for (size_t i : polys) {
             const int nv = Slots(&cur[i], slot);
             int32_t mx = 0, my = 0, found = 0;
+            double fx = 0, fy = 0;
             for (int k = 0; k < nv; ++k)
-                if (auto it = at.find(cur[i + 1 + slot[k]] & 0x07FF07FF); it != at.end())
-                    mx += field[size_t(it->second)].dx, my += field[size_t(it->second)].dy, ++found;
+                if (auto it = at.find(cur[i + 1 + slot[k]] & 0x07FF07FF); it != at.end()) {
+                    const Field& f = field[size_t(it->second)];
+                    mx += f.dx, my += f.dy, fx += f.fx, fy += f.fy, ++found;
+                }
             if (!found || found == nv) continue;
             for (int k = 0; k < nv; ++k)
                 if (at.try_emplace(cur[i + 1 + slot[k]] & 0x07FF07FF, int32_t(field.size())).second)
-                    field.push_back({Round(double(mx) / found), Round(double(my) / found), int32_t(field.size())});
+                    field.push_back({Round(double(mx) / found), Round(double(my) / found), int32_t(field.size()), fx / found, fy / found});
             grew = true;
         }
     }
@@ -294,14 +319,24 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
         const int32_t o = d < 0 || d > b + kStep ? Round(d * (1 - t)) : d <= b ? std::min(slide, d) : slide + (t < 0.5 ? d - b : 0);
         return o * sign;
     };
+    // PGXP: a polygon with precise positions also gets them lerped, unrounded, by its vertices' precise motion:
+    // sub-pixel positions need none of the rounding care above.
+    auto put_precise = [&](size_t r, int k, double fx, double fy) {
+        for (int c = 0; c < 2; ++c) {
+            const double p = PreciseAt(cur, r, k, c) - (c ? fy : fx) * (1 - t);
+            out[r + 2 + 3 * k + c] = uint32_t(std::lround(p * Ps1Gpu::kPreciseOne)) & 0xFFFFFF;
+        }
+    };
     for (size_t i : polys) {
         const int nv = Slots(&cur[i], slot);
+        const size_t rc = PreciseOf(cur, i, nv);
         for (int k = 0; k < nv; ++k) {
             const int32_t e = entry(i + 1 + slot[k]);
             if (e < 0) break;  // no vertex moved (all or none are in the field)
             const Field& f = field[size_t(e)];
             const size_t r = size_t(root(e));
             put(i + 1 + slot[k], offset(f.dx, base_x[r]), offset(f.dy, base_y[r]));
+            if (rc != SIZE_MAX) put_precise(rc, k, f.fx, f.fy);
         }
     }
 }

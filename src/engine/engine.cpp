@@ -568,12 +568,19 @@ void Engine::TrackProjections(bool on) {
     WireProjections();
 }
 
+void Engine::SetPrecision(bool on) {
+    m_pgxp = on;
+    WireProjections();
+}
+
 void Engine::WireProjections() {
-    if (m_ws2d || !m_track_proj) m_proj.reset();
+    if (m_ws2d || !(m_track_proj || m_pgxp)) m_proj.reset();
     else if (!m_proj) m_proj = std::make_unique<Widescreen2D>(1, 1);
     Widescreen2D* t = m_ws2d ? m_ws2d.get() : m_proj.get();
+    if (t && t->PreciseOn() != m_pgxp) t->EnablePrecise(m_pgxp);
     m_cpu.GetGTE().SetProjectionTracker(t);
     m_gpu.SetProjectionTracker(m_track_proj ? t : nullptr);
+    m_gpu.SetPrecision(m_pgxp ? t : nullptr);
 }
 
 void Engine::RunFrame() {

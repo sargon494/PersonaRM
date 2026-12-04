@@ -228,6 +228,8 @@ pub struct GameSettings {
     pub fps: u32,
     pub window_mode: String,
     pub widescreen: String,
+    /// `video.pgxp`: precise 3D vertices (GPU renderer at 2x or more).
+    pub pgxp: bool,
     pub volume: u32,
     pub mute: bool,
     pub text_speed: String,
@@ -258,6 +260,7 @@ impl Default for GameSettings {
             fps: 60,
             window_mode: "windowed".into(),
             widescreen: "off".into(),
+            pgxp: false,
             volume: 100,
             mute: false,
             text_speed: "normal".into(),
@@ -348,6 +351,7 @@ impl GameSettings {
             fps: u(&["video", "fps_target"], d.fps),
             window_mode: s(&["video", "window_mode"], &d.window_mode),
             widescreen: s(&["video", "widescreen"], &d.widescreen),
+            pgxp: b(&["video", "pgxp"], d.pgxp),
             volume: u(&["audio", "master_volume"], d.volume).min(100),
             mute: b(&["audio", "mute"], d.mute),
             text_speed,
@@ -373,6 +377,7 @@ impl GameSettings {
         set(doc, &["video", "fps_target"], json!(self.fps));
         set(doc, &["video", "window_mode"], json!(self.window_mode));
         set(doc, &["video", "widescreen"], json!(self.widescreen));
+        set(doc, &["video", "pgxp"], json!(self.pgxp));
         if (1..=4).contains(&resolution) {
             set(doc, &["video", "resolution_scale"], json!(resolution));
         }
@@ -610,8 +615,10 @@ mod tests {
             "input": {"keyboard": {"cross": ["X"]}},
             "game": {"SLPS-02785": {"memcard1": "a.mcd", "text_speed": "fast"}, "OTHER": {"a": 1}}
         });
-        let s = GameSettings { fps: 120, language: "en".into(), text_speed: "instant".into(), mute: true, volume: 40, ..Default::default() };
+        let s = GameSettings { fps: 120, language: "en".into(), text_speed: "instant".into(), mute: true, volume: 40, pgxp: true, ..Default::default() };
         s.apply(&mut doc, &serials(), 3);
+        assert_eq!(doc["video"]["pgxp"], true);
+        assert!(GameSettings::from_value(&doc, &serials()).pgxp);
         assert_eq!(doc["launcher"]["x"], 1);
         assert_eq!(doc["video"]["window_scale"], 5);
         assert_eq!(doc["video"]["future_key"], "keep");

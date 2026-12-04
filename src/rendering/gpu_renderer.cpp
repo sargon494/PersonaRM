@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -29,11 +30,11 @@ constexpr uint32_t kBlend = 1u << 14, kBlit = 1u << 15, kExact = 1u << 16;
 
 const char* kShaderVs = R"(
 struct VIn { float2 pos : TEXCOORD0; float3 col : TEXCOORD1; float2 uv : TEXCOORD2; uint4 attr : TEXCOORD3; uint2 hd : TEXCOORD4;
-             uint4 ta : TEXCOORD5; uint4 tb : TEXCOORD6; };
+             uint4 ta : TEXCOORD5; uint4 tb : TEXCOORD6; float w : TEXCOORD7; };
 struct VOut { float4 pos : SV_Position; float3 col : TEXCOORD0; float2 uv : TEXCOORD1; nointerpolation uint4 attr : TEXCOORD2;
               nointerpolation uint2 hd : TEXCOORD3; nointerpolation uint4 ta : TEXCOORD4; nointerpolation uint4 tb : TEXCOORD5; };
 VOut main(VIn i) {
-    VOut o; o.pos = float4(i.pos, 0, 1); o.col = i.col; o.uv = i.uv; o.attr = i.attr; o.hd = i.hd; o.ta = i.ta; o.tb = i.tb; return o;
+    VOut o; o.pos = float4(i.pos * i.w, 0, i.w); o.col = i.col; o.uv = i.uv; o.attr = i.attr; o.hd = i.hd; o.ta = i.ta; o.tb = i.tb; return o;
 }
 )";
 
@@ -253,13 +254,14 @@ bool GpuRenderer::Init(Ps1Gpu& gpu, uint32_t scale, std::string* err, SDL_GPUDev
         {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT2, offsetof(Vtx, hd)},
         {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT4, offsetof(Vtx, tri)},
         {6, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT4, offsetof(Vtx, tri) + 16},
+        {7, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offsetof(Vtx, w)},
     };
     SDL_GPUColorTargetDescription ct{};
     ct.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     SDL_GPUGraphicsPipelineCreateInfo pi{};
     pi.vertex_shader = vs;
     pi.fragment_shader = ps;
-    pi.vertex_input_state = {&vb, 1, va, 7};
+    pi.vertex_input_state = {&vb, 1, va, uint32_t(std::size(va))};
     pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
@@ -551,6 +553,13 @@ void GpuRenderer::OnSqueeze(const int32_t* x, int n) {
     std::copy(x, x + n, m_pending.x);
 }
 
+void GpuRenderer::OnPrecise(const float* x, const float* y, const float* w, int n) {
+    if (!m_pending.on || m_pending.rect || n != m_pending.n || m_s < 2) return;  // 1x: native (docs/PGXP.md)
+    Pending& p = m_pending;
+    p.precise = true;
+    for (int i = 0; i < n; ++i) p.px[i] = x[i], p.py[i] = y[i], p.pw[i] = w[i];
+}
+
 void GpuRenderer::FlushPending() {
     if (!m_pending.on) return;
     Pending& p = m_pending;
@@ -587,6 +596,22 @@ void GpuRenderer::FlushPending() {
         const int32_t y0 = std::min({p.y[k[0]], p.y[k[1]], p.y[k[2]]}), y1 = std::max({p.y[k[0]], p.y[k[1]], p.y[k[2]]});
         if (x1 - x0 > 1023 || y1 - y0 > 511) continue;  // psx-spx: oversized polygons are skipped
         bb = {std::min(bb.x0, x0), std::min(bb.y0, y0), std::max(bb.x1, x1), std::max(bb.y1, y1)};
+        if (p.precise) {  // PGXP: the GTE's sub-pixel positions, hardware (perspective-correct) interpolation
+            // SXY floors, so native vertices sit 0.5 px up-left of the precise ones on average: centring the
+            // precise ones on the native pixel keeps 3D where sprites (placed from SXY) and native polygons
+            // expect it, and halves the worst gap to a native neighbour.
+            const float c = 0.5f - 0.5f * s;
+            for (int j = 0; j < 3; ++j) {
+                const int q = k[j];
+                bb = {std::min(bb.x0, int32_t(std::floor(p.px[q] - 1))), std::min(bb.y0, int32_t(std::floor(p.py[q] - 1))),
+                      std::max(bb.x1, int32_t(std::ceil(p.px[q]))), std::max(bb.y1, int32_t(std::ceil(p.py[q])))};
+                Vtx& o = v[nv++];
+                o = {(p.px[q] * s + c) / W * 2 - 1, 1 - (p.py[q] * s + c) / H * 2, p.r[q], p.g[q], p.b[q], p.u[q], p.v[q],
+                     {a[0], a[1], a[2], a[3]}};
+                o.w = p.pw[q];
+            }
+            continue;
+        }
         for (int j = 0; j < 3; ++j) {  // +0.5: the software samples at integer coords, the GPU at pixel centres
             const int q = k[j];
             v[nv++] = {(float(p.x[q]) * s + 0.5f) / W * 2 - 1, 1 - (float(p.y[q]) * s + 0.5f) / H * 2, p.r[q], p.g[q], p.b[q],

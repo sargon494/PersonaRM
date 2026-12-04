@@ -30,6 +30,10 @@ public:
     /// Widescreen: the polygon / rectangle of the last OnGp0 is drawn squeezed, with these VRAM-space X
     /// coordinates (polygon: one per vertex; rectangle: left edge and right edge + 1).
     virtual void OnSqueeze(const int32_t* /*x*/, int /*n*/) {}
+    /// PGXP (Ps1Gpu::SetPrecision): the polygon of the last OnGp0 has these precise VRAM-space positions
+    /// (drawing offset applied) and depths w (> 0, SZ3), one per vertex. Only GTE-projected polygons whose
+    /// every vertex is known; never for squeezed 2D.
+    virtual void OnPrecise(const float* /*x*/, const float* /*y*/, const float* /*w*/, int /*n*/) {}
     /// A display-start change logged as a flip (SetCommandLog on): the next segment starts drawing now.
     virtual void OnFlip(const Ps1Gpu&) {}
 };
@@ -124,6 +128,15 @@ public:
     /// frame interpolator moves 3D only and leaves 2D (sprites, portraits, text) as drawn.
     void SetProjectionTracker(const Widescreen2D* t) { m_proj = t; }
     static constexpr uint32_t kLog3D = 0x00D30000u;
+    /// PGXP-style precision (docs/PGXP.md), display only; null = off (default). Polygons whose every vertex
+    /// the tracker knows precisely (Widescreen2D::Precise) go to the draw listener's OnPrecise, and with a
+    /// command log get an entry [1 + 3n, kLogPrecise | n, then per vertex x, y, w] before their 3D tag
+    /// (x, y: signed 24-bit, 1/kPreciseOne px, vertex-word space; w: SZ3).
+    void SetPrecision(const Widescreen2D* t) { m_pgxp = t; }
+    /// A replay GPU (frame interpolation's scratch): logged precise entries go to the listener's OnPrecise.
+    void SetPrecisionReplay(bool on) { m_prec_replay = on; }
+    static constexpr uint32_t kLogPrecise = 0x00B10000u;
+    static constexpr int32_t kPreciseOne = 2048;
 
     /// Scaled polygons (CPU and host GPU renderer): the texels {u_lo, u_hi, v_lo, v_hi} the 1x raster can
     /// sample, which fine samples are clamped to. The far UV of a sprite or glyph (its last texel + 1, on
@@ -215,6 +228,11 @@ private:
     VramTextureHook* m_hook = nullptr;
     Widescreen2D* m_ws2d = nullptr;
     const Widescreen2D* m_proj = nullptr;
+    const Widescreen2D* m_pgxp = nullptr;
+    bool m_prec_replay = false;
+    int m_prec_n = 0, m_prec_left = 0;  // replay: vertices of the precise entry being read, its words left
+    bool m_prec_ready = false;          // replay: a whole precise entry for the next polygon
+    uint32_t m_prec_words[12] = {};
     GpuDrawListener* m_listener = nullptr;
     void LogWords(const uint32_t* w, size_t n) {
         m_cmd_log->push_back(static_cast<uint32_t>(n));
