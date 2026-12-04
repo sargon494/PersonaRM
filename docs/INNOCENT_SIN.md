@@ -114,6 +114,13 @@ From a state at the first free movement (Rev 1: `is_rev1_new_game_to_field.txt` 
   case; no GPU flag; the menus pass. Some battles hit address-error exceptions with the one-member party of
   the opening state: 14 ids on Rev 1, 7 on the translated image (same code sites, shifted by `+0x300`).
 - **Memory card**: see "What works".
+- **Re-run after the 16:9 fixes (2026-12-04)**: the map tour gives the same flags and every 4:3 and 16:9 frame
+  is byte-identical on both images; the battle tour is identical at 4:3. The battle tour at 16:9
+  (`--widescreen 16:9`) gives the 4:3 flags, and native code matches the interpreter.
+- **Reference comparison (G1), Rev 1**: matches PCSX-Redux (SCPH-1001 BIOS) at event level up to the 7th overlay
+  load: the same BIOS calls, 7/7 file loads, 8/8 disc reads, and the overlays are byte-identical in RAM. The
+  differences are the same as on EP (BIOS polling, a leftover InitHeap register, timing). The translated image
+  was not compared.
 
 ## Gameplay options
 
@@ -169,6 +176,11 @@ both images, docs/WIDESCREEN.md):
 The dungeon's location box is squeezed like other HUD text: at 1x its glyphs lose a pixel column in four (as on EP,
 docs/WIDESCREEN.md). Not fixed.
 
+- **battle characters during a Persona summon**: after the dialogue fix, the characters redrawn after the summon's
+  render-to-texture were taken for HUD and squeezed a second time, toward the centre and away from their shadows.
+  A texture drawn as background in the last frames, over a shadow, and never used as HUD in an ordinary frame
+  now stays background there. The dialogue box, status panel and summon effect stay squeezed.
+
 ## What it needed
 
 - **HLE BIOS**: libapi's `_patch_pad` takes the address of `B(5Bh)` from the B0 table and calls `+884h` /
@@ -209,7 +221,7 @@ Checked on this segment (release build, headless `--boot`):
 
 | Check | Result |
 |---|---|
-| Errors in the log | none; no exception, no unimplemented call apart from `B(14h)` StopPAD (logged once). `A(3Fh)` printf (libgpu's `ResetGraph:jtb=...` line) is now handled: it logs the format string, v0 = 0 as before |
+| Errors in the log | none; no exception, no unimplemented call apart from `B(14h)` StopPAD (logged once, now implemented). `A(3Fh)` printf (libgpu's `ResetGraph:jtb=...` line) is now handled: it logs the format string, v0 = 0 as before |
 | Native code (`personarm_native`, 50 modules, `--recomp`) vs interpreter | f13 950-34 600 (the school talks and the courtyard): RAM and 52/52 frames identical, 70.4 frames/s interpreted, 104.8 native; f34 600-95 000 (scenes, both movies, both battles, Philemon's room): RAM and 61/61 frames identical, 63.5 frames/s interpreted, 109.5 native |
 | Movies | scene mode 9 / F137: the ride f52 703-53 185 (482 frames), the Persona movie f65 788-68 144; pictures decoded (MDEC) |
 | Sound | `--dump-audio` f46 000-54 000: every second non-silent (RMS 1 600-2 700 of 32 767) through the scenes and the ride movie |
@@ -253,12 +265,11 @@ of the first script to f192 000 (its header lists the steps). Found on the way:
 - The story was played to the first random battle in the Seven Sisters High dungeon (translated image,
   f192 000). Not reached yet: the rest of that dungeon (the Hanako rumor, Maya and Yukki, the clocks, the janitor's
   key) and its boss, Principal Hanya in the clock tower; the Velvet Room's Persona services with tarot cards.
-  Rev 1 is played only to the school's 2F (above). `B(14h)` StopPAD is still unimplemented (logged once, harmless
-  so far).
+  Rev 1 is played only to the school's 2F (above).
 - A card saved on the translated image does not load on Rev 1 (see "Cards across images"); default cards
   are kept per image for that, explicit card paths are not.
-- Not compared against a reference emulator (PCSX-Redux) yet; the native code is only checked against the
-  interpreter.
+- Only Rev 1 is compared against a reference emulator (PCSX-Redux, up to the 7th overlay load); the translated
+  image is only checked against the interpreter.
 
 ## Credits
 
