@@ -419,6 +419,29 @@ static void TestWidescreenRules() {
     frame();
     ws.OtherCommand(true, 0);
     CHECK_EQ("next frame: background", rect(100, 140, false, false, 0), Widescreen2D::kNone);
+    // IS battle summon: a character drawn as background before the floor stays background when it is drawn
+    // again over its shadow back in the 3D's area (not squeezed twice); a texture new there, or one already
+    // used as HUD (the status panel), is HUD.
+    tri3d();
+    ws.OtherCommand(false);
+    CHECK_EQ("panel as HUD", rect(40, 60, true, false, 13), 160);
+    frame();
+    ws.OtherCommand(true, 0);
+    CHECK_EQ("character before the 3D: background", rect(40, 60, true, false, 11), Widescreen2D::kNone);
+    CHECK_EQ("panel before the 3D: background", rect(40, 60, true, false, 13), Widescreen2D::kNone);
+    const uint32_t f1[3] = {XY(50, 130), XY(40, 135), XY(60, 135)}, f2[3] = {XY(50, 130), XY(60, 135), XY(50, 140)};
+    for (uint32_t p : f1) ws.NoteProjected(p);
+    for (uint32_t p : f2) ws.NoteProjected(p);
+    for (const uint32_t* f : {f1, f2}) {
+        int32_t fx[3] = {int32_t(f[0] & 0x7FF), int32_t(f[1] & 0x7FF), int32_t(f[2] & 0x7FF)};
+        int32_t fy[3] = {int32_t(f[0] >> 16), int32_t(f[1] >> 16), int32_t(f[2] >> 16)};
+        ws.Squeeze2D(f, fx, fy, 3, 0, 319, false, false, 0);  // the shadow fan
+    }
+    ws.OtherCommand(true, 896);
+    ws.OtherCommand(true, 0);
+    CHECK_EQ("character back in the 3D area: background", rect(40, 60, true, false, 11), Widescreen2D::kNone);
+    CHECK_EQ("panel back in the 3D area: HUD", rect(40, 60, true, false, 13), 160);
+    CHECK_EQ("new texture back in the 3D area: HUD", rect(100, 140, true, false, 12), 160);
 
     // IS dungeon compass: the ring right after the floor is a scene sprite (own centre 256) until an opaque
     // untextured marker is drawn inside it; from then on the ring's texture is HUD (screen centre 160).
