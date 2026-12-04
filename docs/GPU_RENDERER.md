@@ -153,6 +153,12 @@ rasterizer, which squeezes 2D primitives drawn over 3D: it reports the squeezed 
 with it) and the line endpoints through `OnLine`, so 2D over 3D keeps 4:3 on the GPU too. The presenter
 uses the same 4:3 / W:H rect.
 
+## PGXP (`--pgxp`)
+
+At 2x or more, GTE-projected polygons can be drawn at the GTE's sub-pixel positions with clip w = SZ3
+(perspective-correct UV and colour) instead of the exact integer lerp; everything else is drawn as above.
+See [PGXP.md](PGXP.md).
+
 ## Frame interpolation (`--interp 120`, `fps_target` 120)
 
 The interpolator (`rendering/frame_interp.h`) matches the GP0 packets of the last two game frames and

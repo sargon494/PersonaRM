@@ -1,0 +1,88 @@
+# PGXP-style vertex precision (`--pgxp`, `video.pgxp`)
+
+Off by default. Display only: RAM, VRAM, the GTE registers and everything the game sees are the same
+with it on or off.
+
+## The wobble
+
+When the camera moves in depth (walking "up" the screen in a 3D field), PS1 scenery wobbles and its
+textures swim. That is the hardware: RTPS/RTPT write the projected screen position as whole pixels
+(SXY, `MAC0 >> 16`: floored and saturated to 11 bits), the game copies those words into its GP0 packets,
+and the GPU interpolates UVs affinely (no depth). Neighbouring vertices snap to their pixels at
+different moments, and a texture stretched over a polygon slides across it as the depth changes.
+
+## What PGXP does
+
+Like PGXP in DuckStation and Beetle PSX: keep the precise values the GTE computed, match them to the GP0
+vertices that use them, and let the GPU renderer draw with them.
+
+1. **GTE** (`src/cpu/gte.cpp`, `Gte::Rtp`): after each RTPS/RTPT vertex, the projection tracker
+   (`Widescreen2D`, the same one the widescreen classifier and the frame interpolator use) gets the SXY
+   word, the 16.16 MAC0 of X and Y before the shift and saturation (widescreen factor already applied) and
+   SZ3.
+2. **Store** (`Widescreen2D::NotePrecise` / `Precise`, `src/rendering/widescreen_2d.h`): a direct-mapped
+   table of 65536 entries keyed like `Projected()` (the 11-bit X / Y of the vertex word), kept for the
+   same `kKeepFrames` frames. A lookup is refused when the depth is 0 or the precise point is not inside
+   the word's pixel (SXY saturated, or a stale entry of another vertex): the vertex is then native.
+3. **GPU** (`Ps1Gpu::DrawPolygon`): a polygon whose every vertex is known goes to the draw listener's
+   `OnPrecise` with its precise VRAM-space positions (drawing offset applied) and depths. Never 2D:
+   sprites, rectangles, lines, text and squeezed widescreen 2D keep their integer vertices (they have no
+   GTE vertex, or not all of them). The CPU rasterizer (the emulated 1x VRAM) is unchanged.
+4. **GPU renderer** (`GpuRenderer::OnPrecise` / `FlushPending`): such a polygon is drawn with float
+   positions and clip w = SZ3, so the hardware interpolates UV and colour perspective-correctly, instead of
+   the exact integer lerp (`kExact`) of native polygons. The texel clamp (`UvLimits`), dithering,
+   semi-transparency and the mask bit work as for any polygon. SXY floors, so native vertices sit half a
+   pixel up-left of the precise ones on average; precise positions are drawn half a pixel up-left too, so 3D
+   stays where sprites (placed from SXY) and native polygons expect it, and a gap to a native neighbour is
+   at most half a pixel.
+5. **Frame interpolation** (`--interp 90/120`): the command log gets an entry
+   `[1 + 3n, 00B1000nh, x, y, w per vertex]` (x, y: signed 24 bit, 1/2048 px, vertex-word space) before
+   the polygon's 3D tag. `LerpCommands` moves those positions unrounded by the vertices' precise motion
+   (the mean of each vertex's agreeing votes, as the mesh logic picks them), and the replay GPU
+   (`SetPrecisionReplay`) hands them to the renderer, so synthesized pictures are not snapped either.
+6. **Widescreen**: the GTE widens X before OFX is added, so the precise X is already widened; 3D is never
+   squeezed, and a squeezed 2D primitive never takes precise positions.
+
+Where it applies: `--renderer gpu` at `--resolution-scale` 2 or more (or `auto`). The software renderer
+and 1x ignore it (logged as `[video] pgxp ignored`): at 1x the picture has no sub-pixels to show, and
+the software scaled rasterizer stays native.
+
+## Settings
+
+| where | value |
+|---|---|
+| settings file | `video.pgxp`: `true` / `false` (default) |
+| command line | `--pgxp` (turns it on; the file's value otherwise) |
+| launcher | Video, "Precise 3D: PGXP" |
+
+## Checked
+
+`personarm_sdl --renderer gpu --resolution-scale 4`, walking up (pad script `up` held 200 frames) from
+the EP JP Kismet office state, the IS (Rev 1) and IS (CHD) field states:
+
+- **off**: every present byte-identical to the build before (GPU 4x, GPU 4x + `--interp 120 --widescreen
+  16:9`, software 1x; 141 / 162 / 81 presents per state).
+- **emulation**: save state and RAM after 300 frames identical with it on and off, with and without
+  interpolation and widescreen, interpreter and native code.
+- **coverage**: about 98.5% of the 3D polygons (2 or more GTE vertices) get precise positions in the IS
+  field; the rest are drawn native.
+- **wobble** (median deviation of tracked scenery patches from their own smooth motion, 4x pixels):
+  IS field 1.11 -> 0.68, office 0.45 -> 0.35 at 60 Hz; with `--interp 120 --widescreen 16:9` IS field
+  1.34 -> 0.19, office 1.27 -> 0.20. At 60 Hz the non-rigid motion between neighbouring patches roughly
+  halves (IS field 0.90 -> 0.46, office 0.30 -> 0.14).
+- **pictures**: no cracks between precise polygons (shared vertices take the same value), sprites,
+  shadows and widescreen 2D unchanged, no glitch pictures in the interpolated sequences.
+
+## Known limitations
+
+- Basic version: precise X/Y and perspective-correct UV/colour for GTE-projected polygons. Not done:
+  depth buffer / depth-based ordering fixes, near-plane clipping of polygons behind the camera (SZ3 = 0
+  polygons fall back to native), PGXP for CPU-side vertex math (vertices the game computes or moves
+  itself after the GTE are native), lines.
+- Matching is by value (the GP0 word equals a recent SXY), like the widescreen classifier: a vertex the
+  game edits after projection, or two vertices rounding to the same pixel in the same frames, use the
+  newest entry, or native when it does not fit.
+- A polygon next to a native one can show a seam of up to half a pixel where they share an edge
+  (T-junction); none was seen in the checked scenes.
+- Gouraud colour is interpolated perspective-correctly too (as Beetle's PGXP "texture correction" does);
+  on large flat-lit faces this is invisible, on steep gradients it can differ slightly from the PS1.
