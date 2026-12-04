@@ -72,7 +72,7 @@
                 </p>
                 <div class="actions">
                     <div class="dl">
-                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Download v0.3.2</a>
+                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Download v0.3.3</a>
                         <small>Windows and Linux · bring your own disc · experimental</small>
                     </div>
                     <a class="btn" href="https://github.com/sargon494/PersonaRM">View source</a>
@@ -136,13 +136,13 @@
                     <p><strong>Eternal Punishment</strong> This phase is complete. Automated checks visit every field area (0-323) on the JP and US discs in 4:3, 16:9 and GPU 4x at 120 Hz, and all 63 event battles plus the main menus, comparing native code with the interpreter and the GPU with the software renderer. Fixed from those checks: a one-frame floor flash in battles at 120 Hz, and a still object jumping at 120 Hz. Player reports are still welcome.</p>
                 </li>
                 <li><span class="chip progress">Early support</span>
-                    <p><strong>Persona 2: Innocent Sin</strong> (Japan, SLPS-02100) boots from power-on through the intro, title, new game and name entry to the first free movement, with sound, using native code. Tested with the original Japanese disc (Rev 1) and a fan-translated disc image. It appears in the launcher next to Eternal Punishment. Since v0.3.1, automated checks also change maps and start battles on all 397 areas and 60 event battles, on both the original Rev 1 and a fan-translated image, with native code matching the interpreter. Saving to and loading from the memory card works. The later story is not yet tested. Since v0.3.2, Innocent Sin has the same gameplay options as Eternal Punishment (text speed, encounter rate, skipping story movies with Start, and battle speed up to x3, limited by PC speed), set in the settings, with F1-F4 and on the launcher's Innocent Sin page. Its 16:9 widescreen is also fixed: the dungeon compass is centred in its ring, and battle dialogue boxes and portraits on later pages no longer stretch across the full width.</p>
+                    <p><strong>Persona 2: Innocent Sin</strong> (Japan, SLPS-02100) boots from power-on through the intro, title, new game and name entry to the first free movement, with sound, using native code. Tested with the original Japanese disc (Rev 1) and a fan-translated disc image. It appears in the launcher next to Eternal Punishment. Since v0.3.1, automated checks also change maps and start battles on all 397 areas and 60 event battles, on both the original Rev 1 and a fan-translated image, with native code matching the interpreter. Saving to and loading from the memory card works. The story was played by input script on the fan-translated image, with native code matching the interpreter, through Sumaru Prison, the Hirasaka shops, the first rumor and the Velvet Room into the first dungeon (Seven Sisters High) and its first random battle, about 53 minutes of play; saving there and continuing from the card works. Its boss and the rest of that dungeon are not yet tested; the original Rev 1 is played to the school's second floor. Since v0.3.3, in 16:9, characters no longer slide toward the centre during Persona summons in battle; the start-up compares with the PCSX-Redux reference emulator (Rev 1) like Eternal Punishment. Since v0.3.2, Innocent Sin has the same gameplay options as Eternal Punishment (text speed, encounter rate, skipping story movies with Start, and battle speed up to x3, limited by PC speed), set in the settings, with F1-F4 and on the launcher's Innocent Sin page. Its 16:9 widescreen is also fixed: the dungeon compass is centred in its ring, and battle dialogue boxes and portraits on later pages no longer stretch across the full width.</p>
                 </li>
                 <li><span class="chip works">Works</span>
                     <p><strong>Saves</strong> Memory cards, plus save states. Since v0.3.1, memory cards are kept per disc image (the previous shared card is copied once, never deleted), and save states now record the disc image they were made on; one from another image of the same game is refused. Older states still load.</p>
                 </li>
                 <li><span class="chip works">Works</span>
-                    <p><strong>Frame rate and resolution</strong> 30/60/90/120 fps (at 90 and 120 only 3D scenery is interpolated, so no texture jitter); up to 4K with the GPU renderer. Stray lines and tile seams at high resolution are fixed. Portraits and text no longer jitter in menus on the GPU renderer. At 4x it now draws exactly the same image as the software renderer, with no residual shimmer on static scenes and menus.</p>
+                    <p><strong>Frame rate and resolution</strong> 30/60/90/120 fps (at 90 and 120 only 3D scenery is interpolated, so no texture jitter); up to 4K with the GPU renderer. Stray lines and tile seams at high resolution are fixed. Portraits and text no longer jitter in menus on the GPU renderer. At 4x it now draws exactly the same image as the software renderer, with no residual shimmer on static scenes and menus. Since v0.3.3, an optional PGXP-style precision (<code>--pgxp</code>, or "Precise 3D: PGXP" on the launcher's Video page; GPU renderer at 2x or more, off by default) keeps the sub-pixel positions of 3D vertices and draws textures with perspective correction, so scenery wobbles much less when the camera moves forward (about 40% less at 60 Hz, about 85% less with 120 Hz frame interpolation). It works in both games.</p>
                 </li>
                 <li><span class="chip works">Works</span>
                     <p><strong>Launcher</strong> Game library with auto-update. The first PLAY prepares native code from your disc (about 10-15 s, then cached). "Find my discs" finds and identifies your Persona 2 discs (JP, US, the disc 2 promo) and fills the fields. On-screen badges show active F1-F4 options and fast-forward; "Show status icons" turns them off. Older <code>launcher.exe</code> installs update and move to <code>PersonaRM.exe</code> automatically. Since v0.2.6, old shortcuts to <code>launcher.exe</code> are repointed too. Controls / Hotkeys: every shortcut can be rebound, including key combos such as Ctrl+S. On a gamepad, hold the hotkey button (Guide or PS by default) with R1 to save, L1 to load, D-pad left/right to change slot and R2 to fast-forward.</p>
@@ -175,7 +175,7 @@
                 <li class="reveal">
                     <h3>Download PersonaRM</h3>
                     <p>Get the Windows zip (or the Linux x64 tar.gz) from the <a href="https://github.com/sargon494/PersonaRM/releases/latest">latest
-                            release</a> (v0.3.2), unzip it and run <code>PersonaRM.exe</code>. On Linux, unpack the tar.gz with <code>tar xzf</code> and run <code>./PersonaRM</code>.</p>
+                            release</a> (v0.3.3), unzip it and run <code>PersonaRM.exe</code>. On Linux, unpack the tar.gz with <code>tar xzf</code> and run <code>./PersonaRM</code>.</p>
                 </li>
                 <li class="reveal">
                     <h3>Set your disc and press PLAY</h3>
@@ -289,7 +289,7 @@ personarm_sdl "/path/to/disc1.cue" --recomp --memcard1 "/path/to/card1.mcd"</cod
             <h2>Ready to <em>descend</em>?</h2>
             <p>Download the launcher, point it at your own disc and press PLAY.</p>
             <div class="dl">
-                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Download v0.3.2</a>
+                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Download v0.3.3</a>
                 <small>Windows and Linux · bring your own disc · experimental</small>
             </div>
             <p class="dev-note">Developer? <a href="https://github.com/sargon494/PersonaRM">Clone and build from source</a>.</p>
