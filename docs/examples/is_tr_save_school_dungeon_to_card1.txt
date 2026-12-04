@@ -1,0 +1,13 @@
+# personarm --boot <innocent_sin.chd> --load-state <out>/dungeon.state --memcard1 <card.mcd> #     --input-script docs/examples/is_tr_save_school_dungeon_to_card1.txt --max-frames 194000
+# Persona 2: Innocent Sin, fan-translated image: from a state at the end of is_tr_prison_to_school_dungeon.txt (f192 000,
+# Seven Sisters High 1F main entrance, after the first random battle), the main menu with square, Save, slot 1,
+# FILE 1: "Saving complete." ~f193 650 (play time 00:53:08). is_rev1_continue_from_card1.txt loads it straight into the
+# dungeon (F92, scene mode 0) by f3 330. Lines: <frame> <button> [<hold frames, default 5>].
+192010 square
+192210 right
+192260 down
+192310 down
+192360 down
+192420 circle
+193210 circle
+193560 circle

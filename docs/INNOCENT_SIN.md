@@ -3,8 +3,9 @@
 The second game PersonaRM boots, after *Eternal Punishment*. Status: **boots and plays to the first free
 movement**, interpreted and with native code; the boot harness can then change map and start event battles
 (the map and battle tours cover every field area, 60 event battles and the main menu), and a memory card save
-loads back. The story was then played by input script, with the game's own logic, to free movement in Sumaru
-Prison after the Joker battle (translated image, "Story played" below).
+loads back. The story was then played by input script, with the game's own logic, through Sumaru Prison, the
+Hirasaka shops, the rumor system and the Velvet Room into the Seven Sisters High dungeon and its first random
+battle (translated image, "Story played" below).
 
 | | |
 |---|---|
@@ -218,15 +219,42 @@ Checked on this segment (release build, headless `--boot`):
 
 Rev 1: the same inputs shifted by the opening's 1 600 frames go through the back door into the school (F92 at
 f12 906) and up to 2F, then fall out of step (the Japanese text pages close at other frames, so a circle meant to
-close a talk opens it again). Rev 1 past the school's first talk is not played.
+close a talk opens it again). Rev 1 past the school's first talk is not played: the input-script format has only
+fixed frames, so following the Japanese text would mean retiming every talk by hand (or a new "wait for" line).
+
+### Prison to the first dungeon (2026-12-04)
+
+[is_tr_prison_to_school_dungeon.txt](examples/is_tr_prison_to_school_dungeon.txt) continues from a state at f95 000
+of the first script to f192 000 (its header lists the steps). Found on the way:
+
+- The prison's spiral staircase is not the way out: walk down past the bar to the left of the stairs (Eikichi's
+  scene with Hanaji starts by itself, they decide to look for weapons), then take the iron stairs by the counter up to the door under the green exit sign, standing
+  on the landing facing it and pressing circle while walking up into it. It opens the Hirasaka map (F1119, scene
+  mode 3).
+- Map screens: the d-pad moves the marker between places, circle enters; a shop list opens on Kameya Alley.
+  Ramen Shiraishi, the Kuzunoha Detective Agency (spreading the first rumor costs nothing), Ramen Shiraishi again
+  for the weapons, the Velvet Room (Igor, Belladonna, the Demon Artist; Summon lists the Tangu card but says
+  "Cannot summon", no tarot cards yet, as the game intends), then Hirasaka's exit to the Sumaru City map, Rengedai,
+  Seven Sisters High.
+- Some exits are small: the agency's door needed a random walk to find (the script keeps the walk that worked).
+
+| Check (f95 000-192 000) | Result |
+|---|---|
+| Errors in the log | none: no exception, no unimplemented call |
+| Movies | the clock tower movie (scene mode 9, F137) at f173 570 |
+| Sound | `--dump-audio` in the Velvet Room (f167 000-169 000) and the first random battle (f186 200-189 000): every second non-silent (RMS 950-6 900) |
+| Random battle | the first encounter in the dungeon (F92 -> F94 battle, scene mode 0x1002) at f185 654: Dorminer, won with the default "Start battle" (EXP 3, 270 yen), back in the dungeon at f189 045 |
+| Native code vs interpreter | f95 000-192 000 in one run each: RAM and 97/97 frames identical, 83.4 frames/s interpreted, 182.1 native |
+| Memory card | in the dungeon, 1F main entrance: Save, slot 1, FILE 1, "Saving complete." (play time 00:53:08), [is_tr_save_school_dungeon_to_card1.txt](examples/is_tr_save_school_dungeon_to_card1.txt); a fresh boot with `is_rev1_continue_from_card1.txt` loads it straight into the dungeon (F92, scene mode 0) by f3 330, and walking there starts a random battle |
+| The script in one run | from the f95 000 state, one run of the committed script ends at f192 000 with the same cycle count and RAM as the chain of segment states |
 
 ## What is missing / unknown
 
-- The story was played to free movement in Sumaru Prison (translated image, f95 000). Not reached yet: the
-  first real dungeon with random battles (Seven Sisters High after the Joker, reached through Hirasaka) and its
-  boss, the shops, the Velvet Room's Persona services. The prison's spiral staircase was not found by script
-  (the stairs are not entered by walking into them from the sides tried). Rev 1 is played only to the school's
-  2F (above). `B(14h)` StopPAD is still unimplemented (logged once, harmless so far).
+- The story was played to the first random battle in the Seven Sisters High dungeon (translated image,
+  f192 000). Not reached yet: the rest of that dungeon (the Hanako rumor, Maya and Yukki, the clocks, the janitor's
+  key) and its boss, Principal Hanya in the clock tower; the Velvet Room's Persona services with tarot cards.
+  Rev 1 is played only to the school's 2F (above). `B(14h)` StopPAD is still unimplemented (logged once, harmless
+  so far).
 - A card saved on the translated image does not load on Rev 1 (see "Cards across images"); default cards
   are kept per image for that, explicit card paths are not.
 - Not compared against a reference emulator (PCSX-Redux) yet; the native code is only checked against the
