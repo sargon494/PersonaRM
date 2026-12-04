@@ -159,6 +159,7 @@ Settings ParseSettings(const std::string& text, std::vector<std::string>* w) {
     GetInt(video, "video", "fps_target", 30, 120, s.video.fps_target, w);
     GetInt(video, "video", "fast_forward_max", 2, 16, s.video.fast_forward_max, w);
     GetString(video, "video", "widescreen", s.video.widescreen, w);
+    GetBool(video, "video", "pgxp", s.video.pgxp, w);
     if (int aw, ah; !ParseWidescreen(s.video.widescreen, aw, ah)) {
         Warn(w, "video.widescreen: expected off or W:H at least 4:3 (16:9, 21:9), using off");
         s.video.widescreen = "off";
@@ -241,6 +242,7 @@ std::string DumpSettings(const Settings& s) {
     else v.Set("resolution_scale", "auto");
     v.Set("fast_forward_max", s.video.fast_forward_max);
     v.Set("widescreen", s.video.widescreen);
+    v.Set("pgxp", s.video.pgxp);
     doc.Set("video", v);
     JsonValue a = Sub(doc, "audio");
     a.Set("master_volume", s.audio.master_volume);
@@ -306,6 +308,7 @@ Settings ApplyCli(Settings s, const HostOptions& o, const std::string& serial) {
     if (o.resolution_scale_given) s.video.resolution_scale = int(o.resolution_scale);
     if (!o.renderer.empty()) s.video.renderer = o.renderer;
     if (!o.widescreen.empty()) s.video.widescreen = o.widescreen;
+    if (o.pgxp) s.video.pgxp = true;
     if (o.volume >= 0) s.audio.master_volume = o.volume;
     if (o.mute) s.audio.mute = true;
     GameSettings g = GameFor(s, serial);

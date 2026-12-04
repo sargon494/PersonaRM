@@ -130,6 +130,7 @@ bool ParseHostArgs(int argc, const char* const* argv, HostOptions& o) {
         else if (is("--no-recomp")) o.no_recomp = true;
         else if (is("--mute")) o.mute = true;
         else if (is("--skip-fmv")) o.skip_fmv = true;
+        else if (is("--pgxp")) o.pgxp = true;
         else if (is("--save-settings")) o.save_settings = true;
         else if (a[0] != '-') {
             if (!o.disc.empty()) return false;

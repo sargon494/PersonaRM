@@ -141,6 +141,12 @@ that were off screen in 4:3 are drawn at 16:9 and 21:9. The game appears to cull
 screen coordinates (which the hack already compresses), not on a view-space frustum. This was checked
 on stills every 50 frames, not frame by frame while walking.
 
+### With PGXP
+
+`--pgxp` ([PGXP.md](PGXP.md)) works together with widescreen: the GTE widens X before OFX is added, so
+the precise positions it keeps are already widened; 3D is never squeezed, and squeezed 2D never takes
+precise positions.
+
 ## Known issues
 
 1. **2D classification is a heuristic.** It relies on the game's stream order (backgrounds first, 3D

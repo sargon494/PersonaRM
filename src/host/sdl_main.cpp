@@ -52,6 +52,8 @@ static void Usage() {
                          "                       (SDL_gpu: D3D12, Vulkan; docs/GPU_RENDERER.md); then --resolution-scale 1-9 or auto\n"
                          "  --widescreen A       off (default), 16:9, 21:9 or W:H: wider 3D view, shown at that aspect\n"
                          "                       (2D-only and FMV frames stay 4:3; docs/WIDESCREEN.md)\n"
+                         "  --pgxp               PGXP-style vertex precision (video.pgxp): sub-pixel 3D vertices and\n"
+                         "                       perspective-correct textures; gpu renderer at 2x or more only (docs/PGXP.md)\n"
                          "  --dump-dir D --dump-from F --dump-to G   every presented picture of frames F..G as PNG\n"
                          "  --texture-dump D     write every VRAM texture the game samples as <HASH>_<bits>bit_<WxH>.png into D\n"
                          "  --mods D             mods: D/<mod>/textures/<HASH>.png, D/<mod>/files/Fnnnn.BIN (+ manifest.json priority/serial)\n"
@@ -269,6 +271,13 @@ int main(int argc, char** argv) {
         if (use_gpu && !game.mods.empty()) gpu_renderer.SetTextureHook(&texture_hook);  // HD textures at s x
     }
     engine.GetGpu().SetResolutionScale(uint32_t(use_gpu ? 1 : scale));
+    const bool pgxp = cfg.video.pgxp && use_gpu && scale > 1;  // scale 0 (auto) was resolved above
+    if (pgxp) {
+        engine.SetPrecision(true);
+        std::printf("[video] pgxp on\n");
+    } else if (cfg.video.pgxp) {
+        std::printf("[video] pgxp ignored: it needs --renderer gpu at --resolution-scale 2 or more\n");
+    }
     const bool widescreen = win_aw * 3 != win_ah * 4;
     if (widescreen) {
         engine.SetWidescreen(4 * win_ah, 3 * win_aw);
@@ -321,6 +330,7 @@ int main(int argc, char** argv) {
     interp::FrameInterpolator interp;
     std::vector<uint32_t> cmd_log;
     if (interp_hz) engine.GetGpu().SetCommandLog(&cmd_log), engine.TrackProjections(true);
+    interp.Scratch().SetPrecisionReplay(pgxp);  // the replays draw the logged precise vertices
     uint64_t run_ns = 0, interp_ns = 0, interp_frames = 0, last_hash = 0, gpu_ns = 0, wall_t0 = SDL_GetTicksNS();
     uint32_t gpu_draws = 0;  // most draw calls in one picture this second
     uint64_t last_present_ns = 0;
@@ -384,6 +394,7 @@ int main(int argc, char** argv) {
         if (audio) SDL_ClearAudioStream(audio);
         cmd_log.clear();
         interp = interp::FrameInterpolator();
+        interp.Scratch().SetPrecisionReplay(pgxp);
         next = SDL_GetTicksNS();
         std::fprintf(stderr, "[state] frame %llu\n", (unsigned long long)engine.GetFrameCount());
         notify("loaded " + slot_name());

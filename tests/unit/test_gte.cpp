@@ -2,6 +2,7 @@
 // psx-spx "Geometry Transformation Engine (GTE)" (Registers, Saturation,
 // Coordinate/General Purpose/Color Calculation Commands, Division Inaccuracy).
 #include "cpu/gte.h"
+#include "rendering/widescreen_2d.h"
 
 #include <cstdio>
 #include <cstdint>
@@ -387,6 +388,37 @@ void TestWidescreen() {
     CHECK_EQ(g.ReadDataRegister(14), XY(60, 120));
 }
 
+// PGXP: the tracker keeps the projected position before SXY's rounding (inside SX2/SY2's pixel) and SZ3;
+// the registers are the same with it on or off.
+void TestPrecise() {
+    for (int ws = 0; ws < 2; ++ws) {
+        Gte plain, g;
+        personarm::Widescreen2D t(1, 1);
+        t.EnablePrecise(true);
+        g.SetProjectionTracker(&t);
+        for (Gte* x : {&plain, &g}) {
+            SetDiag(*x, 0, 0x1000);
+            x->WriteControlRegister(26, 1000);
+            x->WriteControlRegister(24, 160 << 16);
+            x->WriteControlRegister(25, 120 << 16);
+            if (ws) x->SetWidescreen(3, 4);
+            x->WriteDataRegister(0, XY(101, 50));
+            x->WriteDataRegister(1, 3000);
+            x->ExecuteCommand(kCop2 | SF | 0x01);
+        }
+        for (uint32_t r = 0; r < 32; ++r) CHECK_EQ(g.ReadDataRegister(r), plain.ReadDataRegister(r));
+        const uint32_t sxy = g.ReadDataRegister(14);
+        float x = 0, y = 0, w = 0;
+        CHECK_EQ(t.Precise(sxy, x, y, w), true);
+        CHECK_EQ(int32_t(x), int16_t(sxy & 0xFFFF));  // inside the integer pixel
+        CHECK_EQ(int32_t(y), int16_t(sxy >> 16));
+        const double want = 160 + 101.0 * (ws ? 0.75 : 1.0) / 3;  // H/SZ * IR1 (UNR division: within 1/64 px)
+        CHECK_EQ(x > want - 0.02 && x < want + 0.02, true);
+        CHECK_EQ(y > 120 + 50.0 / 3 - 0.02 && y < 120 + 50.0 / 3 + 0.02, true);
+        CHECK_EQ(uint32_t(w), 3000);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -399,6 +431,7 @@ int main() {
     TestOpSqrGp();
     TestColor();
     TestWidescreen();
+    TestPrecise();
     if (g_failures) {
         std::printf("%d GTE check(s) failed\n", g_failures);
         return 1;

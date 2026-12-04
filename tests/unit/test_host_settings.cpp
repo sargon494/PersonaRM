@@ -208,6 +208,13 @@ int main() {
     w.clear();
     CHECK(ParseSettings(R"({"video":{"widescreen":"21:9"}})", &w).video.widescreen == "21:9" && w.empty());
     CHECK(ParseSettings(R"({"video":{"widescreen":"9:16"}})", &w).video.widescreen == "off" && w.size() == 1);
+    w.clear();
+    CHECK(!DefaultSettings().video.pgxp);  // PGXP: off by default, file key video.pgxp, --pgxp turns it on
+    const Settings pgs = ParseSettings(R"({"video":{"pgxp":true}})", &w);
+    CHECK(pgs.video.pgxp && w.empty() && ParseSettings(DumpSettings(pgs), &w).video.pgxp);
+    HostOptions pgo;
+    pgo.pgxp = true;
+    CHECK(ApplyCli(DefaultSettings(), pgo, "").video.pgxp && !ApplyCli(DefaultSettings(), HostOptions{}, "").video.pgxp);
     p = PresentRect(1920, 1080, false, false, 240, 16, 9);
     CHECK(p.x == 0 && p.w == 1920 && p.h == 1080);
     p = PresentRect(1920, 1080, false, true, 240, 16, 9);  // 426x240 x4 = 1704x960

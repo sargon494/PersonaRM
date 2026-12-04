@@ -654,6 +654,10 @@ fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> boo
             });
             hint(ui, if s.fps > 60 { "Not used above 60 FPS (frame interpolation)." } else if gpu { "Multiplies the PS1 resolution; higher is sharper and heavier." } else { "Multiplies the PS1 resolution. Software stops at 4x; GPU goes higher." });
         });
+        grid_row(ui, "Precise 3D", |ui| {
+            dirty |= ui.checkbox(&mut s.pgxp, "PGXP").changed();
+            hint(ui, "Steadier 3D: no wobble or swimming textures when the camera moves. GPU renderer at 2x or more.");
+        });
         grid_row(ui, "Frame rate", |ui| {
             ui.horizontal(|ui| {
                 for f in [30, 60, 90, 120] {

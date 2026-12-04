@@ -45,12 +45,36 @@ public:
         m_last_projection = m_gen;
         m_any = true;
     }
+
+    /// PGXP-style precision (docs/PGXP.md; display only): also keep each projected vertex's screen position
+    /// before SXY rounds it to whole pixels, and its depth, for the GPU renderer to draw with. Off by default.
+    void EnablePrecise(bool on) { m_prec.assign(on ? kPrecSlots : 0, PrecEntry{}); }
+    bool PreciseOn() const { return !m_prec.empty(); }
+    /// RTPS/RTPT: the SXY word, MAC0 of X and Y (16.16, before SXY's shift and saturation) and SZ3.
+    void NotePrecise(uint32_t sxy, int64_t mx, int64_t my, uint32_t sz) {
+        const uint32_t k = Key(sxy);
+        m_prec[Slot(k)] = {k, m_gen, float(double(mx) / 65536.0), float(double(my) / 65536.0), float(sz)};
+    }
+    /// The precise position (vertex-word space: GP0 X / Y, drawing offset not applied) and depth of a GP0
+    /// vertex word the GTE produced in the last kKeepFrames frames. False when unknown, the depth is 0, or
+    /// the precise point is not inside the word's pixel (SXY saturated, or another vertex rounded there).
+    bool Precise(uint32_t xy, float& x, float& y, float& w) const {
+        if (m_prec.empty()) return false;
+        const uint32_t k = Key(xy);
+        const PrecEntry& e = m_prec[Slot(k)];
+        if (e.gen == 0 || e.key != k || uint16_t(m_gen - e.gen) > kKeepFrames || e.w <= 0) return false;
+        const float ix = float(int32_t((xy & 0x7FF) << 21) >> 21), iy = float(int32_t(((xy >> 16) & 0x7FF) << 21) >> 21);
+        if (e.x < ix || e.x >= ix + 1 || e.y < iy || e.y >= iy + 1) return false;
+        x = e.x, y = e.y, w = e.w;
+        return true;
+    }
     /// Once per emulated frame (VBlank).
     void NextFrame() {
         ++m_frames;
         if (++m_gen == 0) {  // generation counter wrapped (~18 min): forget everything
             std::fill(m_seen.begin(), m_seen.end(), uint16_t(0));
             m_gen = 1, m_gen_3d = 0, m_any = false, m_fallback = false, m_fans.clear(), m_sticky.clear(), m_bg.clear(), m_hud.clear();
+            std::fill(m_prec.begin(), m_prec.end(), PrecEntry{});
         }
     }
     /// GP0 vertex word (signed 11-bit X / Y, drawing offset not applied) produced by the GTE in the last
@@ -182,6 +206,11 @@ private:
     static constexpr uint32_t kNoWord = 0xFFFFFFFFu;
 
     static uint32_t Key(uint32_t xy) { return (xy & 0x7FF) | ((xy >> 16) & 0x7FF) << 11; }
+    // Precise vertices: a direct-mapped table (newest wins a slot); shortcut: two vertices hashing to one slot
+    // in the same frames lose one's precision (drawn as native), raise kPrecSlots if that shows.
+    struct PrecEntry { uint32_t key = 0; uint16_t gen = 0; float x = 0, y = 0, w = 0; };
+    static constexpr uint32_t kPrecSlots = 1u << 16;
+    static uint32_t Slot(uint32_t key) { return (key * 2654435761u) >> 16; }
 
     /// A 3D triangle sharing its first vertex with the previous one is a fan: a character's round shadow,
     /// whose centre is the projected point the character's sprites are placed at.
@@ -254,6 +283,7 @@ private:
     std::unordered_map<uint32_t, StickyEntry> m_sticky;
     std::unordered_map<uint32_t, uint16_t> m_bg;   // texture -> generation last drawn as background
     std::unordered_set<uint32_t> m_hud;            // textures drawn as HUD (not back in the 3D's area)
+    std::vector<PrecEntry> m_prec;  // empty = precision off
 };
 
 } // namespace personarm

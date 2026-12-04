@@ -5,6 +5,7 @@
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
@@ -441,8 +442,103 @@ static void TestStillSceneIsExactAndInOrder() {
     std::printf("  still scene exact, in order ok\n");
 }
 
+// PGXP: the projection tracker's precise store (Widescreen2D::Precise).
+static void TestPreciseStore() {
+    Widescreen2D t(1, 1);
+    float x, y, w;
+    t.NoteProjected(XY(10, 20));
+    assert(!t.PreciseOn() && !t.Precise(XY(10, 20), x, y, w));  // off by default
+    t.EnablePrecise(true);
+    t.NotePrecise(XY(10, 20), (10 << 16) + 0x8000, (20 << 16) + 0x4000, 500);  // 10.5, 20.25, SZ3 500
+    assert(t.Precise(XY(10, 20), x, y, w) && x == 10.5f && y == 20.25f && w == 500.0f);
+    assert(!t.Precise(XY(11, 20), x, y, w));                  // another word
+    t.NotePrecise(XY(-3, 7), -3 * 65536 + 0x1000, 7 << 16, 9);  // negative: -2.9375 is inside -3's pixel
+    assert(t.Precise(XY(-3, 7), x, y, w) && x == -2.9375f);
+    t.NotePrecise(XY(1023, 0), int64_t(1500) << 16, 0, 9);     // SXY saturated: the precise point is elsewhere
+    assert(!t.Precise(XY(1023, 0), x, y, w));
+    t.NotePrecise(XY(1, 1), 1 << 16, 1 << 16, 0);              // SZ3 0: no usable depth
+    assert(!t.Precise(XY(1, 1), x, y, w));
+    for (uint16_t f = 0; f < Widescreen2D::kKeepFrames; ++f) t.NextFrame();
+    assert(t.Precise(XY(10, 20), x, y, w));                   // kept as long as Projected()
+    t.NextFrame();
+    assert(!t.Precise(XY(10, 20), x, y, w));
+    std::printf("  precise store ok\n");
+}
+
+// PGXP on the GPU: a polygon whose every vertex the tracker knows goes to the listener with its precise
+// positions (drawing offset applied) and is logged; the replay hands the same values to the listener; VRAM is
+// the same as without precision (the CPU rasterizer stays native).
+struct PreciseSpy : GpuDrawListener {
+    int calls = 0, n = 0;
+    float x[4] = {}, y[4] = {}, w[4] = {};
+    void OnGp0(const Ps1Gpu&, const uint32_t*, size_t) override {}
+    void OnVramWrite(const Ps1Gpu&, uint32_t, uint32_t, uint32_t, uint32_t) override {}
+    void OnPrecise(const float* px, const float* py, const float* pw, int k) override {
+        ++calls, n = k;
+        for (int i = 0; i < k; ++i) x[i] = px[i], y[i] = py[i], w[i] = pw[i];
+    }
+};
+
+static void TestPreciseGpuAndReplay() {
+    Widescreen2D t(1, 1);
+    t.EnablePrecise(true);
+    const uint32_t v[3] = {XY(10, 10), XY(40, 10), XY(10, 40)};
+    for (int i = 0; i < 3; ++i) t.NoteProjected(v[i]), t.NotePrecise(v[i], (int64_t(10 + 30 * (i == 1)) << 16) + 0xC000, (int64_t(10 + 30 * (i == 2)) << 16) + 0x2000, 100 + i);
+    Ps1Gpu plain, g;
+    std::vector<uint32_t> log;
+    PreciseSpy spy;
+    g.SetCommandLog(&log), g.SetProjectionTracker(&t), g.SetPrecision(&t), g.SetDrawListener(&spy);
+    for (Ps1Gpu* p : {&plain, &g}) {
+        for (uint32_t w : {0xE3000000u, 0xE4000000u | 319 | 239 << 10, 0xE5000000u | 5 | 3 << 11}) p->WriteGP0(w);  // offset (5, 3)
+        for (uint32_t w : {0x20FFFFFFu, v[0], v[1], v[2]}) p->WriteGP0(w);                         // 3D: precise
+        for (uint32_t w : {0x20FFFFFFu, v[0], v[1], XY(12, 40)}) p->WriteGP0(w);                   // one unknown vertex
+    }
+    assert(plain.GetVram() == g.GetVram());
+    assert(spy.calls == 1 && spy.n == 3 && spy.x[0] == 15.75f && spy.y[0] == 13.125f && spy.x[1] == 45.75f && spy.w[2] == 102.0f);
+    size_t recs = 0;
+    for (size_t i = 0; i < log.size(); i += 1 + log[i]) recs += log[i] == 10 && log[i + 1] == (Ps1Gpu::kLogPrecise | 3);
+    assert(recs == 1);
+    Ps1Gpu r;
+    PreciseSpy rspy;
+    r.SetPrecisionReplay(true), r.SetDrawListener(&rspy);
+    Replay(r, log);
+    assert(r.GetVram() == g.GetVram());
+    assert(rspy.calls == 1 && rspy.x[0] == 15.75f && rspy.y[0] == 13.125f && rspy.x[1] == 45.75f && rspy.w[2] == 102.0f);
+    Ps1Gpu off;  // replay without SetPrecisionReplay: the entries are NOPs
+    PreciseSpy ospy;
+    off.SetDrawListener(&ospy);
+    Replay(off, log);
+    assert(ospy.calls == 0 && off.GetVram() == g.GetVram());
+    std::printf("  precise gpu/replay ok\n");
+}
+
+// PGXP in interpolated pictures: the precise positions are lerped unrounded by their precise motion.
+static void TestPreciseLerp() {
+    auto frame = [](std::vector<uint32_t>& c, int x, double fx) {
+        const uint32_t fx24 = uint32_t(std::lround(fx * Ps1Gpu::kPreciseOne)) & 0xFFFFFF;
+        const uint32_t y24 = uint32_t(10 * Ps1Gpu::kPreciseOne), fx2 = uint32_t(std::lround((fx + 30) * Ps1Gpu::kPreciseOne));
+        Packet(c, {Ps1Gpu::kLogPrecise | 3, fx24, y24, 100, fx2, y24, 100, fx24, uint32_t(40 * Ps1Gpu::kPreciseOne), 100});
+        Tag(c);
+        Packet(c, {0x20FFFFFF, XY(x, 10), XY(x + 30, 10), XY(x, 40)});
+    };
+    std::vector<uint32_t> prev, cur, out;
+    frame(prev, 10, 10.25);
+    frame(cur, 11, 11.75);  // moved 1.5 px (the integer words: 1)
+    const Match m = MatchPrimitives(prev, cur, 48);
+    assert(m.matched == 1);
+    LerpCommands(prev, cur, m, 0.5, 48, out);
+    const double x0 = double(int32_t(out[2] << 8) >> 8) / Ps1Gpu::kPreciseOne;
+    assert(std::fabs(x0 - 11.0) < 1e-3);  // halfway between 10.25 and 11.75
+    LerpCommands(prev, cur, m, 1.0, 48, out);
+    assert(out == cur);
+    std::printf("  precise lerp ok\n");
+}
+
 int main() {
     std::printf("frame_interp tests\n");
+    TestPreciseStore();
+    TestPreciseGpuAndReplay();
+    TestPreciseLerp();
     TestMatchAndLerp();
     TestUntexturedAndRects();
     TestInsertedAndRemovedTiles();
