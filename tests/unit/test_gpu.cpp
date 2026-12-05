@@ -453,6 +453,12 @@ static void TestWidescreenRules() {
     frame();
     tri3d();
     CHECK_EQ("compass ring: HUD", rect(221, 291, true, false, 9), 160);
+    // A compass letter whose texture was HUD stays HUD when the compass turns it to the edge (it was
+    // stretched with the overlays, up to 40 px off its ring); a new texture at the edge is still an overlay.
+    ws.OtherCommand(false);
+    CHECK_EQ("letter W: HUD", rect(270, 292, true, false, 15), 160);
+    CHECK_EQ("letter W at the edge: HUD", rect(297, 319, true, false, 15), 160);
+    CHECK_EQ("new texture at the edge: overlay", rect(297, 319, true, false, 16), Widescreen2D::kNone);
 
     // Safety net: a centred translucent box (dialogue window) is HUD; an off-centre translucent layer
     // 10..250 cannot be placed: fallback to 4:3 (nothing squeezed, GTE not widened), sticky for

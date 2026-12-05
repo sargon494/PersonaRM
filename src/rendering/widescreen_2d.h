@@ -207,8 +207,11 @@ public:
             // A line starts an overlay only when it spans the whole width: the soft edge of a wipe (1-px
             // gouraud lines, Kismet floor transition) crosses the screen edge but belongs with the wipe.
             const bool line = xy && n == 2;
+            // A texture already drawn as HUD stays HUD at the edge: a rotating compass letter reaching the
+            // edge (IS / EP dungeon compass W) was stretched there, up to 40 px away from its ring.
+            const bool hud_tex = textured && m_hud.count(tex) != 0;
             const bool anchored = line ? lo <= x1 && hi >= x2
-                                       : lo <= x1 + kEdge || hi >= x2 - kEdge || (hi - lo) * 16 >= w * 15;
+                                       : ((lo <= x1 + kEdge || hi >= x2 - kEdge) && !hud_tex) || (hi - lo) * 16 >= w * 15;
             // Untextured 2D right after an overlay piece is part of it (the vignette's inner ring, the
             // wipe's edge lines between its black rows).
             if (anchored || (m_overlay && !textured)) {
