@@ -76,7 +76,7 @@
                 </p>
                 <div class="actions">
                     <div class="dl">
-                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">v0.3.3 をダウンロード</a>
+                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">v0.3.4 をダウンロード</a>
                         <small>Windows / Linux · ディスクはご自身で用意 · 実験的</small>
                     </div>
                     <a class="btn" href="https://github.com/sargon494/PersonaRM">ソースを見る</a>
@@ -142,7 +142,7 @@
                     <p><strong>セーブ</strong> メモリーカードとステートセーブ。v0.3.1 から、メモリーカードはディスクイメージごとに保存されます(以前の共有カードは一度だけコピーされ、削除されません)。ステートは作成したディスクイメージを記録し、同じゲームの別のイメージで作ったステートは読み込めません。以前のステートも読み込めます。</p>
                 </li>
                 <li><span class="chip works">動作</span>
-                    <p><strong>フレームレートと解像度</strong> 30/60/90/120 fps(90 と 120 では 3D の背景だけを補間するため、テクスチャのちらつきはありません)、GPU レンダラーで 4K まで。高解像度での細い線やタイルの継ぎ目は修正済みです。GPU レンダラーでメニューのポートレートとテキストがちらつく問題も修正済みです。 4x では GPU レンダラーの画像がソフトウェアレンダラーと完全に一致し、静止した場面やメニューに残っていたちらつきもなくなりました。v0.3.3 から、オプションの PGXP 方式の精度向上(<code>--pgxp</code>、またはランチャーのビデオページの「PGXP」。GPU レンダラーで 2x 以上、既定ではオフ)により、3D 頂点のサブピクセル位置を保持し、テクスチャを遠近補正して描画します。そのため、カメラが前進する際の背景のちらつきが大幅に減ります(60 Hz で約 40%、120 Hz のフレーム補間では約 85% 減)。両方のゲームで動作します。</p>
+                    <p><strong>フレームレートと解像度</strong> 30/60/90/120 fps(90 と 120 では 3D の背景だけを補間するため、テクスチャのちらつきはありません)、GPU レンダラーで 4K まで。高解像度での細い線やタイルの継ぎ目は修正済みです。GPU レンダラーでメニューのポートレートとテキストがちらつく問題も修正済みです。 4x では GPU レンダラーの画像がソフトウェアレンダラーと完全に一致し、静止した場面やメニューに残っていたちらつきもなくなりました。v0.3.3 から、オプションの PGXP 方式の精度向上(<code>--pgxp</code>、またはランチャーのビデオページの「PGXP」。GPU レンダラーで 2x 以上、既定ではオフ)により、3D 頂点のサブピクセル位置を保持し、テクスチャを遠近補正して描画します。そのため、カメラが前進する際の背景のちらつきが大幅に減ります(60 Hz で約 40%、120 Hz のフレーム補間では約 85% 減)。両方のゲームで動作します。 v0.3.4 から、PGXP はポリゴンの間に隙間やずれたテクスチャを残さなくなりました(床、柱、ドアなど)。 90 および 120 fps では、キャラクターが床の上でちらつく代わりに影と一緒に動くようになりました。 ワイドスクリーンでは、<code>auto</code> の解像度スケールも横に広い画面を数えるようになりました(1080p 16:9 では 5x ではなく 6x)。そのためテクスチャのちらつきが減ります。斜めから見たロッカーなど細かいテクスチャのちらつきは PS1 の描画方式によるもので、スケールを上げると滑らかになります。</p>
                 </li>
                 <li><span class="chip works">動作</span>
                     <p><strong>ランチャー</strong> 自動更新付きのゲームライブラリ。初回の PLAY で、お使いの PC 上でディスクからネイティブコードを準備します(約 10〜15 秒、以降はキャッシュ)。「Find my discs」で日本版・米国版・ディスク 2 のプロモーション版を検出して項目を自動入力し、ダンプが完全かも確認します。画面上の小さなバッジで F1〜F4 のゲームプレイ設定と早送りが分かり、「Show status icons」でオフにできます。<code>launcher.exe</code> の旧バージョンは自動更新され、<code>PersonaRM.exe</code> に移行します。v0.2.6 から、<code>launcher.exe</code> を指す旧ショートカットも変更されます。 コントロール / ホットキー: すべてのショートカットを割り当て直せます(Ctrl+S などの組み合わせも可)。ゲームパッドではホットキーボタン(既定は Guide / PS)を押したまま、R1 で保存、L1 で読み込み、十字キー左右でスロット切替、R2 で早送りです。</p>
@@ -151,7 +151,7 @@
                     <p><strong>ディスク</strong> 日本版ディスク 1(主)、米国英語版。日本版ディスク 2(プロモーション用)も起動。</p>
                 </li>
                 <li><span class="chip experimental">実験的</span>
-                    <p><strong>ワイドスクリーン</strong> 利用可能ですが粗削りです。キャラクターが分離しなくなり(近くを走るパーティーメンバーが離れたり影からずれたりしなくなり)、全画面のフェード、色調、影が横長の画面全体を覆うようになりました。対応できない場面は自動的に 4:3 になります。推奨は 4:3。</p>
+                    <p><strong>ワイドスクリーン</strong> 利用可能ですが粗削りです。キャラクターが分離しなくなり(近くを走るパーティーメンバーが離れたり影からずれたりしなくなり)、全画面のフェード、色調、影が横長の画面全体を覆うようになりました。対応できない場面は自動的に 4:3 になります。推奨は 4:3。 v0.3.4 から、ムービーをワイドスクリーンのウィンドウいっぱいに表示できます: <code>--fmv-fill zoom</code>(上下を切り取り、字幕が収まる場合は残します)または <code>stretch</code>、あるいはランチャーのビデオページの「Movies」設定。既定では 4:3 のまま左右に黒帯が入ります。</p>
                 </li>
                 <li><span class="chip experimental">実験的</span>
                     <p><strong>Linux</strong> v0.2.6 から x64 版を提供。Ubuntu で検証済み(glibc 2.35 以降が必要)。ソフトウェアレンダラーは動作を確認しています。v0.2.7 から GPU レンダラーも Vulkan で動作しますが、現在はソフトウェア Vulkan ドライバー(Mesa lavapipe)でのみ検証済みです。ハードウェアの Vulkan ドライバーでの報告を歓迎します。Vulkan ドライバーがない場合は、ソフトウェアレンダラーを使用します。</p>
@@ -173,7 +173,7 @@
                 </li>
                 <li class="reveal">
                     <h3>PersonaRM をダウンロードする</h3>
-                    <p><a href="https://github.com/sargon494/PersonaRM/releases/latest">最新リリース</a>(v0.3.3)から
+                    <p><a href="https://github.com/sargon494/PersonaRM/releases/latest">最新リリース</a>(v0.3.4)から
                         Windows 用の zip、または Linux x64 用の tar.gz をダウンロードし、展開して <code>PersonaRM.exe</code> を実行します(Linux では <code>tar xzf</code> で展開し、<code>./PersonaRM</code> を実行)。</p>
                 </li>
                 <li class="reveal">
@@ -277,7 +277,7 @@ personarm_sdl "/path/to/disc1.cue" --recomp --memcard1 "/path/to/card1.mcd"</cod
             <h2><em>降りる</em>準備はできましたか?</h2>
             <p>ランチャーをダウンロードし、ご自身のディスクを指定して PLAY を押すだけです。</p>
             <div class="dl">
-                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">v0.3.3 をダウンロード</a>
+                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">v0.3.4 をダウンロード</a>
                 <small>Windows / Linux · ディスクはご自身で用意 · 実験的</small>
             </div>
             <p class="dev-note">開発者の方は <a href="https://github.com/sargon494/PersonaRM">クローンしてソースからビルド</a>してください。</p>
