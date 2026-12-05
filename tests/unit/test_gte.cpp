@@ -421,9 +421,8 @@ void TestPrecise() {
 
 // PGXP table: vertices whose keys hash to the same slot are all kept (direct-mapped, one lost its precision
 // and its polygons were drawn native next to precise neighbours: cracks, misaligned floor tiles). Two vertices
-// of one frame in the same pixel at clearly different depths keep the position but lose the depth (either
-// one's would bend the other's texture; the renderer draws such a polygon affine); at nearly the same depth
-// (one corner of two meshes) the depth is kept.
+// of one frame in the same pixel at clearly different depths are both kept; a polygon takes the one fitting
+// its other vertices' depth.
 void TestPreciseTable() {
     personarm::Widescreen2D t(1, 1);
     t.EnablePrecise(true);
@@ -444,21 +443,32 @@ void TestPreciseTable() {
         CHECK_EQ(x, float(words[i] & 0xFFFF) + 0.5f);
         CHECK_EQ(uint32_t(w), uint32_t(1000 + i));
     }
-    const uint32_t a = 100u | 50u << 16, b = 101u | 50u << 16;
+    const uint32_t a = 100u | 50u << 16, b = 101u | 50u << 16, c = 120u | 50u << 16, d = 101u | 80u << 16;
     float x, y, w;
     t.NotePrecise(a, int64_t(100) << 16, int64_t(50) << 16, 2000);
     t.NotePrecise(a, (int64_t(100) << 16) + 0x100, int64_t(50) << 16, 2010);  // same corner, another mesh
-    CHECK_EQ(t.Precise(a, x, y, w), true);
+    CHECK_EQ(t.Precise(a, x, y, w) && w == 2010.f, true);
+    // b: a pillar's near edge (depth 900) lines up with its far edge (2000) in one pixel. Each polygon takes
+    // the candidate that fits its other vertices (the newest alone would bend the far face's texture).
+    t.NotePrecise(c, int64_t(120) << 16, int64_t(50) << 16, 2050);
+    t.NotePrecise(d, int64_t(101) << 16, int64_t(80) << 16, 1950);
     t.NotePrecise(b, int64_t(101) << 16, int64_t(50) << 16, 2000);
-    t.NotePrecise(b, (int64_t(101) << 16) + 0x8000, int64_t(50) << 16, 900);  // another vertex in front of it
-    CHECK_EQ(t.Precise(b, x, y, w), true);  // the position (inside the pixel either way), depth unknown
-    CHECK_EQ(w, 0.f);
-    t.NotePrecise(b, int64_t(101) << 16, int64_t(50) << 16, 2000);  // stays unknown in that frame
-    CHECK_EQ(t.Precise(b, x, y, w) && w == 0, true);
+    t.NotePrecise(b, (int64_t(101) << 16) + 0x8000, int64_t(50) << 16, 900);
+    CHECK_EQ(t.Precise(b, x, y, w) && w == 900.f, true);  // newest
+    float px[4], py[4], pw[4];
+    const uint32_t far_face[3] = {b, c, d};
+    CHECK_EQ(t.PrecisePolygon(far_face, 3, px, py, pw), true);
+    CHECK_EQ(pw[0], 2000.f);
+    CHECK_EQ(px[0], 101.f);
+    const uint32_t e = 90u | 50u << 16, f = 101u | 30u << 16, near_face[3] = {e, b, f};
+    t.NotePrecise(e, int64_t(90) << 16, int64_t(50) << 16, 950);
+    t.NotePrecise(f, int64_t(101) << 16, int64_t(30) << 16, 880);
+    CHECK_EQ(t.PrecisePolygon(near_face, 3, px, py, pw) && pw[1] == 900.f && px[1] == 101.5f, true);
+    const uint32_t all_b[3] = {b, b, b};  // nothing to tell them apart: depth unknown, drawn affine
+    CHECK_EQ(t.PrecisePolygon(all_b, 3, px, py, pw) && pw[0] == 0.f, true);
     t.NextFrame();
-    t.NotePrecise(b, int64_t(101) << 16, int64_t(50) << 16, 1990);  // next frame: newest wins again
-    CHECK_EQ(t.Precise(b, x, y, w), true);
-    CHECK_EQ(uint32_t(w), 1990u);
+    t.NotePrecise(b, int64_t(101) << 16, int64_t(50) << 16, 1990);  // next frame: one candidate again
+    CHECK_EQ(t.PrecisePolygon(all_b, 3, px, py, pw) && pw[0] == 1990.f, true);
 }
 
 } // namespace

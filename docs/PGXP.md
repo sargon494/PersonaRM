@@ -25,20 +25,23 @@ vertices that use them, and let the GPU renderer draw with them.
    `Projected()` (the 11-bit X / Y of the vertex word), kept for the same `kKeepFrames` frames. A lookup
    is refused when the depth is 0 or the precise point is not inside the word's pixel (SXY saturated, or
    a stale entry of another vertex): the vertex is then native. Two vertices of one frame in the same
-   pixel at clearly different depths (more than 1/32 apart: a wall corner over the floor) keep the
-   position (inside the pixel either way) but their depth becomes unknown (w = 0).
-3. **GPU** (`Ps1Gpu::DrawPolygon`): a polygon whose every vertex is known goes to the draw listener's
-   `OnPrecise` with its precise VRAM-space positions (drawing offset applied) and depths. Never 2D:
-   sprites, rectangles, lines, text and squeezed widescreen 2D keep their integer vertices (they have no
-   GTE vertex, or not all of them). The CPU rasterizer (the emulated 1x VRAM) is unchanged.
+   pixel at clearly different depths (more than 1/32 apart: the near and far edge of a pillar or door
+   frame lining up) are both kept; `PrecisePolygon` gives such a vertex the candidate whose depth is
+   nearest the mean of the polygon's other vertices, and depth 0 (unknown) only when every vertex of
+   the polygon is ambiguous.
+3. **GPU** (`Ps1Gpu::DrawPolygon`, `Widescreen2D::PrecisePolygon`): a polygon whose every vertex is
+   known goes to the draw listener's `OnPrecise` with its precise VRAM-space positions (drawing offset
+   applied) and depths. Never 2D: sprites, rectangles, lines, text and squeezed widescreen 2D keep their
+   integer vertices (they have no GTE vertex, or not all of them). The CPU rasterizer (the emulated 1x
+   VRAM) is unchanged.
 4. **GPU renderer** (`GpuRenderer::OnPrecise` / `FlushPending`): such a polygon is drawn with float
    positions and clip w = SZ3, so the hardware interpolates UV and colour perspective-correctly, instead of
    the exact integer lerp (`kExact`) of native polygons. With a vertex of unknown depth the polygon keeps
-   its precise positions and is drawn affine (w = 1), as the PS1 draws it. The texel clamp (`UvLimits`), dithering,
-   semi-transparency and the mask bit work as for any polygon. SXY floors, so native vertices sit half a
-   pixel up-left of the precise ones on average; precise positions are drawn half a pixel up-left too, so 3D
-   stays where sprites (placed from SXY) and native polygons expect it, and a gap to a native neighbour is
-   at most half a pixel.
+   its precise positions and is drawn affine (w = 1), as the PS1 draws it. The texel clamp (`UvLimits`),
+   dithering, semi-transparency and the mask bit work as for any polygon. SXY floors, so native vertices
+   sit half a pixel up-left of the precise ones on average; precise positions are drawn half a pixel
+   up-left too, so 3D stays where sprites (placed from SXY) and native polygons expect it, and a gap to a
+   native neighbour is at most half a pixel.
 5. **Frame interpolation** (`--interp 90/120`): the command log gets an entry
    `[1 + 3n, 00B1000nh, x, y, w per vertex]` (x, y: signed 24 bit, 1/2048 px, vertex-word space) before
    the polygon's 3D tag. `LerpCommands` moves those positions unrounded by the vertices' precise motion
@@ -86,6 +89,9 @@ thin dark lines a PGXP-off run of the same input does not have, summed over the 
 - PGXP off: every present byte-identical to v0.3.3 (EP office, IS Rev 1 and CHD field, the corridor;
   GPU 4x, 4x + interp 120 + 16:9, software 1x). Save state after 300 frames identical with PGXP on and
   off (same four states, with and without interp / widescreen, interpreter and native code).
+- Courtyard door (1F, pillar and glass door; a pillar's near and far edge in one pixel): v0.3.3 drew
+  about 40 of 20 000 polygons with the other vertex's depth (bent texture), the first table fix drew
+  them affine next to perspective neighbours; now each takes the depth that fits (none left affine).
 - Sweep (GPU 4x + interp 120 + 16:9, `--warp-map` / `--warp-battle`): IS areas 0, 3, 10, 17, 30, 50, 80,
   120, 200, 300, EP areas 5, 20, 50, 100, 200, IS battles 1 and 5, EP battle 3: no crack the v0.3.3 table
   did not already have, fewer or the same everywhere (IS area 10 1426 -> 0, EP area 5 2418 -> 0). Wobble
@@ -98,9 +104,11 @@ thin dark lines a PGXP-off run of the same input does not have, summed over the 
   polygons fall back to native), PGXP for CPU-side vertex math (vertices the game computes or moves
   itself after the GTE are native), lines.
 - Matching is by value (the GP0 word equals a recent SXY), like the widescreen classifier: a vertex the
-  game edits after projection uses the newest entry, or native when it does not fit; two vertices of one
-  frame in the same pixel share the newest position and, at clearly different depths, draw their
-  polygons affine.
+  game edits after projection uses the newest entry, or native when it does not fit; of three or more
+  vertices of one frame in one pixel at different depths only the newest two are kept.
+- The glass doors and pillars by the 1F courtyard door of Seven Sisters High look zig-zagged at some
+  camera positions: the same with PGXP off, without widescreen and in the software renderer at 1x
+  (the game's own geometry), not a PGXP effect.
 - A polygon next to a native one can show a seam of up to half a pixel where they share an edge (a
   shared vertex is precise in one and native in the other). v0.3.3 had a direct-mapped table: two live
   vertices hashing to one slot (a few per frame) lost one's precision, and floors showed thin black

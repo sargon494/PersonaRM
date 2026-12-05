@@ -599,8 +599,7 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
     float gx[4], gy[4], gw[4];
     bool precise = false;
     if (m_pgxp) {
-        precise = true;
-        for (int i = 0; i < n && precise; ++i) precise = m_pgxp->Precise(xyw[i], gx[i], gy[i], gw[i]);
+        precise = m_pgxp->PrecisePolygon(xyw, n, gx, gy, gw);
         if (precise && m_cmd_log && !m_cmd_log->empty()) {  // before the packet (and the 3D tag inserted next)
             uint32_t rec[14] = {uint32_t(1 + 3 * n), kLogPrecise | uint32_t(n)};
             for (int i = 0; i < n; ++i)

@@ -55,25 +55,48 @@ public:
     void NotePrecise(uint32_t sxy, int64_t mx, int64_t my, uint32_t sz) {
         const uint32_t k = Key(sxy);
         PrecEntry& e = m_prec[Find(k)];
-        const float w = sz ? float(sz) : -1.f;  // SZ3 = 0: refused
-        // Two vertices of one frame rounding to the same pixel at clearly different depths (a wall corner over
-        // the floor): which one a GP0 word is cannot be told, and the other's depth would bend its texture.
-        // Both positions are inside the pixel, so the position stays; the depth becomes unknown (0).
-        const bool clash = e.gen == m_gen && e.key == k && w > 0 && !(std::fabs(e.w - w) <= e.w / 32);
-        e = {k, m_gen, float(double(mx) / 65536.0), float(double(my) / 65536.0), clash ? 0.f : w};
+        const float x = float(double(mx) / 65536.0), y = float(double(my) / 65536.0), w = sz ? float(sz) : -1.f;
+        const auto near = [w](float d) { return std::fabs(d - w) <= d / 32; };  // the same vertex (or one corner of two meshes)
+        // Two vertices of one frame rounding to the same pixel at clearly different depths (the near and far
+        // edge of a pillar lining up): the newest two are kept, PrecisePolygon picks the one that fits.
+        if (e.gen != m_gen || e.key != k) {
+            e = {k, m_gen, x, y, w};
+        } else if (w > 0 && e.w2 > 0 && near(e.w2) && !near(e.w)) {
+            e.x2 = x, e.y2 = y, e.w2 = w;
+        } else {
+            if (w > 0 && e.w > 0 && !near(e.w)) e.x2 = e.x, e.y2 = e.y, e.w2 = e.w;
+            e.x = x, e.y = y, e.w = w;
+        }
     }
     /// The precise position (vertex-word space: GP0 X / Y, drawing offset not applied) and depth of a GP0
-    /// vertex word the GTE produced in the last kKeepFrames frames; w = 0 when the depth is unknown (two
-    /// vertices of the frame in that pixel). False when unknown, SZ3 is 0, or
-    /// the precise point is not inside the word's pixel (SXY saturated, or another vertex rounded there).
+    /// vertex word the GTE produced in the last kKeepFrames frames (the newest, when two vertices of a frame
+    /// share the pixel). False when unknown, SZ3 is 0, or the precise point is not inside the word's pixel
+    /// (SXY saturated, or another vertex rounded there).
     bool Precise(uint32_t xy, float& x, float& y, float& w) const {
-        if (m_prec.empty()) return false;
-        const uint32_t k = Key(xy);
-        const PrecEntry& e = m_prec[Find(k)];
-        if (e.gen == 0 || e.key != k || uint16_t(m_gen - e.gen) > kKeepFrames || e.w < 0) return false;
-        const float ix = float(int32_t((xy & 0x7FF) << 21) >> 21), iy = float(int32_t(((xy >> 16) & 0x7FF) << 21) >> 21);
-        if (e.x < ix || e.x >= ix + 1 || e.y < iy || e.y >= iy + 1) return false;
-        x = e.x, y = e.y, w = e.w;
+        const PrecEntry* e = Live(xy);
+        if (!e || e->w < 0 || !Inside(xy, e->x, e->y)) return false;
+        x = e->x, y = e->y, w = e->w;
+        return true;
+    }
+    /// Every vertex of a polygon (n words), or false. A vertex with two candidates (two vertices of the frame
+    /// in its pixel) takes the one whose depth is nearest the mean of the polygon's unambiguous vertices
+    /// (the other's depth would bend the texture); with none of those, its depth is 0 (unknown: affine).
+    bool PrecisePolygon(const uint32_t* xy, int n, float* x, float* y, float* w) const {
+        bool alt[4] = {};
+        float ref = 0;
+        int nref = 0;
+        for (int i = 0; i < n; ++i) {
+            if (!Precise(xy[i], x[i], y[i], w[i])) return false;
+            const PrecEntry* e = Live(xy[i]);
+            alt[i] = e->w2 > 0 && Inside(xy[i], e->x2, e->y2);
+            if (!alt[i]) ref += w[i], ++nref;
+        }
+        for (int i = 0; i < n; ++i) {
+            if (!alt[i]) continue;
+            const PrecEntry* e = Live(xy[i]);
+            if (!nref) w[i] = 0;
+            else if (std::fabs(e->w2 - ref / float(nref)) < std::fabs(w[i] - ref / float(nref))) x[i] = e->x2, y[i] = e->y2, w[i] = e->w2;
+        }
         return true;
     }
     /// Once per emulated frame (VBlank).
@@ -217,9 +240,19 @@ private:
     // Precise vertices: a hash table probing kPrecWays slots. Direct-mapped, two live vertices hashing to one
     // slot (a few per frame) lost one's precision: its polygons fell back to native next to precise
     // neighbours, a crack / tile misalignment of up to half a pixel along their shared edges.
-    struct PrecEntry { uint32_t key = 0; uint16_t gen = 0; float x = 0, y = 0, w = 0; };
+    struct PrecEntry { uint32_t key = 0; uint16_t gen = 0; float x = 0, y = 0, w = 0, x2 = 0, y2 = 0, w2 = 0; };  // 2: the other candidate
     static constexpr uint32_t kPrecSlots = 1u << 16, kPrecWays = 8;
     static uint32_t Slot(uint32_t key) { return (key * 2654435761u) >> 16; }
+    const PrecEntry* Live(uint32_t xy) const {
+        if (m_prec.empty()) return nullptr;
+        const uint32_t k = Key(xy);
+        const PrecEntry& e = m_prec[Find(k)];
+        return e.gen == 0 || e.key != k || uint16_t(m_gen - e.gen) > kKeepFrames ? nullptr : &e;
+    }
+    static bool Inside(uint32_t xy, float x, float y) {
+        const float ix = float(int32_t((xy & 0x7FF) << 21) >> 21), iy = float(int32_t(((xy >> 16) & 0x7FF) << 21) >> 21);
+        return x >= ix && x < ix + 1 && y >= iy && y < iy + 1;
+    }
     /// The slot of key: its entry, else (for a new one) a free or expired slot, else the oldest.
     uint32_t Find(uint32_t key) const {
         uint32_t best = Slot(key), best_age = 0;
