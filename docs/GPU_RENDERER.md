@@ -211,7 +211,7 @@ Two things the replay needs from the command log (`Ps1Gpu::SetCommandLog`), for 
 - **Widescreen squeezes.** The scratch GPU has no 2D/3D classifier (its projections are gone), so
   interpolated pictures drew 2D over 3D unsqueezed: the dialogue box alternated between 4:3 and stretched
   (flicker). The live decision (centre relative to the first vertex, factor) is logged as a GP0 NOP entry
-  `[3, 00AB0000h, centre - x0, num | den << 12]` before the primitive and applied to its lerped vertices on
+  `[3, 00AB0000h, centre - x0 | kept width << 16, num | den << 12]` before the primitive and applied to its lerped vertices on
   replay (`Ps1Gpu::Squeeze`). Live rendering is unchanged.
 - **Only 3D moves.** A polygon with 2 or more GTE vertices (the `Widescreen2D` rule; the engine tracks
   projections whenever `--interp` is on) is tagged `[1, 00D30000h]` before its packet. Only tagged
@@ -227,6 +227,11 @@ Two things the replay needs from the command log (`Ps1Gpu::SetCommandLog`), for 
   group's). Seven Sisters main entrance walking, 5x 16:9, a standing NPC against the floor beside her
   (std of the detrended relative position, 1x px): 60 fps 0.38; 120 fps 0.72 before, 0.40 after; with PGXP
   0.63 before, 0.51 after (the sprite still moves in whole 1x pixels while the PGXP floor moves sub-pixel).
+- **The IS compass ring is HUD.** Drawn right after the floor, the dungeon compass ring passed for a scene
+  sprite and rode a nearby shadow fan: it trembled by up to 5 px against its letters (drawn as in the latest
+  frame) at 90/120 fps, at 4:3 and 16:9. A textured piece followed directly by an opaque untextured 2D polygon
+  inside it (the player marker; the `Widescreen2D` rule) is HUD and drawn as in the latest frame. IS school
+  1F, turning, 120 fps: ring jump between presents 5 px before, 0.5 px after (its own rotation).
 
 Measured at 9x, 16:9, `--interp 120`, shrine dialogue: 13.5 ms per emulated frame for 2 presents
 (unthrottled), presents every 6.8 ms on average.

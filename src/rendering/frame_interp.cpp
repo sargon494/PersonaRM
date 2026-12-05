@@ -89,6 +89,26 @@ double PreciseAt(const std::vector<uint32_t>& log, size_t r, int k, int c) {
 // the same way, wherever it is on screen (positions straddling 0 would round apart).
 int32_t Round(double v) { return int32_t(std::lround(v)); }
 
+// The packet after the entry at i (log entries and NOPs skipped) is an opaque untextured 2D polygon inside
+// x lo..hi, y ylo..yhi: the piece at i is HUD, not a character (Widescreen2D's rule: the IS dungeon compass
+// ring, drawn right after the floor, with its player marker drawn inside it; a character has no such piece).
+bool HudMarkerFollows(const std::vector<uint32_t>& c, size_t i, int32_t lo, int32_t hi, int32_t ylo, int32_t yhi) {
+    int slot[4];
+    for (size_t j = i + 1 + c[i]; j < c.size(); j += 1 + c[j]) {
+        if (Tag3D(&c[j])) return false;
+        if (c[j] && c[j + 1] >> 24 == 0) continue;  // precise or squeeze entry, NOP
+        const uint8_t cmd = c[j] ? uint8_t(c[j + 1] >> 24) : 0;
+        const int nv = Slots(&c[j], slot);
+        if (nv < 3 || cmd > 0x3F || (cmd & 0x06)) return false;  // not an opaque untextured polygon
+        for (int k = 0; k < nv; ++k) {
+            const uint32_t v = c[j + 1 + slot[k]];
+            if (Sx(v) < lo || Sx(v) > hi || Sx(v >> 16) < ylo || Sx(v >> 16) > yhi) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
 } // namespace
 
 Match MatchPrimitives(const std::vector<uint32_t>& prev, const std::vector<uint32_t>& cur, int32_t max_jump) {
@@ -367,14 +387,19 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
             scene = false;
             continue;
         }
-        int32_t lo = INT32_MAX, hi = INT32_MIN, ylo = INT32_MAX;
+        int32_t lo = INT32_MAX, hi = INT32_MIN, ylo = INT32_MAX, yhi = INT32_MIN;
         for (int k = 0; k < nv; ++k) {
             const uint32_t v = cur[i + 1 + slot[k]];
-            lo = std::min(lo, Sx(v)), hi = std::max(hi, Sx(v)), ylo = std::min(ylo, Sx(v >> 16));
+            lo = std::min(lo, Sx(v)), hi = std::max(hi, Sx(v)), ylo = std::min(ylo, Sx(v >> 16)), yhi = std::max(yhi, Sx(v >> 16));
         }
         if (nv == 1) {  // rectangle: size from its command or its size word
             const uint32_t size = (cmd >> 3) & 3;
             hi = lo + (size == 0 ? int32_t(cur[i + cur[i]] & 0x3FF) : size == 1 ? 1 : size == 2 ? 8 : 16);
+            yhi = ylo + (size == 0 ? int32_t(cur[i + cur[i]] >> 16 & 0x1FF) : size == 1 ? 1 : size == 2 ? 8 : 16);
+        }
+        if (HudMarkerFollows(cur, i, lo, hi, ylo, yhi)) {  // as Widescreen2D: the IS compass ring, HUD
+            scene = false;
+            continue;
         }
         for (size_t f = fans.size(); f-- > 0;)
             if (fans[f].x >= lo - 16 && fans[f].x <= hi + 16 && fans[f].y >= ylo && fans[f].y <= ylo + 160) {

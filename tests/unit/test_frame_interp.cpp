@@ -365,6 +365,23 @@ static void TestSpriteFollowsItsShadow() {
     std::printf("  sprite follows its shadow ok\n");
 }
 
+// IS dungeon compass: a ring (textured 2D right after 3D) with an opaque untextured marker drawn inside it is HUD,
+// not a character: it stays as in cur even over a moving shadow fan (it trembled with the fan's motion).
+static void TestCompassRingStaysPut() {
+    std::vector<uint32_t> prev, cur, out;
+    auto frame = [](std::vector<uint32_t>& c, int dx) {
+        for (int k = 0; k < 2; ++k) Tag(c), Packet(c, {0x20101010, XY(50 + dx, 50), XY(60 + dx, 40 + 20 * k), XY(70 + dx, 50)});
+        Packet(c, {0x2C808080, XY(40, 20), 0, XY(80, 20), 40, XY(40, 48), 28 << 8, XY(80, 48), 40 | 28 << 8});
+        Packet(c, {0x2000A0FF, XY(55, 30), XY(70, 34), XY(55, 38)});  // the player marker
+    };
+    frame(prev, -8), frame(cur, 0);
+    const Match m = MatchPrimitives(prev, cur, 48);
+    LerpCommands(prev, cur, m, 0.25, 48, out);
+    assert(X0(out, 2) == 44);  // the fan moves
+    for (size_t i = 2 * (2 + 5); i < cur.size(); ++i) assert(out[i] == cur[i]);
+    std::printf("  compass ring stays put ok\n");
+}
+
 // The GPU ignores the upper halves of the 3rd and 4th UV words (and a few CLUT / texpage bits); games leave
 // stale data there that changes between frames (P2 battle floor). Such a quad pairs with its previous self as
 // it moves; a real CLUT change is another texture and does not pair.
@@ -569,6 +586,7 @@ int main() {
     TestStillSceneIsExactAndInOrder();
     TestStillFloorStaysPut();
     TestSpriteFollowsItsShadow();
+    TestCompassRingStaysPut();
     TestUnusedTextureBitsIgnored();
     TestRecolouredStillFacesStayPut();
     std::printf("PASS\n");

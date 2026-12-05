@@ -122,10 +122,27 @@ public:
     /// The host presents W:H and 2D is squeezed.
     bool Wide() const { return Scene() && !Fallback(); }
 
-    /// X around centre cx, squeezed by num/den (symmetric truncation).
-    int32_t Squeeze(int32_t x, int32_t cx) const { return cx + (x - cx) * m_num / m_den; }
+    /// X of n vertices squeezed by num/den around cx, rounded down (truncating toward cx drew a piece
+    /// across cx a pixel narrower). keep_width (textured HUD: text, icons): the leftmost vertex is squeezed
+    /// and the others keep their offsets from it scaled and rounded, so a glyph is drawn the same width,
+    /// with the same texel columns, wherever it is; squeezing each edge made a 17-px glyph 12 or 13 px by
+    /// its place, so text changed shape as it moved. The live squeeze and the command-log replay share it.
+    static void SqueezeX(int32_t* x, int n, int32_t cx, int32_t num, int32_t den, bool keep_width) {
+        const auto sq = [&](int32_t v) {
+            const int32_t a = (v - cx) * num;
+            return cx + (a >= 0 ? a / den : -((den - 1 - a) / den));
+        };
+        if (!keep_width) {
+            for (int i = 0; i < n; ++i) x[i] = sq(x[i]);
+            return;
+        }
+        const int32_t lo = *std::min_element(x, x + n), slo = sq(lo);
+        for (int i = 0; i < n; ++i) x[i] = slo + (2 * (x[i] - lo) * num + den) / (2 * den);
+    }
     int32_t Num() const { return m_num; }
     int32_t Den() const { return m_den; }
+    /// The last Squeeze2D kept the primitive's width (SqueezeX keep_width).
+    bool KeptWidth() const { return m_kept; }
 
     /// Any GP0 command that is not a polygon, line or rectangle: what follows is HUD 2D. A drawing area or
     /// offset (E3h-E5h, PutDrawEnv) starts a new frame: 2D before its first 3D is background, unless the
@@ -207,8 +224,11 @@ public:
             // A line starts an overlay only when it spans the whole width: the soft edge of a wipe (1-px
             // gouraud lines, Kismet floor transition) crosses the screen edge but belongs with the wipe.
             const bool line = xy && n == 2;
+            // A texture already drawn as HUD stays HUD at the edge: a rotating compass letter reaching the
+            // edge (IS / EP dungeon compass W) was stretched there, up to 40 px away from its ring.
+            const bool hud_tex = textured && m_hud.count(tex) != 0;
             const bool anchored = line ? lo <= x1 && hi >= x2
-                                       : lo <= x1 + kEdge || hi >= x2 - kEdge || (hi - lo) * 16 >= w * 15;
+                                       : ((lo <= x1 + kEdge || hi >= x2 - kEdge) && !hud_tex) || (hi - lo) * 16 >= w * 15;
             // Untextured 2D right after an overlay piece is part of it (the vignette's inner ring, the
             // wipe's edge lines between its black rows).
             if (anchored || (m_overlay && !textured)) {
@@ -220,7 +240,8 @@ public:
         }
         if (textured && !scene && !m_back) m_hud.insert(tex);
         if (Fallback()) return kNone;
-        for (int i = 0; i < n; ++i) x[i] = Squeeze(x[i], cx);
+        m_kept = textured && !scene;
+        SqueezeX(x, n, cx, m_num, m_den, m_kept);
         return cx;
     }
 
@@ -319,7 +340,7 @@ private:
     std::vector<uint16_t> m_seen;  // 2048 x 2048 screen positions -> generation last projected (0 = never)
     uint16_t m_gen = 1, m_last_projection = 0, m_fallback_gen = 0;
     uint64_t m_frames = 0;
-    bool m_any = false, m_fallback = false;
+    bool m_any = false, m_fallback = false, m_kept = false;
     bool m_frame_3d = false;  // a 3D primitive was drawn since the last drawing environment
     bool m_scene = false;     // the last drawing command was 3D or a textured 2D sprite following one
     bool m_group = false;     // inside a scene sprite group (one character)

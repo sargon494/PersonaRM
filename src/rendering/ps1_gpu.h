@@ -216,6 +216,8 @@ private:
     void DrawLineOn(const Target& t, const Vertex& a, const Vertex& b, bool gouraud, const DrawFlags& f);
     void PlotPixel(const Target& t, int32_t x, int32_t y, int32_t r, int32_t g, int32_t b,
                    int32_t u, int32_t v, const DrawFlags& f);
+    void PlotSqueezed(int32_t x, int32_t y, int32_t r, int32_t g, int32_t b, int32_t u0, bool flip_x, int32_t v,
+                      int32_t dx, int32_t w, int32_t dw, const DrawFlags& f);
     uint16_t FetchTexel(int32_t u, int32_t v, uint32_t fu, uint32_t fv, uint32_t s, uint16_t clut) const;
     void UpscaleRect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);  // 1x rect -> scaled VRAM (nearest)
     Vertex ParseVertex(uint32_t xy_word, uint32_t color_word) const;
@@ -257,10 +259,10 @@ private:
     int32_t m_sq_num = 1, m_sq_den = 1;
     int32_t m_rsq_off = 0, m_rsq_num = 1, m_rsq_den = 1;
     int m_rsq_words = 0;
-    bool m_rsq_ready = false;
+    bool m_rsq_ready = false, m_rsq_keep = false;
     /// Squeezes x[0..n) of a 2D primitive (returns the centre, or Widescreen2D::kNone). Live: Widescreen2D
-    /// decides and the command log gets the decision as a GP0 NOP entry [3, 00AB0000h, centre - x[0],
-    /// num | den << 12] before the primitive's packet; a replay (no Widescreen2D) applies that entry to its
+    /// decides and the command log gets the decision as a GP0 NOP entry [3, 00AB0000h, centre - x[0]
+    /// | kept width << 16, num | den << 12] before the primitive's packet; a replay (no Widescreen2D) applies that entry to its
     /// (lerped) vertices, so interpolated pictures keep 2D at 4:3 too.
     int32_t Squeeze(const uint32_t* xy, int32_t* x, const int32_t* y, int n, bool textured, bool semi, uint32_t tex);
 
