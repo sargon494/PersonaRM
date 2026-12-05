@@ -228,6 +228,8 @@ pub struct GameSettings {
     pub fps: u32,
     pub window_mode: String,
     pub widescreen: String,
+    /// `video.fmv_fill`: movies in a widescreen window, off | zoom | stretch.
+    pub fmv_fill: String,
     /// `video.pgxp`: precise 3D vertices (GPU renderer at 2x or more).
     pub pgxp: bool,
     pub volume: u32,
@@ -260,6 +262,7 @@ impl Default for GameSettings {
             fps: 60,
             window_mode: "windowed".into(),
             widescreen: "off".into(),
+            fmv_fill: "off".into(),
             pgxp: false,
             volume: 100,
             mute: false,
@@ -351,6 +354,7 @@ impl GameSettings {
             fps: u(&["video", "fps_target"], d.fps),
             window_mode: s(&["video", "window_mode"], &d.window_mode),
             widescreen: s(&["video", "widescreen"], &d.widescreen),
+            fmv_fill: s(&["video", "fmv_fill"], &d.fmv_fill),
             pgxp: b(&["video", "pgxp"], d.pgxp),
             volume: u(&["audio", "master_volume"], d.volume).min(100),
             mute: b(&["audio", "mute"], d.mute),
@@ -377,6 +381,7 @@ impl GameSettings {
         set(doc, &["video", "fps_target"], json!(self.fps));
         set(doc, &["video", "window_mode"], json!(self.window_mode));
         set(doc, &["video", "widescreen"], json!(self.widescreen));
+        set(doc, &["video", "fmv_fill"], json!(self.fmv_fill));
         set(doc, &["video", "pgxp"], json!(self.pgxp));
         if (1..=4).contains(&resolution) {
             set(doc, &["video", "resolution_scale"], json!(resolution));
@@ -721,7 +726,7 @@ mod tests {
     #[test]
     fn apply_to_empty_or_garbage_and_roundtrip() {
         for mut doc in [json!({}), json!(null), json!([1]), json!({"video": 7})] {
-            let s = GameSettings { widescreen: "21:9".into(), window_mode: "borderless".into(), ..Default::default() };
+            let s = GameSettings { widescreen: "21:9".into(), fmv_fill: "zoom".into(), window_mode: "borderless".into(), ..Default::default() };
             s.apply(&mut doc, &serials(), 0);
             assert_eq!(doc["version"], 1);
             assert!(doc["video"].get("resolution_scale").is_none(), "auto/>4 is CLI-only");

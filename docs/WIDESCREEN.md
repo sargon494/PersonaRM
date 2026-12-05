@@ -43,11 +43,34 @@ so it needs a renderer that rasterises outside VRAM, which the software path doe
 `personarm_sdl` opens the window at W:H and presents 3D frames at W:H. It presents 4:3 (pillarboxed)
 when:
 
-- the display is 24 bpp (FMV / MDEC pictures), or
+- the display is 24 bpp (FMV / MDEC pictures; unless `video.fmv_fill` says otherwise, below), or
 - the GTE has projected nothing in the last 30 frames (`Widescreen2D::Wide`): 2D-only screens such as
   the title, the opening and the main menu keep their real aspect.
 
 With the option off nothing changes: same GTE results, same GPU output, same window, same 4:3 rectangle.
+
+### Movies: `video.fmv_fill`
+
+Movies (the 24 bpp display, the same test as above) can fill the W:H window instead
+(`--fmv-fill`, settings `video.fmv_fill`, launcher Video page "Movies"):
+
+| value | movie frames |
+|---|---|
+| `off` (default) | 4:3 with black bars at the sides, as before (output byte-identical) |
+| `zoom` | scaled up to the window width at the movie's own aspect; top and bottom cropped (16:9: 180 of 240 rows, 30 off each side; 21:9: 137 rows) |
+| `stretch` | the whole picture stretched to W:H (wider shapes; the movie's own thin black bands, rows 0..7 and 232..239, stay) |
+
+Only the 24 bpp frames change: the title, menus and other 2D screens keep their 4:3 picture, 3D keeps W:H.
+`zoom` crops equally top and bottom, except when everything non-black in the picture fits in the rows it
+shows: then it moves the crop the least that keeps it all. The non-black rows are counted since the last
+all-black picture and only grow, so the crop does not jitter inside a shot. Measured on the real movies
+(320x240 24 bpp): the Eternal Punishment JP and Innocent Sin intros and the EP opening are full-frame
+(content rows 8..231, so the centred crop); the Atlus logo is a band in the middle (58..181, centred,
+nothing lost); the translated Innocent Sin poem (f1805-2264, text 94..224 with English subtitles at
+198..224) shifts the crop down to rows 45..224 so the subtitles stay. Subtitles burned into the bottom of
+a full-frame movie are cut by `zoom` (no room for them); use `stretch` or `off` there. With
+`integer_scaling` the zoomed movie is a whole multiple of its 180 shown rows. Software and `--renderer
+gpu` behave the same (movies are converted at 1x in both), so does frame interpolation.
 
 The host GPU renderer (`--renderer gpu`, [GPU_RENDERER.md](GPU_RENDERER.md)) gets the same picture: the
 software rasterizer reports each squeezed 2D primitive and line to it, so 2D over 3D keeps 4:3 there too
