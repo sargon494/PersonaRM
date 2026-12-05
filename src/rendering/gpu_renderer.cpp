@@ -557,7 +557,8 @@ void GpuRenderer::OnPrecise(const float* x, const float* y, const float* w, int 
     if (!m_pending.on || m_pending.rect || n != m_pending.n || m_s < 2) return;  // 1x: native (docs/PGXP.md)
     Pending& p = m_pending;
     p.precise = true;
-    for (int i = 0; i < n; ++i) p.px[i] = x[i], p.py[i] = y[i], p.pw[i] = w[i];
+    const bool depth = std::all_of(w, w + n, [](float d) { return d > 0; });  // else affine, as the PS1 draws it
+    for (int i = 0; i < n; ++i) p.px[i] = x[i], p.py[i] = y[i], p.pw[i] = depth ? w[i] : 1.f;
 }
 
 void GpuRenderer::FlushPending() {

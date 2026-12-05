@@ -419,6 +419,48 @@ void TestPrecise() {
     }
 }
 
+// PGXP table: vertices whose keys hash to the same slot are all kept (direct-mapped, one lost its precision
+// and its polygons were drawn native next to precise neighbours: cracks, misaligned floor tiles). Two vertices
+// of one frame in the same pixel at clearly different depths keep the position but lose the depth (either
+// one's would bend the other's texture; the renderer draws such a polygon affine); at nearly the same depth
+// (one corner of two meshes) the depth is kept.
+void TestPreciseTable() {
+    personarm::Widescreen2D t(1, 1);
+    t.EnablePrecise(true);
+    auto key = [](uint32_t xy) { return (xy & 0x7FF) | ((xy >> 16) & 0x7FF) << 11; };
+    auto slot = [&](uint32_t xy) { return (key(xy) * 2654435761u) >> 16; };
+    std::vector<uint32_t> words;  // 6 words of one slot
+    const uint32_t first = 10u | 20u << 16;
+    for (uint32_t y = 0; y < 1024 && words.size() < 6; ++y)
+        for (uint32_t x = 0; x < 1024 && words.size() < 6; ++x)
+            if (slot(x | y << 16) == slot(first)) words.push_back(x | y << 16);
+    CHECK_EQ(words.size(), size_t(6));
+    for (size_t i = 0; i < words.size(); ++i)
+        t.NotePrecise(words[i], (int64_t(words[i] & 0xFFFF) << 16) + 0x8000, (int64_t(words[i] >> 16) << 16) + 0x4000,
+                      uint32_t(1000 + i));
+    for (size_t i = 0; i < words.size(); ++i) {
+        float x = 0, y = 0, w = 0;
+        CHECK_EQ(t.Precise(words[i], x, y, w), true);
+        CHECK_EQ(x, float(words[i] & 0xFFFF) + 0.5f);
+        CHECK_EQ(uint32_t(w), uint32_t(1000 + i));
+    }
+    const uint32_t a = 100u | 50u << 16, b = 101u | 50u << 16;
+    float x, y, w;
+    t.NotePrecise(a, int64_t(100) << 16, int64_t(50) << 16, 2000);
+    t.NotePrecise(a, (int64_t(100) << 16) + 0x100, int64_t(50) << 16, 2010);  // same corner, another mesh
+    CHECK_EQ(t.Precise(a, x, y, w), true);
+    t.NotePrecise(b, int64_t(101) << 16, int64_t(50) << 16, 2000);
+    t.NotePrecise(b, (int64_t(101) << 16) + 0x8000, int64_t(50) << 16, 900);  // another vertex in front of it
+    CHECK_EQ(t.Precise(b, x, y, w), true);  // the position (inside the pixel either way), depth unknown
+    CHECK_EQ(w, 0.f);
+    t.NotePrecise(b, int64_t(101) << 16, int64_t(50) << 16, 2000);  // stays unknown in that frame
+    CHECK_EQ(t.Precise(b, x, y, w) && w == 0, true);
+    t.NextFrame();
+    t.NotePrecise(b, int64_t(101) << 16, int64_t(50) << 16, 1990);  // next frame: newest wins again
+    CHECK_EQ(t.Precise(b, x, y, w), true);
+    CHECK_EQ(uint32_t(w), 1990u);
+}
+
 } // namespace
 
 int main() {
@@ -432,6 +474,7 @@ int main() {
     TestColor();
     TestWidescreen();
     TestPrecise();
+    TestPreciseTable();
     if (g_failures) {
         std::printf("%d GTE check(s) failed\n", g_failures);
         return 1;

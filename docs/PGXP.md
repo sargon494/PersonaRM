@@ -20,17 +20,21 @@ vertices that use them, and let the GPU renderer draw with them.
    (`Widescreen2D`, the same one the widescreen classifier and the frame interpolator use) gets the SXY
    word, the 16.16 MAC0 of X and Y before the shift and saturation (widescreen factor already applied) and
    SZ3.
-2. **Store** (`Widescreen2D::NotePrecise` / `Precise`, `src/rendering/widescreen_2d.h`): a direct-mapped
-   table of 65536 entries keyed like `Projected()` (the 11-bit X / Y of the vertex word), kept for the
-   same `kKeepFrames` frames. A lookup is refused when the depth is 0 or the precise point is not inside
-   the word's pixel (SXY saturated, or a stale entry of another vertex): the vertex is then native.
+2. **Store** (`Widescreen2D::NotePrecise` / `Precise`, `src/rendering/widescreen_2d.h`): a hash table
+   of 65536 entries (8 probed slots per key, a new key takes a free or the oldest one) keyed like
+   `Projected()` (the 11-bit X / Y of the vertex word), kept for the same `kKeepFrames` frames. A lookup
+   is refused when the depth is 0 or the precise point is not inside the word's pixel (SXY saturated, or
+   a stale entry of another vertex): the vertex is then native. Two vertices of one frame in the same
+   pixel at clearly different depths (more than 1/32 apart: a wall corner over the floor) keep the
+   position (inside the pixel either way) but their depth becomes unknown (w = 0).
 3. **GPU** (`Ps1Gpu::DrawPolygon`): a polygon whose every vertex is known goes to the draw listener's
    `OnPrecise` with its precise VRAM-space positions (drawing offset applied) and depths. Never 2D:
    sprites, rectangles, lines, text and squeezed widescreen 2D keep their integer vertices (they have no
    GTE vertex, or not all of them). The CPU rasterizer (the emulated 1x VRAM) is unchanged.
 4. **GPU renderer** (`GpuRenderer::OnPrecise` / `FlushPending`): such a polygon is drawn with float
    positions and clip w = SZ3, so the hardware interpolates UV and colour perspective-correctly, instead of
-   the exact integer lerp (`kExact`) of native polygons. The texel clamp (`UvLimits`), dithering,
+   the exact integer lerp (`kExact`) of native polygons. With a vertex of unknown depth the polygon keeps
+   its precise positions and is drawn affine (w = 1), as the PS1 draws it. The texel clamp (`UvLimits`), dithering,
    semi-transparency and the mask bit work as for any polygon. SXY floors, so native vertices sit half a
    pixel up-left of the precise ones on average; precise positions are drawn half a pixel up-left too, so 3D
    stays where sprites (placed from SXY) and native polygons expect it, and a gap to a native neighbour is
@@ -73,6 +77,20 @@ the EP JP Kismet office state, the IS (Rev 1) and IS (CHD) field states:
 - **pictures**: no cracks between precise polygons (shared vertices take the same value), sprites,
   shadows and widescreen 2D unchanged, no glitch pictures in the interpolated sequences.
 
+Since the table fix (Innocent Sin, Seven Sisters High 1F corridor, running: pad `left` + `cross`;
+thin dark lines a PGXP-off run of the same input does not have, summed over the presents):
+
+- GPU 4x + `--interp 120 --widescreen 16:9`: 8121 -> 190 crack pixels over 62 presents; `auto` (5x)
+  10632 -> 454; 2x 2799 -> 31; 4x 60 Hz 1326 -> 126. The polygons drawn native next to precise
+  neighbours went from 5-20 per frame to 0-1.
+- PGXP off: every present byte-identical to v0.3.3 (EP office, IS Rev 1 and CHD field, the corridor;
+  GPU 4x, 4x + interp 120 + 16:9, software 1x). Save state after 300 frames identical with PGXP on and
+  off (same four states, with and without interp / widescreen, interpreter and native code).
+- Sweep (GPU 4x + interp 120 + 16:9, `--warp-map` / `--warp-battle`): IS areas 0, 3, 10, 17, 30, 50, 80,
+  120, 200, 300, EP areas 5, 20, 50, 100, 200, IS battles 1 and 5, EP battle 3: no crack the v0.3.3 table
+  did not already have, fewer or the same everywhere (IS area 10 1426 -> 0, EP area 5 2418 -> 0). Wobble
+  as before (IS field 0.68 -> 0.63, office 0.35 -> 0.34 at 60 Hz).
+
 ## Known limitations
 
 - Basic version: precise X/Y and perspective-correct UV/colour for GTE-projected polygons. Not done:
@@ -80,9 +98,14 @@ the EP JP Kismet office state, the IS (Rev 1) and IS (CHD) field states:
   polygons fall back to native), PGXP for CPU-side vertex math (vertices the game computes or moves
   itself after the GTE are native), lines.
 - Matching is by value (the GP0 word equals a recent SXY), like the widescreen classifier: a vertex the
-  game edits after projection, or two vertices rounding to the same pixel in the same frames, use the
-  newest entry, or native when it does not fit.
-- A polygon next to a native one can show a seam of up to half a pixel where they share an edge
-  (T-junction); none was seen in the checked scenes.
+  game edits after projection uses the newest entry, or native when it does not fit; two vertices of one
+  frame in the same pixel share the newest position and, at clearly different depths, draw their
+  polygons affine.
+- A polygon next to a native one can show a seam of up to half a pixel where they share an edge (a
+  shared vertex is precise in one and native in the other). v0.3.3 had a direct-mapped table: two live
+  vertices hashing to one slot (a few per frame) lost one's precision, and floors showed thin black
+  cracks and tiles shifted against their neighbours wherever that happened (all over the screen, worst
+  when running, at any scale, with or without interpolation and widescreen); fixed with the probed
+  table. Vertices the GTE did not project (a few per frame) still make such seams, rarely.
 - Gouraud colour is interpolated perspective-correctly too (as Beetle's PGXP "texture correction" does);
   on large flat-lit faces this is invisible, on steep gradients it can differ slightly from the PS1.

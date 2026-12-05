@@ -31,8 +31,8 @@ public:
     /// coordinates (polygon: one per vertex; rectangle: left edge and right edge + 1).
     virtual void OnSqueeze(const int32_t* /*x*/, int /*n*/) {}
     /// PGXP (Ps1Gpu::SetPrecision): the polygon of the last OnGp0 has these precise VRAM-space positions
-    /// (drawing offset applied) and depths w (> 0, SZ3), one per vertex. Only GTE-projected polygons whose
-    /// every vertex is known; never for squeezed 2D.
+    /// (drawing offset applied) and depths w (SZ3; 0: unknown), one per vertex. Only GTE-projected polygons
+    /// whose every vertex is known; never for squeezed 2D.
     virtual void OnPrecise(const float* /*x*/, const float* /*y*/, const float* /*w*/, int /*n*/) {}
     /// A display-start change logged as a flip (SetCommandLog on): the next segment starts drawing now.
     virtual void OnFlip(const Ps1Gpu&) {}

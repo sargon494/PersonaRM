@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -53,16 +54,23 @@ public:
     /// RTPS/RTPT: the SXY word, MAC0 of X and Y (16.16, before SXY's shift and saturation) and SZ3.
     void NotePrecise(uint32_t sxy, int64_t mx, int64_t my, uint32_t sz) {
         const uint32_t k = Key(sxy);
-        m_prec[Slot(k)] = {k, m_gen, float(double(mx) / 65536.0), float(double(my) / 65536.0), float(sz)};
+        PrecEntry& e = m_prec[Find(k)];
+        const float w = sz ? float(sz) : -1.f;  // SZ3 = 0: refused
+        // Two vertices of one frame rounding to the same pixel at clearly different depths (a wall corner over
+        // the floor): which one a GP0 word is cannot be told, and the other's depth would bend its texture.
+        // Both positions are inside the pixel, so the position stays; the depth becomes unknown (0).
+        const bool clash = e.gen == m_gen && e.key == k && w > 0 && !(std::fabs(e.w - w) <= e.w / 32);
+        e = {k, m_gen, float(double(mx) / 65536.0), float(double(my) / 65536.0), clash ? 0.f : w};
     }
     /// The precise position (vertex-word space: GP0 X / Y, drawing offset not applied) and depth of a GP0
-    /// vertex word the GTE produced in the last kKeepFrames frames. False when unknown, the depth is 0, or
+    /// vertex word the GTE produced in the last kKeepFrames frames; w = 0 when the depth is unknown (two
+    /// vertices of the frame in that pixel). False when unknown, SZ3 is 0, or
     /// the precise point is not inside the word's pixel (SXY saturated, or another vertex rounded there).
     bool Precise(uint32_t xy, float& x, float& y, float& w) const {
         if (m_prec.empty()) return false;
         const uint32_t k = Key(xy);
-        const PrecEntry& e = m_prec[Slot(k)];
-        if (e.gen == 0 || e.key != k || uint16_t(m_gen - e.gen) > kKeepFrames || e.w <= 0) return false;
+        const PrecEntry& e = m_prec[Find(k)];
+        if (e.gen == 0 || e.key != k || uint16_t(m_gen - e.gen) > kKeepFrames || e.w < 0) return false;
         const float ix = float(int32_t((xy & 0x7FF) << 21) >> 21), iy = float(int32_t(((xy >> 16) & 0x7FF) << 21) >> 21);
         if (e.x < ix || e.x >= ix + 1 || e.y < iy || e.y >= iy + 1) return false;
         x = e.x, y = e.y, w = e.w;
@@ -206,11 +214,24 @@ private:
     static constexpr uint32_t kNoWord = 0xFFFFFFFFu;
 
     static uint32_t Key(uint32_t xy) { return (xy & 0x7FF) | ((xy >> 16) & 0x7FF) << 11; }
-    // Precise vertices: a direct-mapped table (newest wins a slot); shortcut: two vertices hashing to one slot
-    // in the same frames lose one's precision (drawn as native), raise kPrecSlots if that shows.
+    // Precise vertices: a hash table probing kPrecWays slots. Direct-mapped, two live vertices hashing to one
+    // slot (a few per frame) lost one's precision: its polygons fell back to native next to precise
+    // neighbours, a crack / tile misalignment of up to half a pixel along their shared edges.
     struct PrecEntry { uint32_t key = 0; uint16_t gen = 0; float x = 0, y = 0, w = 0; };
-    static constexpr uint32_t kPrecSlots = 1u << 16;
+    static constexpr uint32_t kPrecSlots = 1u << 16, kPrecWays = 8;
     static uint32_t Slot(uint32_t key) { return (key * 2654435761u) >> 16; }
+    /// The slot of key: its entry, else (for a new one) a free or expired slot, else the oldest.
+    uint32_t Find(uint32_t key) const {
+        uint32_t best = Slot(key), best_age = 0;
+        for (uint32_t i = 0; i < kPrecWays; ++i) {
+            const uint32_t s = (Slot(key) + i) & (kPrecSlots - 1);
+            const PrecEntry& e = m_prec[s];
+            if (e.gen != 0 && e.key == key) return s;
+            const uint32_t age = e.gen == 0 ? 0x10000u : uint16_t(m_gen - e.gen);
+            if (age > best_age) best = s, best_age = age;
+        }
+        return best;
+    }
 
     /// A 3D triangle sharing its first vertex with the previous one is a fan: a character's round shadow,
     /// whose centre is the projected point the character's sprites are placed at.
