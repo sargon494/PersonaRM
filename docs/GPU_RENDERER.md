@@ -211,7 +211,7 @@ Two things the replay needs from the command log (`Ps1Gpu::SetCommandLog`), for 
 - **Widescreen squeezes.** The scratch GPU has no 2D/3D classifier (its projections are gone), so
   interpolated pictures drew 2D over 3D unsqueezed: the dialogue box alternated between 4:3 and stretched
   (flicker). The live decision (centre relative to the first vertex, factor) is logged as a GP0 NOP entry
-  `[3, 00AB0000h, centre - x0, num | den << 12]` before the primitive and applied to its lerped vertices on
+  `[3, 00AB0000h, centre - x0 | kept width << 16, num | den << 12]` before the primitive and applied to its lerped vertices on
   replay (`Ps1Gpu::Squeeze`). Live rendering is unchanged.
 - **Only 3D moves.** A polygon with 2 or more GTE vertices (the `Widescreen2D` rule; the engine tracks
   projections whenever `--interp` is on) is tagged `[1, 00D30000h]` before its packet. Only tagged

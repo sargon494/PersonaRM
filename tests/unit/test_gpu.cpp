@@ -328,12 +328,21 @@ static void TestWidescreen2D() {
     Send(gpu, {0x65000000, XY(172, 152), 0, XY(8, 1)});
     CHECK_EQ("sprite arm", CountSet(gpu, 0, 152, 320, 1), 6);
     CHECK_EQ("sprite arm left", gpu.ReadVram(159, 152) != 0 && gpu.ReadVram(158, 152) == 0, 1);
-    // An untextured primitive ends the scene run: HUD line 10..50 -> 48..78
+    // An untextured primitive ends the scene run: HUD line 10..50 -> 47..77 (rounded down)
     Send(gpu, {0x40FFFFFF, XY(10, 220), XY(50, 220)});
-    CHECK_EQ("HUD line", gpu.ReadVram(47, 220) == 0 && gpu.ReadVram(48, 220) != 0 && gpu.ReadVram(78, 220) != 0, 1);
-    Send(gpu, {0x65000000, XY(10, 2), 0x00010000, XY(40, 1)});  // textured HUD rect 10..49 -> 48..77
+    CHECK_EQ("HUD line", gpu.ReadVram(46, 220) == 0 && gpu.ReadVram(47, 220) != 0 && gpu.ReadVram(77, 220) != 0, 1);
+    Send(gpu, {0x65000000, XY(10, 2), 0x00010000, XY(40, 1)});  // textured HUD rect 10..49 -> 47..76
     CHECK_EQ("HUD rect", CountSet(gpu, 0, 2, 320, 1), 30);
-    CHECK_EQ("HUD rect left", gpu.ReadVram(48, 2) != 0 && gpu.ReadVram(47, 2) == 0, 1);
+    CHECK_EQ("HUD rect left", gpu.ReadVram(47, 2) != 0 && gpu.ReadVram(46, 2) == 0, 1);
+    CHECK_EQ("HUD rect stays white", gpu.ReadVram(60, 2), 0x7FFF);
+    // A 12-texel glyph of 1-px stripes (white, transparent) drawn 9 px wide (100..111 -> 115..123): every
+    // column shows up, weighted (nearest sampling dropped 3 of 12: 6 white pixels, red sum 186, not 139.5).
+    Send(gpu, {0xA0000000, XY(640, 8), XY(12, 1), 0x00007FFF, 0x00007FFF, 0x00007FFF, 0x00007FFF, 0x00007FFF, 0x00007FFF});
+    Send(gpu, {0x65000000, XY(100, 4), 0x00010800, XY(12, 1)});
+    int red = 0;
+    for (int x = 115; x <= 123; ++x) red += gpu.ReadVram(x, 4) & 0x1F;
+    CHECK_EQ("squeezed glyph: 9 px", gpu.ReadVram(114, 4) == 0 && gpu.ReadVram(124, 4) == 0, 1);
+    CHECK_EQ("squeezed glyph: no column lost", std::abs(red * 2 - 279) <= 9, 1);
     Send(gpu, {0x60FFFFFF, XY(0, 1), XY(320, 1)});    // full width (fade), unchanged
     CHECK_EQ("full-width rect", CountSet(gpu, 0, 1, 320, 1), 320);
     // (a state command ends the fade's overlay run) one GTE vertex only: chance, HUD
@@ -362,12 +371,13 @@ static void TestWidescreen2D() {
     Send(gpu, {0x65000000, XY(260, 101), 0, XY(8, 1)});
     CHECK_EQ("fan arm", gpu.ReadVram(255, 101) != 0 && gpu.ReadVram(254, 101) == 0 && gpu.ReadVram(261, 101) == 0, 1);
 
-    // Textured HUD rect 4 -> 3 px: nearest texture columns 0, 1, 2 (x 157..159).
+    // Textured HUD rect 4 -> 3 px (x 157..159), box filtered at 1x: texels 1 2 3 4 give (1*3 + 2)/4,
+    // (2*2 + 3*2)/4 and (3 + 4*3)/4 = 1, 3 (2.5 rounded up) and 4 (nearest sampling: 1, 2, 3, texel 4 lost).
     for (int i = 0; i < 4; ++i) gpu.WriteVram(640 + i, 0, static_cast<uint16_t>(i + 1));
     Send(gpu, {0xE100010A, 0x65000000, XY(156, 200), 0x00010000, XY(4, 1)});
     CHECK_EQ("tex rect 0", gpu.ReadVram(157, 200), 1);
-    CHECK_EQ("tex rect 1", gpu.ReadVram(158, 200), 2);
-    CHECK_EQ("tex rect 2", gpu.ReadVram(159, 200), 3);
+    CHECK_EQ("tex rect 1", gpu.ReadVram(158, 200), 3);
+    CHECK_EQ("tex rect 2", gpu.ReadVram(159, 200), 4);
     CHECK_EQ("tex rect end", gpu.ReadVram(160, 200), 0);
 
     Send(gpu, {0xE5000000, 0x60FFFFFF, XY(0, 3), XY(40, 1)});  // new drawing env: background again
@@ -507,7 +517,36 @@ static void TestWidescreenParty() {
     CHECK_EQ("blood pool", piece(236, 260, 0x3E24), 220);
 }
 
+// Squeezed text keeps its shape as it moves: a glyph sliding 1 px at a time (also across the centre) is
+// always drawn the same width with keep_width; squeezing each edge gave 17 px -> 12 or 13. Per-vertex
+// squeeze rounds down (no piece across the centre a pixel narrower) and moves monotonically.
+static void TestWidescreenKeepWidth() {
+    using personarm::Widescreen2D;
+    int bad = 0, edge_widths = 0, steps_back = 0;
+    for (const auto [num, den] : {std::pair{3, 4}, std::pair{4, 7}}) {
+        bool seen[64] = {};
+        for (int32_t lo = 100; lo < 220; ++lo) {
+            int32_t k[4] = {lo, lo + 17, lo, lo + 17}, e[2] = {lo, lo + 17}, p[1] = {lo + 1}, q[1] = {lo};
+            Widescreen2D::SqueezeX(k, 4, 160, num, den, true);
+            Widescreen2D::SqueezeX(e, 2, 160, num, den, false);
+            Widescreen2D::SqueezeX(p, 1, 160, num, den, false);
+            Widescreen2D::SqueezeX(q, 1, 160, num, den, false);
+            bad += k[1] - k[0] != (34 * num + den) / (2 * den) || k[2] != k[0] || k[3] != k[1] || k[0] != q[0];
+            seen[e[1] - e[0]] = true;
+            steps_back += p[0] < q[0] || p[0] > q[0] + 1;
+        }
+        for (bool s : seen) edge_widths += s;
+    }
+    CHECK_EQ("keep_width: same width everywhere, left edge squeezed", bad, 0);
+    CHECK_EQ("per edge: widths vary with the place (2 per factor)", edge_widths, 4);
+    CHECK_EQ("per vertex: monotonic, at most 1 px per px", steps_back, 0);
+    int32_t c[2] = {158, 162};  // 4 px across the centre: 3 px (truncation toward 160 gave 2)
+    Widescreen2D::SqueezeX(c, 2, 160, 3, 4, false);
+    CHECK_EQ("across the centre", c[1] - c[0], 3);
+}
+
 int main() {
+    TestWidescreenKeepWidth();
     TestWidescreen2D();
     TestWidescreenRules();
     TestWidescreenParty();
