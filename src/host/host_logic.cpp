@@ -49,6 +49,10 @@ bool ParseWidescreen(const std::string& s, int& aw, int& ah) {
     return true;
 }
 
+int AutoScale(int h, int aw, int ah) {
+    return std::clamp(std::max((h + 239) / 240, (h * aw / ah + 319) / 320), 1, 9);
+}
+
 void DisplayToRgba(const std::vector<uint16_t>& vram, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                    bool is_24bit, std::vector<uint32_t>& out, uint32_t scale) {
     const uint32_t s = is_24bit ? 1 : scale, W = 1024 * s, H = 512 * s;

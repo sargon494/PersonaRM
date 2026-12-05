@@ -139,10 +139,23 @@ the GPU to finish the previous one.
 
 ## Scale up to 9x (4K TVs)
 
-`--resolution-scale 1-9` (240 × 9 = 2160 lines) and `auto`, which picks ceil(desktop height / 240)
-(2160p → 9, 1440p → 6, 1080p → 5); the settings file takes the same (`"resolution_scale": 9` or
+`--resolution-scale 1-9` (240 × 9 = 2160 lines) and `auto`, which picks enough lines and columns for the
+desktop: max(ceil(height / 240), ceil(height × W / H / 320)), at most 9 (4:3: 2160p → 9, 1440p → 6, 1080p → 5;
+16:9: 1440p → 8, 1080p → 6); the settings file takes the same (`"resolution_scale": 9` or
 `"auto"`). The software renderer keeps 1-4 (larger values fall back with a warning). The CPU cost does not
 depend on s; the GPU cost is fill rate (about 81× the 1x pixels at 9x).
+
+Widescreen stretches the 320-px frame to the W:H width, so `auto` counted lines only gave too few columns:
+at 1080p 16:9, 5x drew 1600 columns stretched to 1920 (a non-integer magnification of nearest-sampled
+texels, whose widths then vary across the screen as they move). Against a 9x reference filtered to the
+window (Seven Sisters lockers, PGXP, 120 fps), 6x has 23% less error and 18% less error that changes from
+picture to picture than 5x.
+
+**Fine textures still shimmer** (lockers' dotted sides, brick floors, the blue mats): the PS1 samples one
+texel per pixel with no filtering or mipmaps, so a texture with more texels than the surface has pixels
+aliases as it moves; at 1x it is coarse noise, at any scale a fine one. Nothing renders it away short of
+supersampling: a scale above `auto` (9 at 1080p: 2× the lines, the window's linear filter averaging them)
+steadies it further. Native, not a renderer bug.
 
 ## Widescreen
 
@@ -201,6 +214,14 @@ Two things the replay needs from the command log (`Ps1Gpu::SetCommandLog`), for 
   exactly as in the latest frame. Lerping them paired wrong same-key partners and moved 2D by sub-frame
   amounts: portraits (often their lower half) and sprite limbs jittered at 120 fps, also in menus where
   nothing moves. Characters now move at the game's rate while the camera and scenery interpolate.
+- **Sprites ride their shadow.** Drawn where they are in the latest frame, characters led the interpolated
+  floor by up to a game frame (fields run at 30 fps: 3 of 4 pictures at 120) and slid back on every game
+  frame: they jittered against the floor and their own shadow while the camera moved. A scene sprite
+  (textured 2D right after 3D, the `Widescreen2D` rule) now keeps its shape but moves with the shadow fan
+  under it (`FindFan`'s rule: newest fan near its X span, below its top; pieces without one follow their
+  group's). Seven Sisters main entrance walking, 5x 16:9, a standing NPC against the floor beside her
+  (std of the detrended relative position, 1x px): 60 fps 0.38; 120 fps 0.72 before, 0.40 after; with PGXP
+  0.63 before, 0.51 after (the sprite still moves in whole 1x pixels while the PGXP floor moves sub-pixel).
 
 Measured at 9x, 16:9, `--interp 120`, shrine dialogue: 13.5 ms per emulated frame for 2 presents
 (unthrottled), presents every 6.8 ms on average.
