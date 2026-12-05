@@ -615,7 +615,6 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
             const uint32_t* r = &m_prec_words[3 * i];
             gx[i] = float(int32_t(r[0] << 8) >> 8) / kPreciseOne, gy[i] = float(int32_t(r[1] << 8) >> 8) / kPreciseOne;
             gw[i] = float(r[2] & 0xFFFFFF);
-            precise = precise && gw[i] > 0;
         }
     }
     m_prec_ready = false;
