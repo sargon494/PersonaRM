@@ -22,6 +22,9 @@ int main() {
     CHECK(r.x == 0 && r.y == 0 && r.w == 640 && r.h == 480);
     r = Letterbox4x3(0, 480);
     CHECK(r.w == 0 && r.h == 0);
+    // Auto scale: lines, and columns at W:H (16:9 stretches the 320-px frame to 1920 at 1080p).
+    CHECK(AutoScale(1080, 4, 3) == 5 && AutoScale(1080, 16, 9) == 6 && AutoScale(1440, 16, 9) == 8);
+    CHECK(AutoScale(2160, 16, 9) == 9 && AutoScale(720, 4, 3) == 3 && AutoScale(100, 4, 3) == 1);
     // Left stick -> d-pad: centre and small tilts press nothing; diagonals press two directions.
     CHECK(StickToDpad(0, 0) == 0 && StickToDpad(10000, -10000) == 0);
     CHECK(StickToDpad(-32768, 0) == (1u << 7) && StickToDpad(32767, 0) == (1u << 5));

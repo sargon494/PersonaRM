@@ -27,6 +27,10 @@ Rect PresentRect(int win_w, int win_h, bool stretch, bool integer, int tex_h, in
 /// Widescreen aspect "W:H" (W:H at least 4:3, both 1..64) or "off" (= 4:3). False on anything else.
 bool ParseWidescreen(const std::string& s, int& aw, int& ah);
 
+/// `resolution_scale` "auto" for a display `h` lines high showing the picture at aw:ah: enough lines and enough
+/// columns (the 320-px frame is stretched to h*aw/ah), 1..9. 1080p: 4:3 5, 16:9 6; 2160p: 9.
+int AutoScale(int h, int aw, int ah);
+
 /// Display area of a 1024x512 16-bit VRAM to 0xAABBGGRR (bytes R,G,B,A in memory). 15bpp: BGR555 words;
 /// 24bpp: packed RGB888 bytes starting at VRAM column x. Wraps at the VRAM edges like the GPU.
 /// scale > 1 (15bpp only): `vram` is Ps1Gpu::GetScaledVram() and the output is (w*scale)x(h*scale).

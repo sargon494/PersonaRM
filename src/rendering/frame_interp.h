@@ -32,6 +32,7 @@ Match MatchPrimitives(const std::vector<uint32_t>& prev, const std::vector<uint3
 /// own. Polygons move per vertex position, as meshes: one motion per shared vertex (wrong same-key
 /// partners outvoted), unpaired polygons carried by the vertices they share, each mesh sliding as one
 /// and switching its small shape changes once at t = 0.5 (no edge grows and shrinks between two frames).
+/// Scene sprites (textured 2D right after 3D) keep their cur shape and move with the shadow fan under them.
 void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>& cur, const Match& m, double t,
                   int32_t max_jump, std::vector<uint32_t>& out);
 

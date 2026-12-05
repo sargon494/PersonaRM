@@ -130,13 +130,13 @@ int main(int argc, char** argv) {
     }
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
-    if (use_gpu && scale == 0) {  // auto: enough lines for the display (240 x 9 = 2160, 4K)
-        const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-        scale = std::clamp(dm ? (dm->h + 239) / 240 : 4, 1, 9);
-    }
-    const int win_scale = std::max(cfg.video.window_scale, std::min(scale, 4));
     int win_aw = 4, win_ah = 3;  // the window opens at the widescreen aspect when one is set
     host::ParseWidescreen(cfg.video.widescreen, win_aw, win_ah);
+    if (use_gpu && scale == 0) {  // auto: enough lines and columns for the display (240 x 9 = 2160, 4K)
+        const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+        scale = dm ? host::AutoScale(dm->h, win_aw, win_ah) : 4;
+    }
+    const int win_scale = std::max(cfg.video.window_scale, std::min(scale, 4));
     const int win_h0 = 240 * win_scale;
     const SDL_WindowFlags win_flags = SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : 0);
     if (use_gpu && (window = SDL_CreateWindow("PersonaRM", win_h0 * win_aw / win_ah, win_h0, win_flags))) {

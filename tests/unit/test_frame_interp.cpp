@@ -345,6 +345,26 @@ static void TestStillFloorStaysPut() {
     std::printf("  still floor stays put ok\n");
 }
 
+// A character sprite (textured 2D after 3D) moves with the shadow fan under it; 2D after another command is
+// HUD and stays as in cur.
+static void TestSpriteFollowsItsShadow() {
+    std::vector<uint32_t> prev, cur, out;
+    auto frame = [](std::vector<uint32_t>& c, int dx) {
+        for (int k = 0; k < 2; ++k) Tag(c), Packet(c, {0x20101010, XY(50 + dx, 50), XY(60 + dx, 40 + 20 * k), XY(70 + dx, 50)});
+        Packet(c, {0x2C808080, XY(52 + dx, 20), 0, XY(68 + dx, 20), 16, XY(52 + dx, 50), 16 << 8, XY(68 + dx, 50), 16 | 16 << 8});
+        Packet(c, {0xE1000000});
+        Packet(c, {0x2C808080, XY(10, 200), 0, XY(30, 200), 16, XY(10, 220), 16 << 8, XY(30, 220), 16 | 16 << 8});
+    };
+    frame(prev, -8), frame(cur, 0);
+    const Match m = MatchPrimitives(prev, cur, 48);
+    assert(m.prims == 2 && m.matched == 2);
+    LerpCommands(prev, cur, m, 0.25, 48, out);
+    const size_t sprite = 2 * (2 + 5), hud = sprite + 10 + 2;
+    assert(X0(out, 2) == 44 && X0(out, sprite) == 46 && int16_t(out[sprite + 4]) == 62);  // fan and sprite: 6 px back
+    for (size_t i = hud; i < cur.size(); ++i) assert(out[i] == cur[i]);
+    std::printf("  sprite follows its shadow ok\n");
+}
+
 // The GPU ignores the upper halves of the 3rd and 4th UV words (and a few CLUT / texpage bits); games leave
 // stale data there that changes between frames (P2 battle floor). Such a quad pairs with its previous self as
 // it moves; a real CLUT change is another texture and does not pair.
@@ -548,6 +568,7 @@ int main() {
     Test2DIsDrawnAsInCur();
     TestStillSceneIsExactAndInOrder();
     TestStillFloorStaysPut();
+    TestSpriteFollowsItsShadow();
     TestUnusedTextureBitsIgnored();
     TestRecolouredStillFacesStayPut();
     std::printf("PASS\n");

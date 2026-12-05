@@ -339,6 +339,53 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
             if (rc != SIZE_MAX) put_precise(rc, k, f.fx, f.fy);
         }
     }
+    // Pass 3. A scene sprite (textured 2D right after 3D: a field or battle character, as Widescreen2D tells
+    // them) is no mesh and keeps its cur shape, but moves with the shadow fan it stands on (a 3D triangle fan,
+    // centre = its first vertex, drawn before it); drawn where it is in cur it led the interpolated floor by up
+    // to a game frame and slid back every picture (characters jittered at 90/120 fps). Rule as FindFan: the
+    // newest fan near the piece's X span and at most 160 px below its top; a piece without one follows its
+    // group's (the run of pieces since the last 3D primitive).
+    struct FanAt { int32_t x, y, ox, oy; };
+    std::vector<FanAt> fans;
+    uint32_t prev_v0 = 0xFFFFFFFFu;
+    bool scene = false, in_fan = false;
+    int32_t anchor = -1;  // index in fans of the current group's anchor
+    for (size_t i = 0, tag = 0; i < cur.size(); tag = Tag3D(&cur[i]), i += 1 + cur[i]) {
+        if (!cur[i] || cur[i + 1] >> 24 == 0) continue;  // log entries (3D tag, precise, squeeze), NOP
+        const uint8_t cmd = cur[i + 1] >> 24;
+        const int nv = Slots(&cur[i], slot);
+        if (tag && nv >= 3) {
+            const uint32_t v0 = cur[i + 1 + slot[0]], o0 = out[i + 1 + slot[0]];
+            const bool fan = nv == 3 && v0 == prev_v0;
+            if (fan && !in_fan) fans.push_back({Sx(v0), Sx(v0 >> 16), Sx(v0) - Sx(o0), Sx(v0 >> 16) - Sx(o0 >> 16)});
+            in_fan = fan, prev_v0 = nv == 3 ? v0 : 0xFFFFFFFFu, scene = true, anchor = -1;
+            continue;
+        }
+        prev_v0 = 0xFFFFFFFFu, in_fan = false;
+        const bool textured = (cmd & 0x04) && ((cmd >= 0x20 && cmd <= 0x3F) || cmd >= 0x60);
+        if (nv < 1 || nv == 2 || !textured || !scene) {  // other commands, lines, untextured 2D: HUD follows
+            scene = false;
+            continue;
+        }
+        int32_t lo = INT32_MAX, hi = INT32_MIN, ylo = INT32_MAX;
+        for (int k = 0; k < nv; ++k) {
+            const uint32_t v = cur[i + 1 + slot[k]];
+            lo = std::min(lo, Sx(v)), hi = std::max(hi, Sx(v)), ylo = std::min(ylo, Sx(v >> 16));
+        }
+        if (nv == 1) {  // rectangle: size from its command or its size word
+            const uint32_t size = (cmd >> 3) & 3;
+            hi = lo + (size == 0 ? int32_t(cur[i + cur[i]] & 0x3FF) : size == 1 ? 1 : size == 2 ? 8 : 16);
+        }
+        for (size_t f = fans.size(); f-- > 0;)
+            if (fans[f].x >= lo - 16 && fans[f].x <= hi + 16 && fans[f].y >= ylo && fans[f].y <= ylo + 160) {
+                anchor = int32_t(f);
+                break;
+            }
+        if (anchor < 0) continue;
+        const FanAt& a = fans[size_t(anchor)];
+        if (a.ox || a.oy)
+            for (int k = 0; k < nv; ++k) put(i + 1 + slot[k], a.ox, a.oy);
+    }
 }
 
 void Replay(Ps1Gpu& gpu, const std::vector<uint32_t>& cmds) {
