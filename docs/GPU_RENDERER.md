@@ -195,7 +195,12 @@ resolution scale:
 
 The scratch still rasterizes at 1x on the CPU (the interpolator's existing cost, about 3 ms per
 synthesized picture). The `--interp` restriction to scale 1 remains for the software renderer only.
-`fps_target` 90 uses the same path (phases 0, 2/3, 1/3).
+`fps_target` 90 uses the same path (phases 0, 2/3, 1/3), and so does `fps_target` `"display"` at any rate:
+present i of the schedule shows game time i × 60 / rate (`host::PresentPhases`, 144 Hz: 2.4 per frame, 5/12 of
+a frame apart), or with vsync the game time of the picture's own vblank (`host::VsyncPacer`); both are in
+[SETTINGS.md](SETTINGS.md). Measured windowed on a 144 Hz display (D3D12, IS corridor, gpu 1x): the
+emulated frame plus one synthesized picture take about 8.5 ms, more than the 6.9 ms period, so the present
+calls after an emulated frame come late (gaps 3.3 to 12 ms around a 6.94 ms mean); the phases stay exact.
 
 Two things the replay needs from the command log (`Ps1Gpu::SetCommandLog`), for both renderers:
 

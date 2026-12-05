@@ -221,6 +221,9 @@ pub fn sdl_key_name(egui_name: &str) -> Option<String> {
     })
 }
 
+/// `fps` value for `video.fps_target` "display": present at the monitor's refresh rate, interpolated.
+pub const FPS_DISPLAY: u32 = 0;
+
 /// The subset of the game's settings.json the launcher edits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameSettings {
@@ -351,7 +354,7 @@ impl GameSettings {
             game_keys,
             native,
             language: s(&["general", "language"], &d.language),
-            fps: u(&["video", "fps_target"], d.fps),
+            fps: if s(&["video", "fps_target"], "") == "display" { FPS_DISPLAY } else { u(&["video", "fps_target"], d.fps) },
             window_mode: s(&["video", "window_mode"], &d.window_mode),
             widescreen: s(&["video", "widescreen"], &d.widescreen),
             fmv_fill: s(&["video", "fmv_fill"], &d.fmv_fill),
@@ -378,7 +381,7 @@ impl GameSettings {
         set(doc, &["general", "save_dir"], json!(self.save_dir));
         set(doc, &["general", "pause_on_focus_loss"], json!(self.pause_on_focus_loss));
         set(doc, &["video", "show_status_icons"], json!(self.show_status_icons));
-        set(doc, &["video", "fps_target"], json!(self.fps));
+        set(doc, &["video", "fps_target"], if self.fps == FPS_DISPLAY { json!("display") } else { json!(self.fps) });
         set(doc, &["video", "window_mode"], json!(self.window_mode));
         set(doc, &["video", "widescreen"], json!(self.widescreen));
         set(doc, &["video", "fmv_fill"], json!(self.fmv_fill));
@@ -447,6 +450,11 @@ impl GameSettings {
     }
 
     /// Every hotkey (keyboard, gamepad and the hotkey button) back to its default.
+    /// Frame interpolation on: 90/120 fps or the display's rate.
+    pub fn interpolates(&self) -> bool {
+        self.fps > 60 || self.fps == FPS_DISPLAY
+    }
+
     pub fn reset_hotkeys(&mut self) {
         let d = Self::default();
         (self.hotkeys, self.pad_hotkeys, self.pad_modifier) = (d.hotkeys, d.pad_hotkeys, d.pad_modifier);
@@ -459,7 +467,7 @@ pub fn build_args(settings: &str, cue: &str, cfg: &LauncherConfig, s: &GameSetti
     let gpu = cfg.renderer == "gpu";
     // The host rejects a software internal resolution above 1x with frame interpolation (fps > 60);
     // the GPU renderer interpolates at any scale, so it keeps its resolution at 90/120 fps.
-    if gpu || s.fps <= 60 {
+    if gpu || !s.interpolates() {
         let r = match cfg.resolution {
             0 if gpu => "auto".to_string(),
             n => n.clamp(1, if gpu { 9 } else { 4 }).to_string(),
@@ -631,6 +639,9 @@ mod tests {
         assert_eq!(doc["game"]["SLPS-02785"]["memcard1"], "a.mcd");
         assert_eq!(doc["game"]["OTHER"]["a"], 1);
         assert_eq!(doc["video"]["fps_target"], 120);
+        GameSettings { fps: FPS_DISPLAY, ..s.clone() }.apply(&mut doc, &serials(), 3);
+        assert_eq!(doc["video"]["fps_target"], "display");
+        assert_eq!(GameSettings::from_value(&doc, &serials()).fps, FPS_DISPLAY);
         assert_eq!(doc["video"]["resolution_scale"], 3);
         assert_eq!(doc["general"]["language"], "en");
         assert_eq!(doc["audio"]["master_volume"], 40);
@@ -757,6 +768,9 @@ mod tests {
         c.renderer = "gpu".into();
         c.resolution = 4;
         assert_eq!(build_args("S", "d", &c, &fast)[6], "4"); // GPU keeps its scale at 120 fps
+        c.renderer = "software".into();
+        let display = GameSettings { fps: FPS_DISPLAY, ..Default::default() };
+        assert_eq!(build_args("S", "d", &c, &display), ["d", "--settings", "S", "--renderer", "software"]);
     }
 
     #[test]

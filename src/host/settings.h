@@ -22,7 +22,7 @@ struct VideoSettings {
     bool show_status_icons = true;         // top-right badges for the active gameplay tricks (F1-F4, fast-forward)
     std::string aspect = "4:3";            // 4:3 | stretch
     bool vsync = false;
-    int fps_target = 60;                   // 30 | 60 | 90 | 120; >60 = --interp, 30 = every other frame presented
+    int fps_target = 60;                   // 30 | 60 | 90 | 120 | kFpsDisplay ("display"); >60 = --interp, 30 = every other frame
     std::string renderer = "software";     // software | gpu (host GPU, docs/GPU_RENDERER.md)
     int resolution_scale = 1;              // internal resolution (display only): software 1..4, gpu 1..9; 0 = "auto" (gpu)
     int fast_forward_max = 4;              // 2..16: fast-forward speed cap (x real time)
@@ -30,9 +30,10 @@ struct VideoSettings {
     std::string fmv_fill = "off";          // off | zoom | stretch: movies in a widescreen window, docs/WIDESCREEN.md
     bool pgxp = false;                     // PGXP-style vertex precision (gpu renderer at 2x or more), docs/PGXP.md
 };
-/// --interp value behind fps_target: 90, 120... (above 60), else 0 (off).
-inline int InterpHz(const VideoSettings& v) { return v.fps_target > 60 ? v.fps_target : 0; }
-/// Pictures presented per second: fps_target 30 (every other frame), 60 (native) or the interpolated rate.
+/// --interp value behind fps_target: 90, 120... (above 60), kFpsDisplay (the display's rate), else 0 (off).
+inline int InterpHz(const VideoSettings& v) { return v.fps_target > 60 || v.fps_target == kFpsDisplay ? v.fps_target : 0; }
+/// Pictures presented per second: fps_target 30 (every other frame), 60 (native) or the interpolated rate
+/// (kFpsDisplay: the display's, known once the window is).
 inline int PresentHz(const VideoSettings& v) { return v.fps_target == 30 ? 30 : InterpHz(v) ? InterpHz(v) : 60; }
 struct AudioSettings { int master_volume = 100; bool mute = false; };
 /// One game, keyed by disc serial. Empty string / nullopt = not set.

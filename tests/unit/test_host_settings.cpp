@@ -136,6 +136,15 @@ int main() {
     VideoSettings v30, v90;
     v30.fps_target = 30, v90.fps_target = 90;
     CHECK(PresentHz(v30) == 30 && InterpHz(v30) == 0 && PresentHz(v90) == 90 && InterpHz(v90) == 90);
+    // fps_target "display": the monitor's rate, interpolated; round trip as the string; --interp display.
+    w.clear();
+    const Settings disp = ParseSettings(R"({"video": {"fps_target": "display"}})", &w);
+    CHECK(w.empty() && disp.video.fps_target == kFpsDisplay && InterpHz(disp.video) != 0);
+    CHECK(DumpSettings(disp).find("\"display\"") != std::string::npos &&
+          ParseSettings(DumpSettings(disp), nullptr).video.fps_target == kFpsDisplay);
+    CHECK(ApplyCli(file, Args({"d.cue", "--interp", "display"}), "").video.fps_target == kFpsDisplay);
+    w.clear();
+    CHECK(ParseSettings(R"({"video": {"fps_target": "monitor"}})", &w).video.fps_target == 60 && w.size() == 1);
     CHECK(MemcardFor(n, GameSettings{}, "SLPS-02192", 0).find("SLPS-02192-1.mcd") != std::string::npos);  // bare serial
     CHECK(MemcardFor(n, GameSettings{}, "SLPS-02192#0123456789abcdef", 0).find("SLPS-02192-0123456789abcdef-1.mcd") != std::string::npos);
     CHECK(MemcardFor(n, GameSettings{}, "SLPS-02192", 1).empty() && MemcardFor(n, GameSettings{}, "", 0).empty());
