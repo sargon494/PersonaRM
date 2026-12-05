@@ -73,6 +73,9 @@ struct Settings {
     /// Also "fast_forward_alone" (default "rightstick"): held on its own, no modifier.
     std::string pad_modifier = "guide";
     std::map<std::string, std::string> pad_hotkeys;
+    /// input.glyphs: the games' PS1 button icons drawn as the player's controller buttons (docs/CONTROLLER_GLYPHS.md):
+    /// auto (from the connected gamepad; keyboard or unknown = the original icons) | playstation | xbox | nintendo | off.
+    std::string glyphs = "auto";
     std::map<std::string, GameSettings> games;
     JsonValue raw = JsonValue::MakeObject();  // the document as read: unknown keys survive a write
 };

@@ -9,11 +9,13 @@ set -euo pipefail
 expected='LICENSE
 PersonaRM
 README.md
+THIRD_PARTY_NOTICES.md
 docs/LAUNCHER.md
 docs/NATIVE_CODE.md
 docs/SETTINGS.md
 libSDL3.so.0
 libtcc.so
+licenses/Kenney-Input-Prompts-License.txt
 licenses/TinyCC-LICENSE.txt
 licenses/TinyCC-SOURCE.txt
 personarm_native

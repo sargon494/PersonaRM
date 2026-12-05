@@ -18,7 +18,8 @@ install -m 755 "$bin/personarm_sdl" "$bin/personarm_native" "$stage/"
 install -m 644 -T "$(readlink -f "$bin/libSDL3.so.0")" "$stage/libSDL3.so.0"
 install -m 644 "$bin/libtcc.so" "$stage/"
 install -m 644 "$bin/TinyCC-LICENSE.txt" "$bin/TinyCC-SOURCE.txt" "$stage/licenses/"
-install -m 644 README.md LICENSE "$stage/"
+install -m 644 README.md LICENSE THIRD_PARTY_NOTICES.md "$stage/"
+install -m 644 -T third_party/kenney-input-prompts/License.txt "$stage/licenses/Kenney-Input-Prompts-License.txt"  # glyphs: embedded in personarm_sdl
 install -m 644 docs/LAUNCHER.md docs/SETTINGS.md docs/NATIVE_CODE.md "$stage/docs/"
 "$here/check-release-files.sh" --dir "$stage"
 name=PersonaRM-$tag-linux-x64.tar.gz

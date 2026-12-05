@@ -249,6 +249,8 @@ pub struct GameSettings {
     pub pad_hotkeys: BTreeMap<String, String>,
     /// The hotkey button (`input.gamepad_hotkeys.modifier`).
     pub pad_modifier: String,
+    /// `input.glyphs`: the games' button icons as controller buttons, auto | playstation | xbox | nintendo | off.
+    pub glyphs: String,
     /// Keys the game itself uses (`input.keyboard`, read only): a hotkey may not be one of them on its own.
     pub game_keys: Vec<String>,
     pub save_dir: String,
@@ -276,6 +278,7 @@ impl Default for GameSettings {
             hotkeys: HOST_ACTIONS.iter().map(|h| (h.0.to_string(), h.2.to_string())).collect(),
             pad_hotkeys: HOST_ACTIONS.iter().map(|h| (h.0.to_string(), h.3.to_string())).collect(),
             pad_modifier: "guide".into(),
+            glyphs: "auto".into(),
             game_keys: GAME_KEYS.map(String::from).to_vec(),
             save_dir: String::new(),
             pause_on_focus_loss: true,
@@ -351,6 +354,7 @@ impl GameSettings {
             hotkeys,
             pad_hotkeys,
             pad_modifier,
+            glyphs: s(&["input", "glyphs"], &d.glyphs),
             game_keys,
             native,
             language: s(&["general", "language"], &d.language),
@@ -405,6 +409,7 @@ impl GameSettings {
             set(doc, &["input", "gamepad_hotkeys", action], json!(b));
         }
         set(doc, &["input", "gamepad_hotkeys", "modifier"], json!(self.pad_modifier));
+        set(doc, &["input", "glyphs"], json!(self.glyphs));
     }
 
     /// Bind `action` to a key chord. Refuses a bare key the game uses; a chord already on another action swaps
@@ -737,12 +742,24 @@ mod tests {
     #[test]
     fn apply_to_empty_or_garbage_and_roundtrip() {
         for mut doc in [json!({}), json!(null), json!([1]), json!({"video": 7})] {
-            let s = GameSettings { widescreen: "21:9".into(), fmv_fill: "zoom".into(), window_mode: "borderless".into(), ..Default::default() };
+            let s = GameSettings { widescreen: "21:9".into(), fmv_fill: "zoom".into(), glyphs: "xbox".into(), window_mode: "borderless".into(), ..Default::default() };
             s.apply(&mut doc, &serials(), 0);
             assert_eq!(doc["version"], 1);
             assert!(doc["video"].get("resolution_scale").is_none(), "auto/>4 is CLI-only");
             assert_eq!(GameSettings::from_value(&doc, &serials()), s);
         }
+    }
+
+    #[test]
+    fn glyphs_setting() {
+        assert_eq!(GameSettings::from_value(&json!({}), &serials()).glyphs, "auto");
+        let mut doc = json!({"input": {"glyphs": "nintendo", "keyboard": {"cross": ["X"]}}});
+        let mut s = GameSettings::from_value(&doc, &serials());
+        assert_eq!(s.glyphs, "nintendo");
+        s.glyphs = "off".into();
+        s.apply(&mut doc, &serials(), 0);
+        assert_eq!(doc["input"]["glyphs"], "off");
+        assert_eq!(doc["input"]["keyboard"]["cross"][0], "X");
     }
 
     #[test]

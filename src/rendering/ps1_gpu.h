@@ -9,6 +9,7 @@
 namespace personarm {
 
 class VramTextureHook;
+class GlyphSpotter;
 class Widescreen2D;
 class StateIO;
 class Ps1Gpu;
@@ -167,6 +168,9 @@ public:
     /// Save state: VRAM, registers, packet/transfer state (the scaled mirror is rebuilt on load).
     void Serialize(StateIO& io);
 
+    /// Controller glyphs (rendering/controller_glyphs.h): told about every textured sprite; null = off (default).
+    void SetGlyphSpotter(GlyphSpotter* g) { m_glyphs = g; }
+
     /// Host GPU renderer listener; null = off (default).
     void SetDrawListener(GpuDrawListener* l) { m_listener = l; }
     uint32_t GetTexpage() const { return m_texpage; }      // E1h bits 0-13
@@ -226,6 +230,7 @@ private:
     std::vector<uint32_t>* m_cmd_log = nullptr;
     std::vector<uint16_t> m_flip_vram;
     VramTextureHook* m_hook = nullptr;
+    GlyphSpotter* m_glyphs = nullptr;
     Widescreen2D* m_ws2d = nullptr;
     const Widescreen2D* m_proj = nullptr;
     const Widescreen2D* m_pgxp = nullptr;

@@ -63,6 +63,7 @@ include(GNUInstallDirs)
 install(FILES
     README.md
     LICENSE
+    THIRD_PARTY_NOTICES.md
     CONTRIBUTING.md
     AGENT.md
     ARCHITECTURE.md

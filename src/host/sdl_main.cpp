@@ -28,9 +28,11 @@
 #include "loader/png_codec.h"
 #include "recomp/runtime/generated_modules.h"
 #include "recomp/runtime/native_cache.h"
+#include "rendering/controller_glyphs.h"
 #include "rendering/frame_interp.h"
 #include "rendering/gpu_renderer.h"
 #include "rendering/vram_texture_hook.h"
+#include "glyph_data.h"  // generated: the Kenney glyph PNGs (cmake/embed_glyphs.cmake)
 
 using namespace personarm;
 
@@ -55,6 +57,8 @@ static void Usage() {
                          "                       (2D-only and FMV frames stay 4:3; docs/WIDESCREEN.md)\n"
                          "  --fmv-fill F         movies with --widescreen (video.fmv_fill): off (default, 4:3 with side\n"
                          "                       bars), zoom (fill the width, crop top and bottom) or stretch\n"
+                         "  --glyphs G           the games' button icons as controller buttons (input.glyphs): auto (default,\n"
+                         "                       from the connected gamepad), playstation, xbox, nintendo or off (original)\n"
                          "  --pgxp               PGXP-style vertex precision (video.pgxp): sub-pixel 3D vertices and\n"
                          "                       perspective-correct textures; gpu renderer at 2x or more only (docs/PGXP.md)\n"
                          "  --dump-dir D --dump-from F --dump-to G   every presented picture of frames F..G as PNG\n"
@@ -340,6 +344,31 @@ int main(int argc, char** argv) {
             << (card_path[1].empty() ? "none" : card_path[1]) << "\n# replay: personarm --boot <cue> --input-script <this file> --max-frames "
             << end_frame << "\n" << recorder.Script(end_frame);
         if (!out) std::fprintf(stderr, "cannot write %s\n", opt.record_input.c_str());
+    };
+    // input.glyphs (docs/CONTROLLER_GLYPHS.md): the games' PS1 button icons drawn as the player's controller buttons.
+    // PRM_GLYPH_DUMP=dir: research aid, every small sprite once as PNG plus a log of each draw.
+    GlyphSpotter glyph_spotter;
+    if (const char* gd = std::getenv("PRM_GLYPH_DUMP")) glyph_spotter.SetDumpDir(gd);
+    if (cfg.glyphs != "off" || std::getenv("PRM_GLYPH_DUMP")) engine.GetGpu().SetGlyphSpotter(&glyph_spotter);
+    struct GlyphImage { SDL_Texture* tex = nullptr; float box[4] = {0, 0, 1, 1}; };  // box: the opaque part, 0..1 of the image
+    std::map<std::string, GlyphImage> glyph_tex;  // Kenney image name -> texture (null: not embedded / not decodable)
+    auto glyph_texture = [&](const std::string& name) -> const GlyphImage& {
+        if (auto it = glyph_tex.find(name); it != glyph_tex.end()) return it->second;
+        GlyphImage g;
+        for (const EmbeddedGlyph& e : kEmbeddedGlyphs) {
+            std::optional<PngImage> png;
+            if (name != e.name || !(png = PngCodec::Decode(e.data, e.size))) continue;
+            const int w = int(png->width), h = int(png->height);
+            int x0 = w, y0 = h, x1 = 0, y1 = 0;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    if (png->rgba[(size_t(y) * w + x) * 4 + 3]) x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x + 1), y1 = std::max(y1, y + 1);
+            if (x1 > x0) g.box[0] = float(x0) / w, g.box[1] = float(y0) / h, g.box[2] = float(x1) / w, g.box[3] = float(y1) / h;
+            g.tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
+            if (g.tex) SDL_UpdateTexture(g.tex, nullptr, png->rgba.data(), w * 4), SDL_SetTextureBlendMode(g.tex, SDL_BLENDMODE_BLEND),
+                       SDL_SetTextureScaleMode(g.tex, SDL_SCALEMODE_LINEAR);
+        }
+        return glyph_tex[name] = g;
     };
     SDL_Texture* texture = nullptr;
     int tex_w = 0, tex_h = 0;
@@ -802,6 +831,23 @@ int main(int argc, char** argv) {
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
             SDL_RenderClear(renderer);
             SDL_RenderTexture(renderer, shown, fmv_fill ? &crop : nullptr, &dst);
+            // Controller glyphs over the game's icons (before --screenshot reads the window: they are part of the picture).
+            const std::string glyph_layout =
+                host::GlyphLayout(cfg.glyphs, gamepads.empty() ? "" : SDL_GetGamepadStringForType(SDL_GetGamepadType(gamepads[0])));
+            if (!glyph_layout.empty() && !d.is_24bit && !off) {
+                static const char* const kIconAction[] = {"cross", "circle", "square", "triangle", "l1", "r1"};  // PadIcon order
+                const GpuDisplayArea& ld = gpu.GetDisplayArea();  // the hits are in the live VRAM (an interpolated picture is the same HUD)
+                const float sx = float(r.w) / float(ld.width ? ld.width : 320), sy = float(r.h) / float(ld.height ? ld.height : 240);
+                for (const GlyphSpotter::Hit& g : glyph_spotter.Visible(gpu.GetVram(), ld)) {
+                    const GlyphImage& gi = glyph_texture(host::GlyphFile(glyph_layout, host::PadButtonFor(cfg.gamepad, kIconAction[int(g.icon)])));
+                    if (!gi.tex) continue;  // a button without a glyph: the game's icon stays
+                    float o[4];
+                    host::GlyphCover(r.x + float(g.x - ld.x) * sx, r.y + float(g.y - ld.y) * sy, g.w * sx, g.h * sy, gi.box[0], gi.box[1],
+                                     gi.box[2], gi.box[3], o);
+                    const SDL_FRect gr{o[0], o[1], o[2], o[3]};
+                    SDL_RenderTexture(renderer, gi.tex, nullptr, &gr);
+                }
+            }
             const bool last = s == sub - 1 && !screenshot.empty() && (quit || (max_frames && frame >= max_frames));
             if (last) {
                 if (SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr)) {
@@ -886,6 +932,8 @@ int main(int argc, char** argv) {
     engine.SetMemoryCard(0, nullptr);
     engine.SetMemoryCard(1, nullptr);
     engine.Shutdown();
+    for (auto& [name, g] : glyph_tex)
+        if (g.tex) SDL_DestroyTexture(g.tex);
     for (SDL_Gamepad* g : gamepads) SDL_CloseGamepad(g);
     if (texture) SDL_DestroyTexture(texture);
     if (audio) SDL_DestroyAudioStream(audio);
