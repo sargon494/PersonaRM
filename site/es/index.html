@@ -74,7 +74,7 @@
                 </p>
                 <div class="actions">
                     <div class="dl">
-                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Descargar v0.3.3</a>
+                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Descargar v0.3.4</a>
                         <small>Windows y Linux · trae tu propio disco · experimental</small>
                     </div>
                     <a class="btn" href="https://github.com/sargon494/PersonaRM">Ver código</a>
@@ -146,7 +146,7 @@
                     <p><strong>Guardado</strong> Tarjetas de memoria y estados guardados. Desde v0.3.1, las tarjetas de memoria se guardan por imagen de disco (la tarjeta compartida anterior se copia una vez y nunca se borra), y los estados guardados ahora registran la imagen de disco en la que se creó; uno de otra imagen del mismo juego se rechaza. Los estados antiguos siguen cargando.</p>
                 </li>
                 <li><span class="chip works">Funciona</span>
-                    <p><strong>Fotogramas y resolución</strong> 30/60/90/120 fps (a 90 y 120 solo se interpolan los escenarios 3D, así que no hay parpadeo de texturas); hasta 4K con el renderizador GPU. Las líneas sueltas y las costuras de los mosaicos a alta resolución están corregidas. Los retratos y el texto ya no tiemblan en los menús con el renderizador GPU. A 4x dibuja exactamente la misma imagen que el renderizador de software, sin parpadeo residual en escenas y menús estáticos. Desde v0.3.3, una precisión opcional de estilo PGXP (<code>--pgxp</code>, o "PGXP" en la página de Video del lanzador; renderizador GPU a 2x o más, desactivada por defecto) conserva las posiciones de los vértices 3D con precisión de subpíxel y dibuja las texturas con corrección de perspectiva, así que los escenarios tiemblan mucho menos al avanzar la cámara (unos 40% menos a 60 Hz, unos 85% menos con interpolación de fotogramas a 120 Hz). Funciona en los dos juegos.</p>
+                    <p><strong>Fotogramas y resolución</strong> 30/60/90/120 fps (a 90 y 120 solo se interpolan los escenarios 3D, así que no hay parpadeo de texturas); hasta 4K con el renderizador GPU. Las líneas sueltas y las costuras de los mosaicos a alta resolución están corregidas. Los retratos y el texto ya no tiemblan en los menús con el renderizador GPU. A 4x dibuja exactamente la misma imagen que el renderizador de software, sin parpadeo residual en escenas y menús estáticos. Desde v0.3.3, una precisión opcional de estilo PGXP (<code>--pgxp</code>, o "PGXP" en la página de Video del lanzador; renderizador GPU a 2x o más, desactivada por defecto) conserva las posiciones de los vértices 3D con precisión de subpíxel y dibuja las texturas con corrección de perspectiva, así que los escenarios tiemblan mucho menos al avanzar la cámara (unos 40% menos a 60 Hz, unos 85% menos con interpolación de fotogramas a 120 Hz). Funciona en los dos juegos. Desde v0.3.4, PGXP ya no deja grietas ni texturas desalineadas entre polígonos (suelos, pilares, puertas). A 90 y 120 fps, los personajes ahora se mueven con sus sombras en lugar de temblar contra el suelo. En panorámica, la escala <code>auto</code> también cuenta la imagen más ancha (6x en lugar de 5x a 1080p 16:9), así que las texturas se arrastran menos. Las texturas finas que centellean (por ejemplo, las taquillas vistas en ángulo) son como las dibuja la PS1; una escala mayor las suaviza.</p>
                 </li>
                 <li><span class="chip works">Funciona</span>
                     <p><strong>Lanzador</strong> Biblioteca de juegos con actualización automática. El primer PLAY prepara el código nativo a partir de tu disco (unos 10-15 s, luego se guarda en caché). «Find my discs» encuentra tus discos de Persona 2 (japonés, EE. UU. y el promocional del disco 2), rellena los campos y comprueba que el volcado esté completo. Unos iconos en pantalla muestran las opciones activas F1-F4 y el avance rápido; «Show status icons» los desactiva. Las instalaciones antiguas con <code>launcher.exe</code> se actualizan solas y pasan a <code>PersonaRM.exe</code>. Desde v0.2.6, los accesos directos antiguos a <code>launcher.exe</code> también se redirigen. Controles / atajos: todos los atajos se pueden reasignar, incluidas combinaciones como Ctrl+S. En el mando, mantén el botón de atajos (Guide o PS por defecto) con R1 para guardar, L1 para cargar, la cruceta izquierda/derecha para cambiar de ranura y R2 para avance rápido.</p>
@@ -156,7 +156,7 @@
                         japonés (promocional) arranca.</p>
                 </li>
                 <li><span class="chip experimental">Experimental</span>
-                    <p><strong>Pantalla panorámica</strong> Disponible, pero tosca: los personajes ya no se separan (los que van juntos ya no se rompen ni se salen de sus sombras), los fundidos, tintes y sombras cubren toda la imagen panorámica, y las escenas que no puede manejar con seguridad vuelven automáticamente a 4:3. 4:3 es el modo recomendado.</p>
+                    <p><strong>Pantalla panorámica</strong> Disponible, pero tosca: los personajes ya no se separan (los que van juntos ya no se rompen ni se salen de sus sombras), los fundidos, tintes y sombras cubren toda la imagen panorámica, y las escenas que no puede manejar con seguridad vuelven automáticamente a 4:3. 4:3 es el modo recomendado. Desde v0.3.4, las películas pueden llenar una ventana panorámica: <code>--fmv-fill zoom</code> (recorta arriba y abajo, mantiene los subtítulos cuando caben) o <code>stretch</code>, o el ajuste "Movies" de la página de Video del lanzador; por defecto se mantienen en 4:3 con franjas laterales.</p>
                 </li>
                 <li><span class="chip experimental">Experimental</span>
                     <p><strong>Linux</strong> Build x64 desde v0.2.6, probado en Ubuntu (necesita glibc 2.35 o superior). El renderizador de software funciona allí. Desde v0.2.7, el GPU también funciona allí con Vulkan; por ahora solo está probado con un controlador Vulkan por software (Mesa lavapipe). Se agradecen los informes de controladores Vulkan de hardware. Sin controlador Vulkan, el juego usa el renderizador de software.</p>
@@ -180,7 +180,7 @@
                 <li class="reveal">
                     <h3>Descarga PersonaRM</h3>
                     <p>Descarga el zip para Windows (o el tar.gz para Linux x64) de la <a href="https://github.com/sargon494/PersonaRM/releases/latest">última
-                            versión</a> (v0.3.3), descomprímelo y ejecuta <code>PersonaRM.exe</code>. En Linux, descomprime el tar.gz con <code>tar xzf</code> y ejecuta <code>./PersonaRM</code>.</p>
+                            versión</a> (v0.3.4), descomprímelo y ejecuta <code>PersonaRM.exe</code>. En Linux, descomprime el tar.gz con <code>tar xzf</code> y ejecuta <code>./PersonaRM</code>.</p>
                 </li>
                 <li class="reveal">
                     <h3>Elige tu disco y pulsa PLAY</h3>
@@ -245,7 +245,7 @@ personarm_sdl "/ruta/a/disco1.cue" --recomp --memcard1 "/ruta/a/tarjeta1.mcd"</c
                 </article>
                 <article class="feature reveal">
                     <h3>Modos de pantalla</h3>
-                    <p>4:3 funciona, y la pantalla panorámica experimental (16:9, 21:9) ya está incluida. Planificado:
+                    <p>4:3 funciona, y la pantalla panorámica experimental (16:9, 21:9) ya está incluida; las películas pueden llenar una pantalla panorámica (Zoom o Estirar). Planificado:
                         Rellenar.</p>
                 </article>
                 <article class="feature reveal">
@@ -297,7 +297,7 @@ personarm_sdl "/ruta/a/disco1.cue" --recomp --memcard1 "/ruta/a/tarjeta1.mcd"</c
             <h2>¿Listo para <em>descender</em>?</h2>
             <p>Descarga el lanzador, indícale tu propio disco y pulsa PLAY.</p>
             <div class="dl">
-                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Descargar v0.3.3</a>
+                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Descargar v0.3.4</a>
                 <small>Windows y Linux · trae tu propio disco · experimental</small>
             </div>
             <p class="dev-note">¿Desarrollas? <a href="https://github.com/sargon494/PersonaRM">Clona y compila desde el código</a>.</p>
