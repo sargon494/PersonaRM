@@ -321,7 +321,7 @@ void Ps1Gpu::WriteGP0(uint32_t word) {
             return;
         }
         Vertex next = ParseVertex(word, m_polyline_pending_color);
-        if (m_polyline_cx != Widescreen2D::kNone) next.x = m_polyline_cx + (next.x - m_polyline_cx) * m_sq_num / m_sq_den;
+        if (m_polyline_cx != Widescreen2D::kNone) Widescreen2D::SqueezeX(&next.x, 1, m_polyline_cx, m_sq_num, m_sq_den, false);
         DrawLine(m_polyline_last, next, m_polyline_gouraud, m_polyline_semi);
         m_polyline_last = next;
         m_polyline_have_color = false;
@@ -369,7 +369,7 @@ void Ps1Gpu::ExecuteGP0Command() {
         }
     } else if (cmd == 0x00 && !m_ws2d) {  // replay: a recorded widescreen squeeze (see Squeeze), NOPs otherwise
         if (((w0 >> 16) & 0xFF) == 0xAB && !m_rsq_words) m_rsq_words = 2;
-        else if (m_rsq_words == 2) m_rsq_off = int16_t(w0 & 0xFFFF), m_rsq_words = 1;
+        else if (m_rsq_words == 2) m_rsq_off = int16_t(w0 & 0xFFFF), m_rsq_keep = (w0 >> 16) & 1, m_rsq_words = 1;
         else if (m_rsq_words == 1) m_rsq_num = w0 & 0xFFF, m_rsq_den = std::max<int32_t>(1, (w0 >> 12) & 0xFFF), m_rsq_words = 0, m_rsq_ready = true;
     }
     if (cmd >= 0x20 && cmd <= 0x3F) { DrawPolygon(cmd); return; }
@@ -694,7 +694,8 @@ int32_t Ps1Gpu::Squeeze(const uint32_t* xy, int32_t* x, const int32_t* y, int n,
         if (cx == Widescreen2D::kNone) return cx;
         m_sq_num = m_ws2d->Num(), m_sq_den = m_ws2d->Den();
         if (m_cmd_log && !m_cmd_log->empty()) {  // before the primitive's packet, the log's last entry
-            const uint32_t rec[4] = {3, 0x00AB0000u, uint32_t(cx - x0) & 0xFFFF, uint32_t(m_sq_num & 0xFFF) | uint32_t(m_sq_den & 0xFFF) << 12};
+            const uint32_t rec[4] = {3, 0x00AB0000u, (uint32_t(cx - x0) & 0xFFFF) | uint32_t(m_ws2d->KeptWidth()) << 16,
+                                     uint32_t(m_sq_num & 0xFFF) | uint32_t(m_sq_den & 0xFFF) << 12};
             m_cmd_log->insert(m_cmd_log->end() - std::ptrdiff_t(m_gp0_packet.size() + 1), rec, rec + 4);
         }
         return cx;
@@ -703,7 +704,7 @@ int32_t Ps1Gpu::Squeeze(const uint32_t* xy, int32_t* x, const int32_t* y, int n,
     m_rsq_ready = false;
     m_sq_num = m_rsq_num, m_sq_den = m_rsq_den;
     const int32_t cx = x0 + m_rsq_off;
-    for (int i = 0; i < n; ++i) x[i] = cx + (x[i] - cx) * m_sq_num / m_sq_den;
+    Widescreen2D::SqueezeX(x, n, cx, m_sq_num, m_sq_den, m_rsq_keep);
     return cx;
 }
 
@@ -872,15 +873,42 @@ void Ps1Gpu::DrawRectangle(uint8_t cmd) {
             for (int32_t dx = 0; dx < dw * s; ++dx) {
                 int32_t x = o.x * s + dx;
                 if (x < m_drawing.x1 * s || x > m_drawing.x2 * s + s - 1) continue;
+                int32_t v = flip_y ? vs - dy * k : vs + dy * k;
+                if (s == 1 && dw < w && f.textured) {  // squeezed at 1x: the texel columns the pixel covers, weighted (box filter)
+                    PlotSqueezed(x, y, o.r, o.g, o.b, u0, flip_x, v, dx, w, dw, f);
+                    continue;
+                }
                 const int32_t tx = dw == w ? dx : dx * w / dw;  // texture column
                 int32_t u = flip_x ? us - tx * k : us + tx * k;
-                int32_t v = flip_y ? vs - dy * k : vs + dy * k;
                 PlotPixel(t, x, y, o.r, o.g, o.b, u, v, f);
             }
         }
     };
     if (m_scale > 1) draw({m_vram_hi.data(), int32_t(m_scale)});
     draw(Vram1x());
+}
+
+// Widescreen 2D at 1x (emulator-side): a w-texel-wide rectangle drawn dw < w pixels wide. Nearest
+// sampling dropped whole texel columns (12-px glyphs drawn 9 wide lost 3 columns: kanji strokes vanished),
+// so pixel dx shows each texel column it covers, weighted by the overlap: each is drawn as the hardware
+// would (transparent texels leave the background) and the results are averaged.
+void Ps1Gpu::PlotSqueezed(int32_t x, int32_t y, int32_t r, int32_t g, int32_t b, int32_t u0, bool flip_x, int32_t v,
+                          int32_t dx, int32_t w, int32_t dw, const DrawFlags& f) {
+    const uint32_t addr = (uint32_t(y) & 511) * PS1_VRAM_WIDTH + (uint32_t(x) & 1023);
+    const uint16_t bg = m_vram[addr];
+    int32_t sum[3] = {}, best = 0;
+    uint16_t top = bg;
+    for (int32_t j = dx * w / dw; j * dw < (dx + 1) * w; ++j) {  // texel j covers [j dw, (j + 1) dw) of [dx w, (dx + 1) w)
+        const int32_t wt = std::min((j + 1) * dw, (dx + 1) * w) - std::max(j * dw, dx * w);
+        m_vram[addr] = bg;
+        PlotPixel(Vram1x(), x, y, r, g, b, flip_x ? u0 - j : u0 + j, v, f);
+        const uint16_t p = m_vram[addr];
+        for (int i = 0; i < 3; ++i) sum[i] += ((p >> (5 * i)) & 0x1F) * wt;
+        if (wt > best) best = wt, top = p;
+    }
+    uint16_t pixel = top & 0x8000;
+    for (int i = 0; i < 3; ++i) pixel |= uint16_t((2 * sum[i] + w) / (2 * w)) << (5 * i);
+    m_vram[addr] = pixel;
 }
 
 // Texture lookup with texture window (psx-spx "GPU Texture Window", "GPU Texture Page/CLUT").

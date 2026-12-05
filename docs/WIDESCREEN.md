@@ -103,8 +103,7 @@ frames (2 s), so it cannot flicker. Each fallback is logged once:
 `[WIDESCREEN] frame N: 2D layer x A..B y C is neither centred nor screen-anchored; showing 4:3`. The
 frame that triggers it is still shown wide (the GTE had already projected it).
 
-Rectangles (sprites) are never 3D; a squeezed textured rectangle samples its texture by nearest
-neighbour. Lines and polylines use the same rules. Per primitive kind on disc 1:
+Rectangles (sprites) are never 3D. Lines and polylines use the same rules. Per primitive kind on disc 1:
 
 - **dialogue box frame and text**: the gouraud box fill, its border lines and the glyph rectangles come
   after a VRAM copy / glyph uploads, so they are HUD: centred, 4:3 proportions.
@@ -142,8 +141,38 @@ at f6700, f10500 and f17000:
 | editor's office, Mizuno | f16500-18000 | portrait and box centred, 4:3 |
 | first battles | f4700, f12600-13800 (battle script) | message box centred at 4:3; party and demon sprites keep their shape and place; the panorama wall stays full width |
 
-At 1x the squeezed text drops one pixel column in four, so glyphs look slightly rough; with
-`--resolution-scale 2` or more the squeeze happens on the scaled raster and should keep the detail (not checked).
+### Squeezed text: same width everywhere, no lost columns (fix/ws-text-jitter)
+
+Squeezing works on whole pixels (`Widescreen2D::SqueezeX`), and two things made text look wrong:
+
+- **Width by place (jitter).** Each edge was squeezed on its own, so a glyph's drawn width depended on
+  where it was: a 5-px glyph was 3 or 4 px, a 17-px one 12 or 13, and a piece across the squeeze centre
+  lost a pixel (truncation toward the centre). Text that moved changed shape from frame to frame.
+  Now X rounds down (no narrower piece across the centre), and textured HUD 2D (text, icons, portraits)
+  keeps its width: its leftmost vertex is squeezed and the others keep their offsets, scaled and
+  rounded, so a glyph is always drawn the same width with the same texel columns. Untextured 2D (box
+  fills, lines) and scene sprites still squeeze each vertex, so touching pieces leave no gap. The
+  command log records the choice (bit 16 of the squeeze entry), so interpolated pictures match.
+- **Lost columns at 1x.** A 12-px dialogue glyph drawn 9 px wide by nearest sampling lost 3 of its 12
+  texel columns: kanji strokes vanished (寂, 背, 無 in the shrine dialogue). At 1x a squeezed textured
+  rectangle now box-filters: each pixel draws every texel column it covers (as the hardware would:
+  transparent texels leave the background) and averages them by overlap (`Ps1Gpu::PlotSqueezed`).
+  Every stroke stays, a little softer. At 2x or more each texel already gets at least one fine pixel
+  (16:9 and 21:9), so the scaled raster and the GPU renderer keep nearest sampling. Textured polygons
+  (portraits, some icons) keep nearest sampling at 1x.
+
+Measured on squeezed textured HUD primitives (count drawn at a width other than the usual one for the
+same texture and source width), 16:9, live classification (the same in software and GPU renderers):
+
+| run | before | after |
+|---|---|---|
+| EP JP `disc1_new_game_to_field.txt`, f0-19700 (84 599 HUD primitives) | 21 | 2 (two 15-px quads, likely scene sprites anchored at x 160, which this count takes for HUD) |
+| IS JP corridor state, walking and turning, 1000 frames (19 089) | 4 315 (location label glyphs 5 px -> 3/4, 6 -> 4/5) | 236 (rotating quads: rotation changes their shape) |
+| same, `personarm_sdl --renderer gpu --resolution-scale 4 --interp 120` | 4 315 | 236 |
+| scene sprites, EP run (167 310) | 31 725 | 6 598 (rounding down: no piece across the anchor drawn narrower) |
+
+Without `--widescreen` the 394 frames of the EP run are byte-identical to the build before. With
+interpolation at 120 Hz (GPU 4x) the HUD label is pixel-identical between real and synthesized presents.
 
 **16:9.** 253 of 394 frames differ from 4:3, all from f6250 on; the 141 identical ones are the 2D/FMV
 part before f6181 plus black transitions (f9000-9100, f12100-12300, f16000-16100) and the main menu
@@ -179,8 +208,8 @@ precise positions.
    drawing environment (E3h-E5h) sent mid-frame would make the HUD after it count as background
    (stretched). Characters without a shadow fan (or whose fan is more than 16 px to the side) are
    anchored on their first piece: right shape, but a few px off their place if that piece is not
-   central. Two characters closer than 16 px are squeezed as one when they share a palette pair (identical NPCs) or the second one's shadow is drawn after its sprites. The squeezed text loses a pixel
-   column in four at 1x.
+   central. Two characters closer than 16 px are squeezed as one when they share a palette pair (identical NPCs) or the second one's shadow is drawn after its sprites. At 1x squeezed text is box-filtered: every stroke stays, a little
+   softer than at 4:3; squeezed textured polygons (portraits) still drop a texel column in four at 1x.
    **Overlay rule (fix/widescreen-2).** Untextured 2D drawn right after a screen-anchored layer, with
    no state command in between, is stretched with it: a HUD box drawn directly after a fade would be
    stretched too (not seen). A HUD element that slides in from the screen edge is stretched while it
