@@ -55,7 +55,7 @@ The chosen approach is an **interpreter-first native runtime**, with static reco
 3. ✅ **First boot.** Disc 1 runs from the intro FMVs to player control and matches a reference emulator trace (gate G1). Eternal Punishment phase complete in v0.3.0.
 4. ✅ **Static recompilation.** The main executable and each overlay are translated ahead of time, with the interpreter as fallback. Delivered in v0.2.0: the launcher prepares native code from your disc on first PLAY (TinyCC, cached), and it matches the interpreter.
 5. 🔲 **Replace library routines** (video playback, pad, memory card, CD, SPU, GPU) with hand-written native code. Not started: today the game's own Sony PsyQ library code runs (recompiled) against emulated hardware registers, which is exact but not free. Each routine is replaced only where it pays off (speed, input latency, loading, enhancements) and only once a check shows identical game behaviour. See ADR-005 in [docs/research/ARCHITECTURE_DECISIONS.md](docs/research/ARCHITECTURE_DECISIONS.md).
-6. 🟡 **Host layer.** Done: SDL3 window and input, host audio, the GPU renderer on SDL_gpu (D3D12 on Windows, Vulkan on Linux) in place of the planned OpenGL display, the launcher, and the first modern enhancements (internal resolution, frame interpolation, widescreen, save states, fast-forward, mods, gameplay options). Left: widescreen polish, the GPU renderer features that still fall back to software, and controller glyphs.
+6. 🟡 **Host layer.** Done: SDL3 window and input, host audio, the GPU renderer on SDL_gpu (D3D12 on Windows, Vulkan on Linux) in place of the planned OpenGL display, the launcher, and the first modern enhancements (internal resolution, frame interpolation, widescreen, save states, fast-forward, mods, gameplay options). Left: widescreen polish and controller glyphs (the GPU renderer no longer falls back to software; only 24bpp movies are presented at 1x).
 
 A JIT is not planned: the PS1 workload does not call for one.
 
@@ -84,7 +84,7 @@ A JIT is not planned: the PS1 workload does not call for one.
 | GTE (geometry engine) | ✅ All 22 commands, FLAG and UNR division (not yet checked against real-hardware results) |
 | GPU and VRAM | ✅ Software rasterizer: polygons, lines, sprites, textures with CLUT, semi-transparency, GPUREAD |
 | MDEC video and XA audio | ✅ Wired in; the game's FMVs decode with sound (timing values approximated) |
-| SPU audio | 🟡 Registers, ADPCM, pitch, ADSR and reverb on emulated time (44,100 Hz); CD/XA audio mixed in; music and sound effects play. The Gaussian interpolation table is still an approximation |
+| SPU audio | 🟡 Registers, ADPCM, pitch, ADSR and reverb on emulated time (44,100 Hz); CD/XA audio mixed in; music and sound effects play. Gaussian interpolation uses the exact hardware table (psx-spx) |
 | BIOS HLE | ✅ Kernel events, interrupt chain, patchable tables and file calls the game uses and memory card calls |
 | Interrupts, VBlank, root counters | ✅ Implemented (timing approximated) |
 | DMA, CD-ROM | ✅ Wired into the bus; the game reads FILEPOS and its first overlay through them (timing approximated) |

@@ -1,5 +1,6 @@
 // Synthetic SPU tests (no game data).
 #include "audio/spu_emulator.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -122,12 +123,16 @@ static void TestAdsr() {
 
 static void TestGaussAndMix() {
     const auto& g = SpuGaussTable();
-    for (int i = 0; i < 256; ++i) { // each phase sums to ~0x8000 (hardware: 0x7F7F..0x7F81)
+    // psx-spx values: first/last, the 0FFh/100h seam, peak at the end
+    CHECK(g[0] == -1 && g[15] == -1 && g[16] == 0 && g[0xFF] == 0x12C7 && g[0x100] == 0x1307 && g[511] == 0x59B3);
+    CHECK(*std::max_element(g.begin(), g.end()) == 0x59B3);
+    for (int i = 0; i < 256; ++i) { // each phase sums to 0x7F7F..0x7F81 on hardware (psx-spx)
         int sum = g[0xFF - i] + g[0x1FF - i] + g[0x100 + i] + g[i];
-        CHECK(sum >= 0x7F00 && sum <= 0x8100);
+        CHECK(sum >= 0x7F7F && sum <= 0x7F81);
+        // constant 30000 through the hardware formula (each tap >>15) stays within 0.5%
+        int c = ((g[0xFF - i] * 30000) >> 15) + ((g[0x1FF - i] * 30000) >> 15) + ((g[0x100 + i] * 30000) >> 15) + ((g[i] * 30000) >> 15);
+        CHECK(c >= 29850 && c <= 30000);
     }
-    // table is generated (shortcut), so the per-phase sum property above is the contract, not a checksum
-    CHECK(g[511] > g[256] && g[511] > 0x5000);
 
     { // DC input: constant samples mixed at full volume stay ~ constant (volume/ADSR/main = unity-ish)
         SpuEmulator s; uint8_t e[14]; for (auto& x : e) x = 0x44; // nibble 4, shift 12 filter 0 -> small; use shift 0

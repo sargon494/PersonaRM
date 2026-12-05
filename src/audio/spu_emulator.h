@@ -20,7 +20,7 @@ constexpr uint32_t SPU_SAMPLE_RATE = 44100;
 constexpr uint32_t SPU_REG_BASE    = 0x1F801C00; // registers 0x1F801C00..0x1F801DFF
 constexpr uint32_t SPU_CYCLES_PER_SAMPLE = 768;  // 33868800 Hz CPU clock / 44100 Hz
 
-// 512-entry interpolation kernel (see shortcut note in spu_emulator.cpp)
+// 512-entry hardware Gaussian interpolation table (psx-spx, exact)
 const std::array<int16_t, 512>& SpuGaussTable();
 
 enum class AdsrPhase : uint8_t { Off = 0, Attack, Decay, Sustain, Release };
