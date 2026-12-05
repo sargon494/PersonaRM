@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <utility>
 
@@ -63,6 +64,41 @@ void ContentRows(const std::vector<uint32_t>& rgba, int w, int h, int& top, int&
     if (t == h) return;
     while (!lit(b - 1)) --b;
     top = t, bottom = b;
+}
+
+std::string GlyphLayout(const std::string& setting, const std::string& pad_type) {
+    if (setting == "playstation" || setting == "xbox" || setting == "nintendo") return setting;
+    if (setting != "auto") return "";
+    auto starts = [&](const char* p) { return pad_type.rfind(p, 0) == 0; };
+    if (starts("xbox")) return "xbox";
+    if (pad_type == "ps3" || pad_type == "ps4" || pad_type == "ps5") return "playstation";
+    if (starts("switch") || starts("joycon")) return "nintendo";
+    return "";
+}
+
+std::string GlyphFile(const std::string& layout, const std::string& button) {
+    static const char* const kButtons[] = {"a", "b", "x", "y", "leftshoulder", "rightshoulder", "lefttrigger", "righttrigger", "start", "back"};
+    static const char* const kPs[] = {"playstation_button_color_cross", "playstation_button_color_circle", "playstation_button_color_square",
+                                      "playstation_button_color_triangle", "playstation_trigger_l1", "playstation_trigger_r1",
+                                      "playstation_trigger_l2", "playstation_trigger_r2", "playstation5_button_options", "playstation5_button_create"};
+    static const char* const kXbox[] = {"xbox_button_color_a", "xbox_button_color_b", "xbox_button_color_x", "xbox_button_color_y", "xbox_lb",
+                                        "xbox_rb", "xbox_lt", "xbox_rt", "xbox_button_menu", "xbox_button_view"};
+    static const char* const kSwitch[] = {"switch_button_b", "switch_button_a", "switch_button_y", "switch_button_x", "switch_button_l",
+                                          "switch_button_r", "switch_button_zl", "switch_button_zr", "switch_button_plus", "switch_button_minus"};
+    const char* const* t = layout == "playstation" ? kPs : layout == "xbox" ? kXbox : layout == "nintendo" ? kSwitch : nullptr;
+    for (size_t i = 0; t && i < std::size(kButtons); ++i)
+        if (button == kButtons[i]) return t[i];
+    return "";
+}
+
+void GlyphCover(float x, float y, float w, float h, float bx0, float by0, float bx1, float by1, float out[4]) {
+    const float s = std::max(w / std::max(bx1 - bx0, 0.01f), h / std::max(by1 - by0, 0.01f));
+    out[0] = x + w / 2 - s * (bx0 + bx1) / 2, out[1] = y + h / 2 - s * (by0 + by1) / 2, out[2] = out[3] = s;
+}
+
+std::string PadButtonFor(const std::map<std::string, std::vector<std::string>>& gamepad, const std::string& action) {
+    const auto it = gamepad.find(action);
+    return it == gamepad.end() || it->second.empty() ? "" : it->second.front();
 }
 
 bool ParseWidescreen(const std::string& s, int& aw, int& ah) {
@@ -195,6 +231,10 @@ bool ParseHostArgs(int argc, const char* const* argv, HostOptions& o) {
             else if (is("--fmv-fill")) {
                 if (std::strcmp(v, "off") && std::strcmp(v, "zoom") && std::strcmp(v, "stretch")) return false;
                 o.fmv_fill = v;
+            }
+            else if (is("--glyphs")) {
+                if (GlyphLayout(v, "ps4").empty() && std::strcmp(v, "off")) return false;
+                o.glyphs = v;
             }
             else if (is("--dump-dir")) o.dump_dir = v;
             else if (is("--texture-dump")) o.texture_dump = v;

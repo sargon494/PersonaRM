@@ -5,8 +5,8 @@ param([string]$Dir, [string]$Zip)
 $ErrorActionPreference = 'Stop'
 $expected = @(
     'PersonaRM.exe', 'launcher.exe', 'personarm_sdl.exe', 'SDL3.dll', 'personarm_native.exe', 'libtcc.dll',
-    'README.md', 'LICENSE', 'docs/LAUNCHER.md', 'docs/SETTINGS.md', 'docs/NATIVE_CODE.md',
-    'licenses/TinyCC-LICENSE.txt', 'licenses/TinyCC-SOURCE.txt') | Sort-Object
+    'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/LAUNCHER.md', 'docs/SETTINGS.md', 'docs/NATIVE_CODE.md',
+    'licenses/TinyCC-LICENSE.txt', 'licenses/TinyCC-SOURCE.txt', 'licenses/Kenney-Input-Prompts-License.txt') | Sort-Object
 if ($Zip) {
     $files = @(tar -t -f $Zip | Where-Object { $_ -and -not $_.EndsWith('/') } | ForEach-Object { $_ -replace '^\./', '' })
     if ($LASTEXITCODE) { throw "cannot list $Zip" }

@@ -1,6 +1,7 @@
 #include "rendering/ps1_gpu.h"
 #include "core/logger.h"
 #include "rendering/vram_texture_hook.h"
+#include "rendering/controller_glyphs.h"
 #include "rendering/widescreen_2d.h"
 #include <cmath>
 #include <cstring>
@@ -662,8 +663,20 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
         DrawTriangle(hi, hv[0], hv[1], hv[2], gouraud, f);
         if (quad) DrawTriangle(hi, hv[1], hv[2], hv[3], gouraud, f);
     }
+    // Controller glyphs: a textured quad drawn like a sprite (as tall as its texels; the battle L1 / R1 labels).
+    bool glyph = false;
+    if (m_glyphs && f.textured && quad) {
+        int32_t b[8] = {v[0].x, v[0].x, v[0].y, v[0].y, v[0].u, v[0].u, v[0].v, v[0].v};  // x, y, u, v: min, max
+        for (int i = 1; i < 4; ++i) {
+            const int32_t c[4] = {v[i].x, v[i].y, v[i].u, v[i].v};
+            for (int k = 0; k < 4; ++k) b[2 * k] = std::min(b[2 * k], c[k]), b[2 * k + 1] = std::max(b[2 * k + 1], c[k]);
+        }
+        glyph = b[3] - b[2] == b[7] - b[6];
+        if (glyph) m_glyphs->OnSprite(m_vram, m_texpage, f.clut, b[4], b[6], b[5] - b[4], b[7] - b[6], b[0], b[2], b[1] - b[0], b[3] - b[2]);
+    }
     DrawTriangle(Vram1x(), v[0], v[1], v[2], gouraud, f);
     if (quad) DrawTriangle(Vram1x(), v[1], v[2], v[3], gouraud, f);
+    if (glyph) m_glyphs->Drawn(m_vram);
 }
 
 void Ps1Gpu::UvLimits(const int32_t* x, const int32_t* y, const int32_t* u, const int32_t* v, int n, int32_t lim[4]) {
@@ -884,8 +897,10 @@ void Ps1Gpu::DrawRectangle(uint8_t cmd) {
             }
         }
     };
+    if (m_glyphs && f.textured) m_glyphs->OnSprite(m_vram, m_texpage, f.clut, u0, v0, w, h, o.x, o.y, dw, h);
     if (m_scale > 1) draw({m_vram_hi.data(), int32_t(m_scale)});
     draw(Vram1x());
+    if (m_glyphs && f.textured) m_glyphs->Drawn(m_vram);
 }
 
 // Widescreen 2D at 1x (emulator-side): a w-texel-wide rectangle drawn dw < w pixels wide. Nearest

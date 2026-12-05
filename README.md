@@ -30,7 +30,7 @@ PersonaRM follows a strict **Bring Your Own Copy (BYOC)** model:
 - **No game content is distributed.** The repository contains no game binaries, ROMs, or assets.
 - **You supply your own disc.** Provide an image (`.cue`/`.bin`, `.iso`, `.img`, or `.chd`) from a copy you own.
 - **Quality of life.** Save states (F5 save, F8 load, ten slots) and hold-to-fast-forward up to 16× are in the window build ([settings](docs/SETTINGS.md#save-states-and-fast-forward)). Every shortcut can be rebound in the launcher's Controls / Hotkeys section, including key combos such as Ctrl+S ([hotkeys](docs/SETTINGS.md#hotkeys)). On a gamepad, hold the hotkey button (Guide/PS by default, or touchpad/Select) with R1 to save, L1 to load, D-pad left/right to change slot, R2 to fast-forward, and a face button for each of the four gameplay tricks.
-- **Planned enhancements.** Widescreen is experimental (`--widescreen 16:9` or `21:9`). Controller glyphs for PlayStation, Xbox, and Nintendo layouts are planned.
+- **Planned enhancements.** Widescreen is experimental (`--widescreen 16:9` or `21:9`). The games' button icons are drawn as PlayStation, Xbox or Nintendo controller buttons (`input.glyphs`, [docs/CONTROLLER_GLYPHS.md](docs/CONTROLLER_GLYPHS.md)).
 
 New to the codebase? Start with the [Developer Guide](docs/DEVELOPER_GUIDE.md) and the [Architecture overview](ARCHITECTURE.md).
 
@@ -55,6 +55,7 @@ The chosen approach is an **interpreter-first native runtime**, with static reco
 3. ✅ **First boot.** Disc 1 runs from the intro FMVs to player control and matches a reference emulator trace (gate G1). Eternal Punishment phase complete in v0.3.0.
 4. ✅ **Static recompilation.** The main executable and each overlay are translated ahead of time, with the interpreter as fallback. Delivered in v0.2.0: the launcher prepares native code from your disc on first PLAY (TinyCC, cached), and it matches the interpreter.
 5. 🔲 **Replace library routines** (video playback, pad, memory card, CD, SPU, GPU) with hand-written native code. Not started: today the game's own Sony PsyQ library code runs (recompiled) against emulated hardware registers, which is exact but not free. Each routine is replaced only where it pays off (speed, input latency, loading, enhancements) and only once a check shows identical game behaviour. See ADR-005 in [docs/research/ARCHITECTURE_DECISIONS.md](docs/research/ARCHITECTURE_DECISIONS.md).
+6. 🟡 **Host layer.** Done: SDL3 window and input, host audio, the GPU renderer on SDL_gpu (D3D12 on Windows, Vulkan on Linux) in place of the planned OpenGL display, the launcher, and the first modern enhancements (internal resolution, frame interpolation, widescreen, save states, fast-forward, mods, gameplay options, controller glyphs). Left: widescreen polish and the GPU renderer features that still fall back to software.
 6. 🟡 **Host layer.** Done: SDL3 window and input, host audio, the GPU renderer on SDL_gpu (D3D12 on Windows, Vulkan on Linux) in place of the planned OpenGL display, the launcher, and the first modern enhancements (internal resolution, frame interpolation, widescreen, save states, fast-forward, mods, gameplay options). Left: widescreen polish and controller glyphs (the GPU renderer no longer falls back to software; only 24bpp movies are presented at 1x).
 
 A JIT is not planned: the PS1 workload does not call for one.
@@ -247,4 +248,4 @@ PersonaRM is an independent, unofficial project. It is not affiliated with, endo
 
 ## License
 
-PersonaRM is licensed under the **GNU General Public License v3.0 or later**. See [LICENSE](./LICENSE).
+PersonaRM is licensed under the **GNU General Public License v3.0 or later**. See [LICENSE](./LICENSE). Third-party works it ships (Kenney's Input Prompts, SDL3, TinyCC) are listed in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).

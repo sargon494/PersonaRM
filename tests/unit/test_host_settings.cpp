@@ -1,6 +1,7 @@
 // Host settings file: round trip keeping unknown keys, precedence, validation, per-game section,
 // atomic write, key remap, present rect. No SDL.
 #undef NDEBUG
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -228,6 +229,52 @@ int main() {
     CHECK(p.x == 0 && p.w == 1920 && p.h == 1080);
     p = PresentRect(1920, 1080, false, true, 240, 16, 9);  // 426x240 x4 = 1704x960
     CHECK(p.w == 1704 && p.h == 960);
+    // Controller glyphs (input.glyphs): setting, flag, layout by gamepad type, glyph by mapped button, placement.
+    CHECK(DefaultSettings().glyphs == "auto");
+    w.clear();
+    {
+        const Settings gx = ParseSettings(R"({"input":{"glyphs":"xbox"}})", &w);
+        CHECK(gx.glyphs == "xbox" && w.empty() && ParseSettings(DumpSettings(gx), &w).glyphs == "xbox");
+        CHECK(ParseSettings(R"({"input":{"glyphs":"sega"}})", &w).glyphs == "auto" && w.size() == 1);
+        w.clear();
+        const char* ok[] = {"p", "d.cue", "--glyphs", "nintendo"};
+        const char* off[] = {"p", "d.cue", "--glyphs", "off"};
+        const char* bad[] = {"p", "d.cue", "--glyphs", "dreamcast"};
+        HostOptions go;
+        CHECK(ParseHostArgs(4, ok, go) && ApplyCli(DefaultSettings(), go, "").glyphs == "nintendo");
+        go = HostOptions{};
+        CHECK(ParseHostArgs(4, off, go) && ApplyCli(gx, go, "").glyphs == "off");
+        go = HostOptions{};
+        CHECK(!ParseHostArgs(4, bad, go) && ApplyCli(gx, HostOptions{}, "").glyphs == "xbox");
+    }
+    CHECK(GlyphLayout("auto", "xbox360") == "xbox" && GlyphLayout("auto", "xboxone") == "xbox");
+    CHECK(GlyphLayout("auto", "ps3") == "playstation" && GlyphLayout("auto", "ps4") == "playstation" && GlyphLayout("auto", "ps5") == "playstation");
+    CHECK(GlyphLayout("auto", "switchpro") == "nintendo" && GlyphLayout("auto", "joyconpair") == "nintendo");
+    CHECK(GlyphLayout("auto", "").empty() && GlyphLayout("auto", "unknown").empty() && GlyphLayout("auto", "gamecube").empty());
+    CHECK(GlyphLayout("off", "ps5").empty() && GlyphLayout("xbox", "") == "xbox" && GlyphLayout("playstation", "xboxone") == "playstation");
+    // The glyph shows the host button mapped to the PS1 button: by default circle = east = Xbox B, Nintendo A.
+    const Settings gd = DefaultSettings();
+    CHECK(PadButtonFor(gd.gamepad, "circle") == "b" && PadButtonFor(gd.gamepad, "cross") == "a" && PadButtonFor(gd.gamepad, "l1") == "leftshoulder");
+    CHECK(GlyphFile("xbox", PadButtonFor(gd.gamepad, "circle")) == "xbox_button_color_b");
+    CHECK(GlyphFile("nintendo", PadButtonFor(gd.gamepad, "circle")) == "switch_button_a");
+    CHECK(GlyphFile("nintendo", PadButtonFor(gd.gamepad, "cross")) == "switch_button_b");
+    CHECK(GlyphFile("playstation", PadButtonFor(gd.gamepad, "triangle")) == "playstation_button_color_triangle");
+    CHECK(GlyphFile("xbox", PadButtonFor(gd.gamepad, "r1")) == "xbox_rb" && GlyphFile("nintendo", "lefttrigger") == "switch_button_zl");
+    {   // remapped: circle on the south button shows A on an Xbox pad
+        const Settings rm = ParseSettings(R"({"input":{"gamepad":{"circle":["a"],"cross":["b"]}}})", &w);
+        CHECK(GlyphFile("xbox", PadButtonFor(rm.gamepad, "circle")) == "xbox_button_color_a");
+        CHECK(GlyphFile("xbox", PadButtonFor(rm.gamepad, "cross")) == "xbox_button_color_b");
+        const Settings un = ParseSettings(R"({"input":{"gamepad":{"circle":[]}}})", &w);
+        CHECK(PadButtonFor(un.gamepad, "circle").empty() && GlyphFile("xbox", "").empty());
+    }
+    CHECK(GlyphFile("xbox", "leftstick").empty() && GlyphFile("", "a").empty());
+    {   // a 96/128 round glyph covers a 16x16 icon: 21.33 px square centred on it
+        float o[4];
+        GlyphCover(100, 50, 16, 16, 0.125f, 0.125f, 0.875f, 0.875f, o);
+        CHECK(std::fabs(o[2] - 64.f / 3) < 1e-3f && o[2] == o[3] && std::fabs(o[0] - (108 - 32.f / 3)) < 1e-3f);
+        GlyphCover(0, 0, 18, 10, 0.125f, 0.25f, 0.875f, 0.75f, o);  // a wide label: the glyph's box 18 wide, 12 high
+        CHECK(std::fabs(o[2] - 24) < 1e-3f && std::fabs(o[0] + 3) < 1e-3f && std::fabs(o[1] + 7) < 1e-3f);
+    }
     // Movies under video.fmv_fill: setting, flag, and the part of the 320x240 picture shown at 16:9 / 21:9.
     CHECK(DefaultSettings().video.fmv_fill == "off");
     w.clear();

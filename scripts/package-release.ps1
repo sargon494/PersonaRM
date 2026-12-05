@@ -19,7 +19,8 @@ Copy-Item $Launcher "$stage/launcher.exe"
 # personarm.exe (the developer harness) is not shipped: on Windows it is the same file name as PersonaRM.exe.
 foreach ($f in 'personarm_sdl.exe', 'SDL3.dll', 'personarm_native.exe', 'libtcc.dll') { Copy-Item (Join-Path $BinDir $f) $stage }
 foreach ($f in 'TinyCC-LICENSE.txt', 'TinyCC-SOURCE.txt') { Copy-Item (Join-Path $BinDir $f) "$stage/licenses" }
-Copy-Item README.md, LICENSE $stage
+Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md $stage
+Copy-Item third_party/kenney-input-prompts/License.txt "$stage/licenses/Kenney-Input-Prompts-License.txt"  # glyphs: embedded in personarm_sdl
 Copy-Item docs/LAUNCHER.md, docs/SETTINGS.md, docs/NATIVE_CODE.md "$stage/docs"
 & "$PSScriptRoot/check-release-files.ps1" -Dir $stage
 $zip = Join-Path $Out "PersonaRM-$Tag-windows-x64.zip"

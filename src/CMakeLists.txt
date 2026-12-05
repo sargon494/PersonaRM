@@ -87,6 +87,8 @@ set(RENDERING_SOURCES
     rendering/texture_override.h
     rendering/vram_texture_hook.cpp
     rendering/vram_texture_hook.h
+    rendering/controller_glyphs.cpp
+    rendering/controller_glyphs.h
     rendering/ps1_gpu.cpp
     rendering/ps1_gpu.h
     rendering/frame_interp.cpp
@@ -252,6 +254,18 @@ if(PRM_WITH_SDL3)
         rendering/gpu_renderer.h
     )
     target_link_libraries(personarm_sdl PRIVATE personarm_core personarm_recomp_modules SDL3::SDL3)
+
+    # Controller glyphs: the vendored Kenney PNGs (CC0) embedded as a generated header.
+    set(glyph_dir ${CMAKE_BINARY_DIR}/generated/controller_glyphs)
+    file(GLOB glyph_pngs CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/third_party/kenney-input-prompts/*.png)
+    add_custom_command(OUTPUT ${glyph_dir}/glyph_data.h
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${glyph_dir}
+        COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}/third_party/kenney-input-prompts -DOUT=${glyph_dir}/glyph_data.h
+                -P ${PROJECT_SOURCE_DIR}/cmake/embed_glyphs.cmake
+        DEPENDS ${glyph_pngs} ${PROJECT_SOURCE_DIR}/cmake/embed_glyphs.cmake
+        COMMENT "Controller glyphs: PNG -> header")
+    target_sources(personarm_sdl PRIVATE ${glyph_dir}/glyph_data.h)
+    target_include_directories(personarm_sdl PRIVATE ${glyph_dir})
 
     # GPU renderer on Vulkan: its HLSL compiled to SPIR-V at build time (Windows compiles it at run time for
     # D3D12). Without glslangValidator (apt: glslang-tools) --renderer gpu falls back to software here.

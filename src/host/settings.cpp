@@ -183,6 +183,7 @@ Settings ParseSettings(const std::string& text, std::vector<std::string>* w) {
     const JsonValue* input = Section(&*doc, "input");
     ParseBindings(Section(input, "keyboard"), "keyboard", s.keyboard, w);
     ParseBindings(Section(input, "gamepad"), "gamepad", s.gamepad, w);
+    GetEnum(input, "input", "glyphs", {"auto", "playstation", "xbox", "nintendo", "off"}, s.glyphs, w);
     if (const JsonValue* hk = Section(input, "hotkeys")) {
         for (const auto& [action, key] : hk->Members()) {
             std::string k; unsigned m;
@@ -272,6 +273,7 @@ std::string DumpSettings(const Settings& s) {
     padsec.Set("modifier", s.pad_modifier);
     for (const auto& [act, b] : s.pad_hotkeys) padsec.Set(act, b);
     in.Set("gamepad_hotkeys", padsec);
+    in.Set("glyphs", s.glyphs);
     doc.Set("input", in);
     JsonValue games = Sub(doc, "game");
     for (const auto& [serial, gs] : s.games) {
@@ -315,6 +317,7 @@ Settings ApplyCli(Settings s, const HostOptions& o, const std::string& serial) {
     if (!o.renderer.empty()) s.video.renderer = o.renderer;
     if (!o.widescreen.empty()) s.video.widescreen = o.widescreen;
     if (!o.fmv_fill.empty()) s.video.fmv_fill = o.fmv_fill;
+    if (!o.glyphs.empty()) s.glyphs = o.glyphs;
     if (o.pgxp) s.video.pgxp = true;
     if (o.volume >= 0) s.audio.master_volume = o.volume;
     if (o.mute) s.audio.mute = true;

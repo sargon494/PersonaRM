@@ -952,6 +952,10 @@ impl App {
                     }
                     hint(ui, "Steam or the Xbox Game Bar can swallow Guide: pick Touchpad or Select instead.");
                 });
+                grid_row(ui, "Button icons", |ui| {
+                    dirty |= combo(ui, "glyphs", &mut s.glyphs, &[("auto", "Auto (from the gamepad)"), ("playstation", "PlayStation"), ("xbox", "Xbox"), ("nintendo", "Nintendo"), ("off", "Original (PS1)")]);
+                    hint(ui, "The games' button icons drawn as your controller's buttons.");
+                });
             });
             ui.add_space(4.0);
             egui::Grid::new("hotkeys").num_columns(3).min_col_width(130.0).spacing([10.0, 7.0]).show(ui, |ui| {

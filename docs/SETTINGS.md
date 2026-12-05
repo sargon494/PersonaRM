@@ -43,7 +43,8 @@ can read and write the same file. Implementation: `src/host/settings.{h,cpp}`.
     "keyboard": { "cross": ["X"], "start": ["Return"], "select": ["Backspace", "Right Shift"] },
     "gamepad":  { "cross": ["a"], "l2": ["lefttrigger"] },
     "hotkeys":  { "save_state": "Ctrl+S", "encounter_rate": "F1", "quit": "Escape" },
-    "gamepad_hotkeys": { "modifier": "touchpad", "save_state": "rightshoulder" }
+    "gamepad_hotkeys": { "modifier": "touchpad", "save_state": "rightshoulder" },
+    "glyphs": "auto"
   },
   "game": {
     "SLPS-02192": {
@@ -114,6 +115,13 @@ and unknown key names log a warning and are ignored. Defaults: see `KeyboardMap(
 prefixed by `Ctrl+`, `Shift+`, `Alt+` or `Gui+`: `"Ctrl+S"`, `"Alt+Return"`): see [Hotkeys](#hotkeys).
 `gamepad_hotkeys` binds the same actions to a gamepad button held together with the **hotkey button**.
 Unknown actions, bad chords and unknown button names log a warning and keep the default.
+
+`glyphs` (CLI `--glyphs`, launcher Settings > Controls "Button icons"): the games' PS1 button icons (the
+triangle of the item menu, L1 / R1 of the battle Analyze screen) drawn as the buttons of your controller.
+`auto` (default) follows the first connected gamepad (Xbox, PlayStation or Switch pads; a keyboard, no gamepad
+or another kind keeps the original icons), `playstation`, `xbox`, `nintendo` force a layout, `off` keeps the
+original icons. Each icon shows the button mapped to that PS1 button in `gamepad`, so a remap moves the glyph
+too. See [docs/CONTROLLER_GLYPHS.md](CONTROLLER_GLYPHS.md).
 
 ### game
 

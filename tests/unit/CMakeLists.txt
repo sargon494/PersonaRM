@@ -238,6 +238,12 @@ target_compile_features(unit_test_texture_hook PRIVATE cxx_std_17)
 add_test(NAME unit_test_texture_hook COMMAND unit_test_texture_hook)
 set_tests_properties(unit_test_texture_hook PROPERTIES LABELS "unit" TIMEOUT 120)
 
+add_executable(unit_test_controller_glyphs test_controller_glyphs.cpp)
+target_link_libraries(unit_test_controller_glyphs PRIVATE personarm_core)
+target_compile_features(unit_test_controller_glyphs PRIVATE cxx_std_17)
+add_test(NAME unit_test_controller_glyphs COMMAND unit_test_controller_glyphs)
+set_tests_properties(unit_test_controller_glyphs PROPERTIES LABELS "unit" TIMEOUT 120)
+
 add_executable(unit_test_gameplay_patches test_gameplay_patches.cpp)
 target_link_libraries(unit_test_gameplay_patches PRIVATE personarm_core)
 target_compile_features(unit_test_gameplay_patches PRIVATE cxx_std_17)

@@ -2,6 +2,7 @@
 // Pure host logic for the SDL3 front end (no SDL / OS headers): unit-tested in tests/unit/test_host_logic.cpp.
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,25 @@ Rect FmvSourceRect(const std::string& fill, int tex_w, int tex_h, int aw, int ah
 /// Rows [top, bottom) of a w x h 0xAABBGGRR picture holding a pixel brighter than near-black (MDEC noise
 /// ignored); top == bottom when it is all black.
 void ContentRows(const std::vector<uint32_t>& rgba, int w, int h, int& top, int& bottom);
+
+/// input.glyphs (docs/CONTROLLER_GLYPHS.md): the controller whose glyphs replace the games' PS1 button icons.
+/// playstation / xbox / nintendo are kept; auto picks from `pad_type` (SDL_GetGamepadStringForType of the first
+/// gamepad, "" = none): xbox360 / xboxone -> xbox, ps3 / ps4 / ps5 -> playstation, switchpro / joycon* -> nintendo.
+/// "" = keep the original icons (off, no gamepad, a type without a known layout, anything else).
+std::string GlyphLayout(const std::string& setting, const std::string& pad_type);
+
+/// Glyph image (third_party/kenney-input-prompts/<name>.png) of host gamepad button `button` (SDL name: a, b, x,
+/// y, leftshoulder, lefttrigger, start, back...) on `layout`; "" = none (the original icon stays). SDL names face
+/// buttons by position (a = south), so on a Nintendo pad a is its B button.
+std::string GlyphFile(const std::string& layout, const std::string& button);
+
+/// Where to draw a square glyph image over an icon (x, y, w, h in window pixels): its opaque box (fractions
+/// bx0..bx1, by0..by1 of the image) centred on the icon and covering it, so no part of the old icon shows.
+void GlyphCover(float x, float y, float w, float h, float bx0, float by0, float bx1, float by1, float out[4]);
+
+/// The host gamepad button the player presses for PS1 button `action` (cross, circle...): its first
+/// input.gamepad binding, "" = unbound.
+std::string PadButtonFor(const std::map<std::string, std::vector<std::string>>& gamepad, const std::string& action);
 
 /// Widescreen aspect "W:H" (W:H at least 4:3, both 1..64) or "off" (= 4:3). False on anything else.
 bool ParseWidescreen(const std::string& s, int& aw, int& ah);
@@ -130,6 +150,7 @@ struct HostOptions {
     int battle_speed = 0;           // --battle-speed 1..3 (0 = the settings file decides)
     std::string widescreen;         // --widescreen off|16:9|21:9|W:H (empty = the settings file decides)
     std::string fmv_fill;           // --fmv-fill off|zoom|stretch (empty = the settings file decides)
+    std::string glyphs;             // --glyphs auto|playstation|xbox|nintendo|off (empty = the settings file decides)
     std::string memcard[2];         // --memcard1/2: raw .mcd per slot, empty = no card
     uint64_t max_frames = 0, dump_from = 0, dump_to = 0;
     int interp_hz = 0;
