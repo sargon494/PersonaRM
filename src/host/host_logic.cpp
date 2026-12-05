@@ -39,6 +39,31 @@ Rect PresentRect(int win_w, int win_h, bool stretch, bool integer, int tex_h, in
     return LetterboxAspect(win_w, win_h, aw, ah);
 }
 
+Rect FmvSourceRect(const std::string& fill, int tex_w, int tex_h, int aw, int ah, int top, int bottom) {
+    if (fill != "zoom" || aw <= 0 || ah <= 0) return {0, 0, tex_w, tex_h};
+    const int h = std::min(tex_h, (tex_h * 4 * ah + 3 * aw / 2) / (3 * aw));  // 4:3 rows that fill aw:ah, rounded
+    int y = (tex_h - h) / 2;
+    if (bottom > top && bottom - top <= h) y = std::clamp(y, std::max(0, bottom - h), std::min(top, tex_h - h));
+    return {0, y, tex_w, h};
+}
+
+void ContentRows(const std::vector<uint32_t>& rgba, int w, int h, int& top, int& bottom) {
+    top = bottom = 0;
+    if (w <= 0 || h <= 0 || rgba.size() < size_t(w) * h) return;
+    auto lit = [&](int row) {
+        for (int x = 0; x < w; ++x) {
+            const uint32_t p = rgba[size_t(row) * w + x];
+            if ((p & 0xFF) > 24 || (p >> 8 & 0xFF) > 24 || (p >> 16 & 0xFF) > 24) return true;
+        }
+        return false;
+    };
+    int t = 0, b = h;
+    while (t < h && !lit(t)) ++t;
+    if (t == h) return;
+    while (!lit(b - 1)) --b;
+    top = t, bottom = b;
+}
+
 bool ParseWidescreen(const std::string& s, int& aw, int& ah) {
     if (s == "off") { aw = 4, ah = 3; return true; }
     int w = 0, h = 0;
@@ -165,6 +190,10 @@ bool ParseHostArgs(int argc, const char* const* argv, HostOptions& o) {
                 int aw = 0, ah = 0;
                 if (!ParseWidescreen(v, aw, ah)) return false;
                 o.widescreen = v;
+            }
+            else if (is("--fmv-fill")) {
+                if (std::strcmp(v, "off") && std::strcmp(v, "zoom") && std::strcmp(v, "stretch")) return false;
+                o.fmv_fill = v;
             }
             else if (is("--dump-dir")) o.dump_dir = v;
             else if (is("--texture-dump")) o.texture_dump = v;

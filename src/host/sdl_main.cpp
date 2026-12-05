@@ -52,6 +52,8 @@ static void Usage() {
                          "                       (SDL_gpu: D3D12, Vulkan; docs/GPU_RENDERER.md); then --resolution-scale 1-9 or auto\n"
                          "  --widescreen A       off (default), 16:9, 21:9 or W:H: wider 3D view, shown at that aspect\n"
                          "                       (2D-only and FMV frames stay 4:3; docs/WIDESCREEN.md)\n"
+                         "  --fmv-fill F         movies with --widescreen (video.fmv_fill): off (default, 4:3 with side\n"
+                         "                       bars), zoom (fill the width, crop top and bottom) or stretch\n"
                          "  --pgxp               PGXP-style vertex precision (video.pgxp): sub-pixel 3D vertices and\n"
                          "                       perspective-correct textures; gpu renderer at 2x or more only (docs/PGXP.md)\n"
                          "  --dump-dir D --dump-from F --dump-to G   every presented picture of frames F..G as PNG\n"
@@ -350,6 +352,7 @@ int main(int argc, char** argv) {
     const char* window_shot = std::getenv("PRM_WINDOW_SHOT");
     const uint64_t window_shot_frame = std::getenv("PRM_WINDOW_SHOT_FRAME") ? std::strtoull(std::getenv("PRM_WINDOW_SHOT_FRAME"), nullptr, 10) : 0;
     bool window_shot_done = false;
+    int fmv_top = 0, fmv_bottom = 0;  // video.fmv_fill zoom: non-black rows of the movie since its last black picture
     std::string toast_text;  // host overlay (drawn after the picture is presented to the window target)
     uint64_t toast_until = 0;
     auto state_path = [&] {
@@ -749,12 +752,24 @@ int main(int argc, char** argv) {
 
             int win_w = 0, win_h = 0;
             SDL_GetRenderOutputSize(renderer, &win_w, &win_h);
-            const host::Rect r = host::PresentRect(win_w, win_h, cfg.video.aspect == "stretch", cfg.video.integer_scaling, int(h),
-                                                   wide_now ? win_aw : 4, wide_now ? win_ah : 3);
+            // video.fmv_fill: a movie (24bpp, the same test as wide_now) fills the widescreen box.
+            const bool fmv_fill = widescreen && d.is_24bit && cfg.video.fmv_fill != "off";
+            if (fmv_fill && cfg.video.fmv_fill == "zoom") {  // zoom keeps the non-black rows seen since the last black picture
+                int ct = 0, cb = 0;
+                host::ContentRows(rgba, int(w), int(h), ct, cb);
+                if (ct == cb) fmv_top = fmv_bottom = 0;  // all black: the next shot starts over
+                else if (fmv_top == fmv_bottom) fmv_top = ct, fmv_bottom = cb;
+                else fmv_top = std::min(fmv_top, ct), fmv_bottom = std::max(fmv_bottom, cb);  // only grows: no jitter
+            } else fmv_top = fmv_bottom = 0;
+            const host::Rect sr = host::FmvSourceRect(fmv_fill ? cfg.video.fmv_fill : "off", int(w), int(h), win_aw, win_ah,
+                                                      fmv_top, fmv_bottom);
+            const host::Rect r = host::PresentRect(win_w, win_h, cfg.video.aspect == "stretch", cfg.video.integer_scaling, sr.h,
+                                                   wide_now || fmv_fill ? win_aw : 4, wide_now || fmv_fill ? win_ah : 3);
             const SDL_FRect dst{float(r.x), float(r.y), float(r.w), float(r.h)};
+            const SDL_FRect crop{float(sr.x), float(sr.y), float(sr.w), float(sr.h)};
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
             SDL_RenderClear(renderer);
-            SDL_RenderTexture(renderer, shown, nullptr, &dst);
+            SDL_RenderTexture(renderer, shown, fmv_fill ? &crop : nullptr, &dst);
             const bool last = s == sub - 1 && !screenshot.empty() && (quit || (max_frames && frame >= max_frames));
             if (last) {
                 if (SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr)) {

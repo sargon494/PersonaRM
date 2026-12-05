@@ -24,6 +24,17 @@ std::vector<double> PresentPhases(int hz, uint64_t frame);
 /// box is the largest whole multiple of (tex_h*aw/ah) x tex_h that fits (else the plain fit).
 Rect PresentRect(int win_w, int win_h, bool stretch, bool integer, int tex_h, int aw = 4, int ah = 3);
 
+/// Movie (24bpp) picture of tex_w x tex_h, shown at 4:3, in an aw:ah widescreen box under video.fmv_fill: the
+/// texture area to draw. "zoom" = the rows that fill aw:ah at the movie's own aspect, centred (top and bottom
+/// cropped equally) unless the non-black rows [top, bottom) fit in them: then the least shift from centre that
+/// keeps them all (a letterboxed movie loses only its black bands, a subtitle near the bottom stays);
+/// "off" / "stretch" = the whole picture.
+Rect FmvSourceRect(const std::string& fill, int tex_w, int tex_h, int aw, int ah, int top = 0, int bottom = 0);
+
+/// Rows [top, bottom) of a w x h 0xAABBGGRR picture holding a pixel brighter than near-black (MDEC noise
+/// ignored); top == bottom when it is all black.
+void ContentRows(const std::vector<uint32_t>& rgba, int w, int h, int& top, int& bottom);
+
 /// Widescreen aspect "W:H" (W:H at least 4:3, both 1..64) or "off" (= 4:3). False on anything else.
 bool ParseWidescreen(const std::string& s, int& aw, int& ah);
 
@@ -92,6 +103,7 @@ struct HostOptions {
     std::string encounters;         // --encounters normal|reduced|none (empty = the settings file decides)
     int battle_speed = 0;           // --battle-speed 1..3 (0 = the settings file decides)
     std::string widescreen;         // --widescreen off|16:9|21:9|W:H (empty = the settings file decides)
+    std::string fmv_fill;           // --fmv-fill off|zoom|stretch (empty = the settings file decides)
     std::string memcard[2];         // --memcard1/2: raw .mcd per slot, empty = no card
     uint64_t max_frames = 0, dump_from = 0, dump_to = 0;
     int interp_hz = 0;

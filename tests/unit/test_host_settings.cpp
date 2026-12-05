@@ -219,6 +219,48 @@ int main() {
     CHECK(p.x == 0 && p.w == 1920 && p.h == 1080);
     p = PresentRect(1920, 1080, false, true, 240, 16, 9);  // 426x240 x4 = 1704x960
     CHECK(p.w == 1704 && p.h == 960);
+    // Movies under video.fmv_fill: setting, flag, and the part of the 320x240 picture shown at 16:9 / 21:9.
+    CHECK(DefaultSettings().video.fmv_fill == "off");
+    w.clear();
+    const Settings fz = ParseSettings(R"({"video":{"fmv_fill":"zoom"}})", &w);
+    CHECK(fz.video.fmv_fill == "zoom" && w.empty() && ParseSettings(DumpSettings(fz), &w).video.fmv_fill == "zoom");
+    CHECK(ParseSettings(R"({"video":{"fmv_fill":"crop"}})", &w).video.fmv_fill == "off" && w.size() == 1);
+    w.clear();
+    {
+        const char* ok[] = {"p", "d.cue", "--fmv-fill", "stretch"};
+        const char* bad[] = {"p", "d.cue", "--fmv-fill", "fill"};
+        HostOptions fo;
+        CHECK(ParseHostArgs(4, ok, fo) && fo.fmv_fill == "stretch" && ApplyCli(DefaultSettings(), fo, "").video.fmv_fill == "stretch");
+        CHECK(!ParseHostArgs(4, bad, fo) && ApplyCli(fz, HostOptions{}, "").video.fmv_fill == "zoom");
+    }
+    Rect fr = FmvSourceRect("off", 320, 240, 16, 9);
+    CHECK(fr.x == 0 && fr.y == 0 && fr.w == 320 && fr.h == 240);
+    fr = FmvSourceRect("stretch", 320, 240, 16, 9);
+    CHECK(fr.y == 0 && fr.h == 240);
+    fr = FmvSourceRect("zoom", 320, 240, 16, 9);  // 3/4 of the rows, 30 cut at the top and the bottom
+    CHECK(fr.x == 0 && fr.y == 30 && fr.w == 320 && fr.h == 180);
+    fr = FmvSourceRect("zoom", 320, 240, 21, 9);  // 240 * 36 / 63 = 137.1
+    CHECK(fr.y == 51 && fr.h == 137);
+    CHECK(FmvSourceRect("zoom", 320, 240, 4, 3).h == 240);
+    CHECK(FmvSourceRect("zoom", 320, 240, 16, 9, 8, 232).y == 30);     // full-frame movie: centred
+    CHECK(FmvSourceRect("zoom", 320, 240, 16, 9, 58, 182).y == 30);    // letterboxed inside the centre: centred
+    CHECK(FmvSourceRect("zoom", 320, 240, 16, 9, 94, 225).y == 45);    // subtitle low in the frame: least shift keeps it
+    CHECK(FmvSourceRect("zoom", 320, 240, 16, 9, 198, 240).y == 60);   // clamped to the picture
+    CHECK(FmvSourceRect("zoom", 320, 240, 16, 9, 0, 40).y == 0);
+    // Integer scaling of a zoomed movie: whole multiples of the 180 shown rows (320x180 x6 = 1920x1080).
+    p = PresentRect(1920, 1080, false, true, 180, 16, 9);
+    CHECK(p.w == 1920 && p.h == 1080);
+    {
+        std::vector<uint32_t> pic(4 * 6, 0xFF000000u);
+        int t = -1, b = -1;
+        ContentRows(pic, 4, 6, t, b);
+        CHECK(t == b);
+        pic[1 * 4 + 2] = 0xFF101010u;  // MDEC noise in a black band: ignored
+        pic[2 * 4 + 1] = 0xFF0000FFu;
+        pic[4 * 4 + 3] = 0xFF00FF00u;
+        ContentRows(pic, 4, 6, t, b);
+        CHECK(t == 2 && b == 5);
+    }
     // Hotkeys: cycling (unset = default), defaults F1..F4, rebinding round trip, bad entries warn.
     GameSettings cg;
     CHECK(CycleGameOption(cg, Hotkey::EncounterRate) == "reduced" && CycleGameOption(cg, Hotkey::EncounterRate) == "none" &&
