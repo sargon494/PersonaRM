@@ -15,10 +15,36 @@ Rect Letterbox4x3(int win_w, int win_h);
 /// Largest aw:ah rectangle centred in the window.
 Rect LetterboxAspect(int win_w, int win_h, int aw, int ah);
 
-/// Present schedule: at `hz` pictures/s (30, 60, 90, 120...) present i shows game time i*60/hz frames. Returns the
-/// phases in [0,1) of the pictures shown during emulated frame `frame` (time = frame + phase): 30 -> {0} on even
-/// frames, {} on odd ones (skipped); 60 -> {0}; 90 -> {0, 2/3} then {1/3}; 120 -> {0, 1/2}.
-std::vector<double> PresentPhases(int hz, uint64_t frame);
+/// Present schedule: at `hz` pictures/s (30, 60, 90, 120, or a display's 143.96...) present i shows game time
+/// i*60/hz frames. Returns the phases in [0,1) of the pictures shown during emulated frame `frame` (time = frame +
+/// phase): 30 -> {0} on even frames, {} on odd ones (skipped); 60 -> {0}; 90 -> {0, 2/3} then {1/3}; 120 -> {0, 1/2};
+/// 144 -> 2 or 3 per frame, 0.4 frame apart.
+std::vector<double> PresentPhases(double hz, uint64_t frame);
+
+/// fps_target / --interp "display": present at the refresh rate of the window's display, interpolated.
+constexpr int kFpsDisplay = -1;
+
+/// Vsync pacing (video.vsync with a present rate equal to the display's). With vsync the display takes one queued
+/// picture per vblank, so the k-th picture is shown one refresh period after the one before it: each picture shows
+/// the game time of its own vblank (no present timestamps needed: SDL_RenderPresent of the GPU renderer returns
+/// at once on D3D12). Pictures are presented kLead periods ahead, so the swap queue holds pictures and absorbs an
+/// emulated frame that takes longer than a period. Game time is the wall clock (frames are emulated when a picture's
+/// vblank passes them), so the game speed never depends on the presents.
+class VsyncPacer {
+public:
+    void SetRefresh(double hz) { period_ = 1e9 / (hz > 0 ? hz : 60); }
+    /// Phase in [0,1) of the frame that started at `frame_start` (ns, game clock) to show in the next picture, or
+    /// -1 when that picture's vblank is past this frame: `frame_start` then moves to the next frame (emulate it
+    /// first). More than 6 frames behind (a stall): the debt is dropped, `frame_start` = that vblank, phase 0.
+    double Phase(uint64_t now, uint64_t& frame_start, uint64_t slot_ns);
+    /// ns to sleep before presenting the picture of the last Phase(): until kLead periods before its vblank.
+    uint64_t Wait(uint64_t now) const;
+    void Presented() { shown_ = next_; }
+private:
+    static constexpr double kLead = 2;
+    double period_ = 1e9 / 60;
+    double shown_ = 0, next_ = 0;  // the vblank (ns) of the last presented picture, of the one being made
+};
 
 /// Where the picture goes: whole window if `stretch`, else the aw:ah box (default 4:3); with `integer` the
 /// box is the largest whole multiple of (tex_h*aw/ah) x tex_h that fits (else the plain fit).

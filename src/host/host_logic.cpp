@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -172,7 +173,7 @@ bool ParseHostArgs(int argc, const char* const* argv, HostOptions& o) {
             else if (is("--input-script")) o.input_script = v;
             else if (is("--record-input")) o.record_input = v;
             else if (is("--load-state")) { o.load_slot = std::atoi(v); if (o.load_slot < 0 || o.load_slot > 9) return false; }
-            else if (is("--interp")) o.interp_hz = std::atoi(v), o.interp_given = true;
+            else if (is("--interp")) o.interp_hz = std::strcmp(v, "display") ? std::atoi(v) : kFpsDisplay, o.interp_given = true;
             else if (is("--settings")) o.settings_path = v;
             else if (is("--window-mode")) {
                 if (std::strcmp(v, "windowed") && std::strcmp(v, "fullscreen") && std::strcmp(v, "borderless")) return false;
@@ -215,7 +216,7 @@ bool ParseHostArgs(int argc, const char* const* argv, HostOptions& o) {
             else return false;
         }
     }
-    return !o.disc.empty() && (o.interp_hz == 0 || o.interp_hz == 30 || (o.interp_hz > 0 && o.interp_hz % 60 == 0) || o.interp_hz == 90) && o.recomp_quantum > 0 &&
+    return !o.disc.empty() && (o.interp_hz == 0 || o.interp_hz == kFpsDisplay || o.interp_hz == 30 || (o.interp_hz > 0 && o.interp_hz % 60 == 0) || o.interp_hz == 90) && o.recomp_quantum > 0 &&
            o.resolution_scale >= (o.renderer == "software" ? 1u : 0u) && o.resolution_scale <= (o.renderer == "software" ? 4u : 9u) &&
            !(o.renderer == "software" && o.interp_hz > 60 && o.resolution_scale != 1);
 }
@@ -225,12 +226,30 @@ int FrameSpeed(bool fast_forward, int ff_max, bool in_battle, int battle_speed) 
     return in_battle ? std::clamp(battle_speed, 1, 3) : 1;
 }
 
-std::vector<double> PresentPhases(int hz, uint64_t frame) {
+std::vector<double> PresentPhases(double hz, uint64_t frame) {
     std::vector<double> out;
-    const uint64_t h = uint64_t(hz > 0 ? hz : 60);
-    for (uint64_t i = (frame * h + 59) / 60; i < ((frame + 1) * h + 59) / 60; ++i)
-        out.push_back(double(i * 60 - frame * h) / double(h));
+    const double h = hz > 0 ? hz : 60;
+    // Present i is due at frame i*60/h; frame f+1's first present uses the same expression as frame f's end, so
+    // none is lost or repeated. Whole rates give the exact values of the integer schedule.
+    const auto first = [h](uint64_t f) { return uint64_t(std::ceil(double(f) * h / 60)); };
+    for (uint64_t i = first(frame); i < first(frame + 1); ++i)
+        out.push_back(std::clamp((double(i * 60) - double(frame) * h) / h, 0.0, std::nextafter(1.0, 0.0)));
     return out;
+}
+
+double VsyncPacer::Phase(uint64_t now, uint64_t& frame_start, uint64_t slot_ns) {
+    // One vblank after the last picture, but not before now (the queue ran dry) nor more than kLead + 1 periods
+    // ahead (presents blocked longer than the timer: the display runs slower than its reported rate).
+    next_ = std::clamp(shown_ + period_, double(now), double(now) + (kLead + 1) * period_);
+    const double ph = (next_ - double(frame_start)) / double(slot_ns);
+    if (ph > 7) { frame_start = uint64_t(next_); return 0; }
+    if (ph >= 1) { frame_start += slot_ns; return -1; }
+    return std::max(ph, 0.0);  // ahead of the clock (fast-forward's skipped frames): this frame's start
+}
+
+uint64_t VsyncPacer::Wait(uint64_t now) const {
+    const double w = next_ - kLead * period_ - double(now);
+    return w > 0 ? uint64_t(w) : 0;
 }
 
 namespace {

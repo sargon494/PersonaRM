@@ -156,7 +156,9 @@ Settings ParseSettings(const std::string& text, std::vector<std::string>* w) {
     if (const JsonValue* rs = video ? video->Find("resolution_scale") : nullptr; rs && rs->IsString() && rs->AsString() == "auto")
         s.video.resolution_scale = 0;
     else GetInt(video, "video", "resolution_scale", 1, 9, s.video.resolution_scale, w);
-    GetInt(video, "video", "fps_target", 30, 120, s.video.fps_target, w);
+    if (const JsonValue* ft = video ? video->Find("fps_target") : nullptr; ft && ft->IsString() && ft->AsString() == "display")
+        s.video.fps_target = kFpsDisplay;
+    else GetInt(video, "video", "fps_target", 30, 120, s.video.fps_target, w);
     GetInt(video, "video", "fast_forward_max", 2, 16, s.video.fast_forward_max, w);
     GetString(video, "video", "widescreen", s.video.widescreen, w);
     GetEnum(video, "video", "fmv_fill", {"off", "zoom", "stretch"}, s.video.fmv_fill, w);
@@ -165,8 +167,9 @@ Settings ParseSettings(const std::string& text, std::vector<std::string>* w) {
         Warn(w, "video.widescreen: expected off or W:H at least 4:3 (16:9, 21:9), using off");
         s.video.widescreen = "off";
     }
-    if (s.video.fps_target != 30 && s.video.fps_target != 60 && s.video.fps_target != 90 && s.video.fps_target != 120) {
-        Warn(w, "video.fps_target: expected 30, 60, 90 or 120, using 60");
+    if (s.video.fps_target != 30 && s.video.fps_target != 60 && s.video.fps_target != 90 && s.video.fps_target != 120 &&
+        s.video.fps_target != kFpsDisplay) {
+        Warn(w, "video.fps_target: expected 30, 60, 90, 120 or \"display\", using 60");
         s.video.fps_target = 60;
     }
     const JsonValue* audio = Section(&*doc, "audio");
@@ -237,7 +240,8 @@ std::string DumpSettings(const Settings& s) {
     v.Set("show_status_icons", s.video.show_status_icons);
     v.Set("aspect", s.video.aspect);
     v.Set("vsync", s.video.vsync);
-    v.Set("fps_target", s.video.fps_target);
+    if (s.video.fps_target == kFpsDisplay) v.Set("fps_target", "display");
+    else v.Set("fps_target", s.video.fps_target);
     v.Set("renderer", s.video.renderer);
     if (s.video.resolution_scale) v.Set("resolution_scale", s.video.resolution_scale);
     else v.Set("resolution_scale", "auto");

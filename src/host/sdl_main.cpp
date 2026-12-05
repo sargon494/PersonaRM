@@ -45,7 +45,8 @@ static void Usage() {
                          "  --interp HZ          present HZ pictures/s (= video.fps_target): 90 or a multiple of 60\n"
                          "                       (120) synthesize the pictures between the game's frames (display only,\n"
                          "                       one game frame late; 90 = 3 presents per 2 game frames); 30 presents\n"
-                         "                       every other frame (game and audio stay at 60 Hz); 0 = 60\n"
+                         "                       every other frame (game and audio stay at 60 Hz); 0 = 60; display =\n"
+                         "                       the monitor's refresh rate (144, 59.94...), with video.vsync on vblanks\n"
                          "  --resolution-scale N internal resolution N x 320x240 (1-4, default 1 = native; gpu 1-9\n"
                          "                       or auto); display only, the game still sees the native VRAM\n"
                          "  --renderer R         software (default) or gpu (video.renderer): draw the scaled picture on the host GPU\n"
@@ -114,7 +115,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "[settings] video.resolution_scale %d needs the gpu renderer (software: 1-4)\n", scale);
         scale = std::clamp(scale, 1, 4);
     }
-    const int present_hz = host::PresentHz(cfg.video);  // 30, 60, 90, 120...
+    const bool display_rate = cfg.video.fps_target == host::kFpsDisplay;  // present at the window's display rate
+    double present_hz = host::PresentHz(cfg.video);  // 30, 60, 90, 120... (display_rate: set below)
     std::array<MemoryCard, 2> cards;
     std::vector<Engine::PadPress> presses;
     if (!input_script.empty()) {
@@ -155,9 +157,28 @@ int main(int argc, char** argv) {
         SDL_Quit();
         return EXIT_FAILURE;
     }
-    // Vsync would throttle a 120 Hz --interp to the display rate (game at half speed) and defeats --unthrottled.
-    const bool vsync = cfg.video.vsync && !interp_hz && !unthrottled;
-    if (!SDL_SetRenderVSync(renderer, vsync ? 1 : 0)) std::fprintf(stderr, "vsync: %s\n", SDL_GetError());
+    // Vsync with interpolation only when the present rate is the display's (vsync_paced: one picture per vblank,
+    // the game clock stays the wall clock); else it would throttle a 120 Hz --interp to a 60 Hz display (game at
+    // half speed). It defeats --unthrottled.
+    bool vsync = false, vsync_paced = false;
+    double refresh = 60;  // the window's display, Hz
+    host::VsyncPacer pacer;
+    auto update_display = [&] {  // at start and when the window moves to another display or its mode changes
+        const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+        const double r = !dm ? 0 : dm->refresh_rate_numerator > 0 && dm->refresh_rate_denominator > 0
+                                       ? double(dm->refresh_rate_numerator) / dm->refresh_rate_denominator : dm->refresh_rate;
+        refresh = r > 0 ? r : 60;  // unknown: assume 60
+        if (display_rate) present_hz = refresh;
+        pacer.SetRefresh(refresh);
+        vsync_paced = cfg.video.vsync && interp_hz && !unthrottled && std::abs(present_hz - refresh) <= 1;
+        vsync = vsync_paced || (cfg.video.vsync && !interp_hz && !unthrottled);
+        if (!SDL_SetRenderVSync(renderer, vsync ? 1 : 0)) std::fprintf(stderr, "vsync: %s\n", SDL_GetError());
+        if (interp_hz)
+            std::printf("[video] display %.3f Hz, presenting %.3f/s, vsync %s\n", refresh, present_hz,
+                        vsync_paced ? "on (paced to vblanks)"
+                        : cfg.video.vsync && !unthrottled ? "off (fps_target is not the display rate; \"display\" is)" : "off");
+    };
+    update_display();
     std::string window_mode = hidden ? "windowed" : cfg.video.window_mode;
     auto apply_mode = [&](const std::string& m) {
         if (m == "fullscreen") {  // exclusive at the desktop resolution
@@ -336,7 +357,7 @@ int main(int argc, char** argv) {
     uint64_t run_ns = 0, interp_ns = 0, interp_frames = 0, last_hash = 0, gpu_ns = 0, wall_t0 = SDL_GetTicksNS();
     uint32_t gpu_draws = 0;  // most draw calls in one picture this second
     uint64_t last_present_ns = 0;
-    uint32_t presents = 0;
+    uint32_t presents = 0, missed = 0;  // missed: display-rate modes, gaps over 1.5 refresh periods
     double gap_min = 1e9, gap_max = 0, gap_sum = 0, gap_sq = 0;  // --stats: wall time between presents (ms)
     uint32_t flips = 0, changes = 0, pairs = 0, pairs_ok = 0, last_start = ~0u;
 
@@ -546,6 +567,9 @@ int main(int argc, char** argv) {
                 paused = false;
                 set_gain(false);
                 next = SDL_GetTicksNS();
+            } else if (ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || ev.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
+                update_display();
+                next = SDL_GetTicksNS();  // the pacing clock starts over
             } else if (ev.type == SDL_EVENT_GAMEPAD_ADDED) {
                 if (SDL_Gamepad* g = SDL_OpenGamepad(ev.gdevice.which)) gamepads.push_back(g);
             } else if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
@@ -602,6 +626,7 @@ int main(int argc, char** argv) {
         const uint64_t slot_ns = frame_ns / uint64_t(speed);  // wall time per emulated frame
         auto pace = [&](uint64_t ns) {
             if (unthrottled) return;
+            if (vsync_paced) { next += ns; return; }  // the pacer times the presents; `next` = the next frame's start
             const uint64_t now = SDL_GetTicksNS();  // wait for this slot's deadline, then book the next one
             if (now < next) SDL_DelayPrecise(next - now);
             else if (now - next > 6 * frame_ns) next = now;  // too far behind: drop the debt instead of racing
@@ -660,10 +685,11 @@ int main(int argc, char** argv) {
                     const double mean = gap_sum / presents;
                     std::printf(" presents/s=%u gap_ms=%.2f/%.2f/%.2f sd=%.2f", presents + 1, gap_min, mean, gap_max,
                                 std::sqrt(std::max(0.0, gap_sq / presents - mean * mean)));
+                    if (display_rate || vsync_paced) std::printf(" refresh=%.3f missed=%u", refresh, missed);
                 }
                 std::printf("\n");
                 std::fflush(stdout);
-                presents = 0, gap_min = 1e9, gap_max = gap_sum = gap_sq = 0;
+                presents = missed = 0, gap_min = 1e9, gap_max = gap_sum = gap_sq = 0;
                 flips = changes = pairs_ok = pairs = 0, run_ns = 0, gpu_ns = 0, gpu_draws = 0;
             }
         }
@@ -673,12 +699,18 @@ int main(int argc, char** argv) {
             pace(slot_ns);
             continue;
         }
-        std::vector<double> phases = host::PresentPhases(present_hz, frame);  // fps_target 30: {} on skipped frames
+        std::vector<double> phases;  // fps_target 30: {} on skipped frames
+        if (!vsync_paced) phases = host::PresentPhases(present_hz, frame);
+        else if (const double p = pacer.Phase(SDL_GetTicksNS(), next, slot_ns); p >= 0) phases = {p};
+        else if (!(max_frames && frame >= max_frames)) {  // no vblank falls in this frame: emulate the next one at once
+            if (use_gpu) gpu_renderer.Present(gpu.GetDisplayArea(), false, nullptr, GpuRenderer::kLive);  // flush its work
+            continue;
+        }
         // 30 skips the picture (and its conversion); the GPU renderer must flush its recorded work every frame, and
         // the last frame is always shown for --screenshot.
         if (phases.empty() && (use_gpu || (max_frames && frame >= max_frames && !screenshot.empty()))) phases = {0.0};
         if (phases.empty()) { pace(slot_ns); continue; }
-        const int sub = int(phases.size());
+        int sub = int(phases.size());
         for (int s = 0; s < sub; ++s) {
             const std::vector<uint16_t>* vram = &gpu.GetVram();
             GpuDisplayArea d = gpu.GetDisplayArea();
@@ -815,17 +847,25 @@ int main(int argc, char** argv) {
                         window_shot_done = SDL_SaveBMP(shot, window_shot), SDL_DestroySurface(shot);
                     }
             }
-            pace(slot_ns * 60 / uint64_t(present_hz > 60 ? present_hz : 60));  // before the present: even spacing at 90
+            if (!vsync_paced)  // before the present: even spacing at 90 (whole rates: = the integer division)
+                pace(uint64_t(double(slot_ns * 60) / std::max(present_hz, 60.0)));
+            else if (const uint64_t wait = pacer.Wait(SDL_GetTicksNS())) SDL_DelayPrecise(wait);  // 2 vblanks ahead
             if (stats) {
                 const uint64_t tp = SDL_GetTicksNS();
                 if (last_present_ns) {
                     const double g = double(tp - last_present_ns) / 1e6;
                     gap_min = std::min(gap_min, g), gap_max = std::max(gap_max, g), gap_sum += g, gap_sq += g * g;
+                    missed += g > 1500.0 / refresh;
                     ++presents;
                 }
                 last_present_ns = tp;
             }
             SDL_RenderPresent(renderer);
+            if (vsync_paced) {  // the next vblank may still show this frame: one more picture of it
+                pacer.Presented();
+                if (s == sub - 1 && !(max_frames && frame >= max_frames))
+                    if (const double p = pacer.Phase(SDL_GetTicksNS(), next, slot_ns); p >= 0) phases.push_back(p), ++sub;
+            }
         }
     }
 

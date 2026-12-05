@@ -652,7 +652,7 @@ fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> boo
                     dirty |= ui.selectable_value(&mut c.resolution, n, l).changed();
                 }
             });
-            hint(ui, if s.fps > 60 { "Not used above 60 FPS (frame interpolation)." } else if gpu { "Multiplies the PS1 resolution; higher is sharper and heavier." } else { "Multiplies the PS1 resolution. Software stops at 4x; GPU goes higher." });
+            hint(ui, if s.interpolates() { "Not used above 60 FPS (frame interpolation)." } else if gpu { "Multiplies the PS1 resolution; higher is sharper and heavier." } else { "Multiplies the PS1 resolution. Software stops at 4x; GPU goes higher." });
         });
         grid_row(ui, "Precise 3D", |ui| {
             dirty |= ui.checkbox(&mut s.pgxp, "PGXP").changed();
@@ -663,8 +663,9 @@ fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> boo
                 for f in [30, 60, 90, 120] {
                     dirty |= ui.selectable_value(&mut s.fps, f, format!("{f}")).changed();
                 }
+                dirty |= ui.selectable_value(&mut s.fps, FPS_DISPLAY, "Display (match monitor)").changed();
             });
-            hint(ui, if matches!(s.fps, 30 | 90) { "30 and 90 currently run at 60. 90/120 interpolate between frames: experimental." } else { "90/120 interpolate between frames: experimental, may show glitches." });
+            hint(ui, if s.fps == FPS_DISPLAY { "Your monitor's refresh rate (144 Hz...), interpolated: experimental." } else if matches!(s.fps, 30 | 90) { "30 and 90 currently run at 60. 90/120 interpolate between frames: experimental." } else { "90/120 interpolate between frames: experimental, may show glitches." });
         });
         ui.horizontal(|ui| {
             ui.label("Widescreen");

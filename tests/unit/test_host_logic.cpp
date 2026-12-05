@@ -1,9 +1,11 @@
 // SDL3 host pure logic: 4:3 letterbox, 15/24bpp display conversion, key/gamepad -> pad bits.
 #undef NDEBUG
 #include <cmath>
+#include <deque>
 #include <cstdlib>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 #include <vector>
 
 #include "host/host_logic.h"
@@ -132,6 +134,84 @@ int main() {
         CHECK(e.size() == 2 && near(e[0], 0) && near(e[1], 2.0 / 3) && od.size() == 1 && near(od[0], 1.0 / 3));
     }
     CHECK(PresentPhases(120, 5).size() == 2 && near(PresentPhases(120, 5)[1], 0.5));
+    // Display rates (fps_target "display", timer paced): every present once, evenly spaced in game time, over an
+    // hour of frames (60 Hz game; a 30 Hz game flips every other frame, the interpolator divides by 2 itself).
+    for (double hz : {144.0, 143.96, 59.94, 165.0, 75.0, 239.76}) {
+        const uint64_t frames = 60 * 3600;
+        uint64_t total = 0;
+        double prev = -1, worst = 0;
+        for (uint64_t f = 0; f < frames; ++f)
+            for (double p : PresentPhases(hz, f)) {
+                CHECK(p >= 0 && p < 1);
+                if (prev >= 0) worst = std::max(worst, std::fabs(double(f) + p - prev - 60 / hz));
+                prev = double(f) + p, ++total;
+            }
+        CHECK(total == uint64_t(std::ceil(double(frames) * hz / 60)) && worst < 1e-6);  // one hour: no drift
+    }
+    {   // 144 over 60: 2.4 per frame, 5/12 frame apart: {0, 5/12, 10/12}, {1/4, 2/3}, ... repeating every 5 frames
+        const auto a = PresentPhases(144, 0), b = PresentPhases(144, 1), c = PresentPhases(144, 5);
+        CHECK(a.size() == 3 && near(a[1], 5.0 / 12) && near(a[2], 10.0 / 12) && b.size() == 2 && near(b[0], 0.25) &&
+              near(b[1], 2.0 / 3) && c.size() == 3 && near(c[1], 5.0 / 12));
+    }
+    // Vsync pacing: personarm_sdl's loop against a simulated swap queue (`queue` pictures deep: a present blocks while
+    // it is full and returns 0-0.5 ms after the vblank that frees a slot; 0 = no vsync, shown at once). Emulation
+    // 5.7 ms per game frame and 2.7 ms per picture, so the picture after an emulated frame is presented later than a
+    // period after the one before (the queue absorbs it). Over an hour: game speed exact (frames = wall time / 1/60
+    // s), every vblank gets a new picture, and each picture's game time minus its real vblank stays constant (even
+    // motion). Last vsync case: the driver reports 144 Hz while the panel runs at 143.85.
+    struct VsyncCase { double nominal, hz; size_t queue; };
+    for (const VsyncCase c : {VsyncCase{144, 144, 2}, {143.96, 143.96, 2}, {59.94, 59.94, 2}, {60, 60, 3}, {120, 120, 2},
+                              {165, 165, 2}, {144, 143.85, 2}, {144, 144, 0}}) {
+        VsyncPacer pacer;
+        pacer.SetRefresh(c.nominal);
+        const double period = 1e9 / c.hz, emu = 5.7e6, render = 2.7e6, t0 = 1e9, end = t0 + 3600e9, warm = t0 + 10e9;
+        const uint64_t slot = 1000000000ull / 60;
+        uint64_t start = uint64_t(t0), frame = 0, repeats = 0, shown = 0;
+        double t = t0, err_sum = 0, err_sq = 0, err_min = 1e18, err_max = -1e18;
+        uint64_t j = 1;  // next vblank: t0 + j * period
+        std::deque<double> q;  // game time (ns) of the queued pictures
+        uint32_t rng = 1;
+        auto jitter = [&] { rng = rng * 1103515245u + 12345u; return double(rng >> 16 & 1023) / 1023 * 5e5; };
+        auto shown_at = [&](double label, double when) {
+            if (when < warm) return;
+            const double e = label - when;
+            err_sum += e, err_sq += e * e, err_min = std::min(err_min, e), err_max = std::max(err_max, e), ++shown;
+        };
+        auto vblanks_until = [&](double until) {  // the display takes one queued picture per vblank
+            for (; t0 + double(j) * period <= until; ++j) {
+                const double v = t0 + double(j) * period;
+                if (q.empty()) { repeats += v >= warm; continue; }
+                shown_at(q.front(), v);
+                q.pop_front();
+            }
+        };
+        while (t < end) {
+            double p;
+            while ((p = pacer.Phase(uint64_t(t), start, slot)) < 0) ++frame, t += emu;  // emulate the next frame
+            const double label = double(start) + p * double(slot);
+            t += render;
+            t += double(pacer.Wait(uint64_t(t)));
+            vblanks_until(t);
+            if (!c.queue) shown_at(label, t);  // no vsync: on screen at once
+            else {
+                if (q.size() >= c.queue) t = t0 + double(j) * period + jitter(), vblanks_until(t);  // blocks
+                q.push_back(label);
+            }
+            pacer.Presented();
+            t += 5e4;
+            vblanks_until(t);
+        }
+        const double mean = err_sum / double(shown), sd = std::sqrt(std::max(0.0, err_sq / double(shown) - mean * mean));
+        CHECK(std::fabs(double(frame) - 3600.0 * 1e9 / double(slot)) < 8);  // game speed exact: 60 frames/s of wall time
+        if (c.queue) CHECK(repeats == 0 && shown > uint64_t(3589 * c.hz) && sd < 0.15e6 && err_max - err_min < 1e6);
+        else CHECK(shown > uint64_t(3589 * c.hz) && shown < uint64_t(3601 * c.hz));  // a picture a period, no spin
+    }
+    {   // a stall (debugger, dialog): more than 6 frames behind drops the debt instead of racing
+        VsyncPacer pacer;
+        pacer.SetRefresh(144);
+        uint64_t start = 0;
+        CHECK(pacer.Phase(10 * 1000000000ull, start, 16666666) == 0 && start == 10 * 1000000000ull);
+    }
     const char* gpu9[] = {"personarm_sdl", "d.cue", "--renderer", "gpu", "--resolution-scale", "9"};
     CHECK(ParseHostArgs(6, gpu9, o) && o.renderer == "gpu" && o.resolution_scale == 9);
     const char* gpuauto[] = {"personarm_sdl", "d.cue", "--resolution-scale", "auto", "--renderer", "gpu"};
