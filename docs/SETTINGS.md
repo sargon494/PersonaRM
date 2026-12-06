@@ -49,7 +49,7 @@ can read and write the same file. Implementation: `src/host/settings.{h,cpp}`.
   "game": {
     "SLPS-02192": {
       "memcard1": "C:/saves/p2ep-1.mcd", "memcard2": "",
-      "text_speed": "fast", "encounter_rate": "reduced", "skip_fmv": true, "battle_speed": 2, "mods": "C:/mods", "recomp": false
+      "text_speed": "fast", "encounter_rate": "reduced", "skip_fmv": true, "battle_speed": 2, "fast_loading": true, "mods": "C:/mods", "recomp": false
     }
   }
 }
@@ -137,6 +137,7 @@ disc is given (`personarm_sdl`, `personarm --boot`, `personarm_native`, the laun
 | `encounter_rate` | `normal` (default), `reduced` (about half the random battles), `none` (no random battles; scripted and boss battles still happen) | `--encounters` |
 | `skip_fmv` | `true`: Start ends any movie (the game's own skip path; without it the new-game opening and some story movies cannot be skipped) | `--skip-fmv` |
 | `battle_speed` | `1` (default), `2`, `3`: emulated frames per 1/60 s while a battle is on screen (scene mode word `& 0xFF == 2`: JP `0x8007E298`, US `0x8007F9B8`; *Innocent Sin* Rev 1 `0x80079A18`, translated `0x8007CAE8`). Like fast-forward: one picture in N, battle sound dropped; the field runs at normal speed and the battle itself is the same. Capped by how fast the PC emulates | `--battle-speed` |
+| `fast_loading` | `true`: CD data reads run 8x faster (sectors and the drive's pause), so maps, battles and menus load sooner; movies, XA voice and music (read in XA or CD-DA mode) keep the real speed, and the drive still waits for the game to take each sector. Default `false` (the real 2x drive). Any disc; not part of save states. Loads end about 0.75-2.6 s sooner, not 8x: the games' fades and own pacing stay ([STEP5_PROFILE.md](STEP5_PROFILE.md#result-fast-loading)) | `--fast-loading` |
 | `mods` | mods directory | `--mods` |
 | `recomp` | native (recompiled) code, default `true`: the modules `personarm_native` built from this disc on this PC (docs/NATIVE_CODE.md), or those linked into a developer build. None yet or stale: the interpreter runs, with a `[native]` line on stdout | `--recomp`, `--no-recomp` |
 

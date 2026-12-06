@@ -70,6 +70,8 @@ static void Usage() {
                          "                       (scripted and boss battles stay). EP disc 1 and IS\n"
                          "  --skip-fmv           Start ends any movie (the game's own skip; without this flag only\n"
                          "                       some movies can be skipped). EP disc 1 and IS\n"
+                         "  --fast-loading       faster CD data reads: shorter loading (game.fast_loading; movies, XA\n"
+                         "                       audio and music stay at the real speed)\n"
                          "  --battle-speed N     1 (default), 2 or 3 emulated frames per 1/60 s while in battle (like\n"
                          "                       fast-forward: one picture in N, battle sound dropped). EP disc 1 and IS\n"
                          "  --stats             per second: game flips, distinct pictures, interpolable pairs\n"
@@ -224,6 +226,8 @@ int main(int argc, char** argv) {
         if (host::SaveSettings(settings_path, eff, &err)) std::printf("[settings] saved %s\n", settings_path.c_str());
         else std::fprintf(stderr, "[settings] %s\n", err.c_str());
     }
+    engine.SetFastLoading(game.fast_loading.value_or(false));
+    if (game.fast_loading.value_or(false)) std::printf("[settings] fast loading on\n");
     // Native code (on by default): the modules prepared for this disc by personarm_native (or linked
     // into a developer build). Missing or stale: the interpreter runs everything, never an error.
     if (game.recomp.value_or(true)) {

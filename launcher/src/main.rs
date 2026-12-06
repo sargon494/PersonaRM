@@ -827,10 +827,11 @@ impl App {
 
     fn select(&mut self, i: usize) {
         self.sel = i;
-        // text speed, encounters, battle speed and movies are per game: re-read them for this game's serials.
+        // text speed, encounters, battle speed, movies and loading are per game: re-read them for this game's serials.
         let g = GameSettings::from_value(&self.doc, &self.cfg.games[i].serials);
         let s = &mut self.settings;
-        (s.text_speed, s.encounter_rate, s.battle_speed, s.skip_fmv) = (g.text_speed, g.encounter_rate, g.battle_speed, g.skip_fmv);
+        (s.text_speed, s.encounter_rate, s.battle_speed, s.skip_fmv, s.fast_loading) =
+            (g.text_speed, g.encounter_rate, g.battle_speed, g.skip_fmv, g.fast_loading);
         self.capture = None;
         self.confirm_reset = false;
     }
@@ -929,6 +930,10 @@ impl App {
                 grid_row(ui, "Movies", |ui| {
                     dirty |= ui.checkbox(&mut s.skip_fmv, "Skip movies").changed();
                     hint(ui, "Start ends any movie.");
+                });
+                grid_row(ui, "Loading", |ui| {
+                    dirty |= ui.checkbox(&mut s.fast_loading, "Fast loading").changed();
+                    hint(ui, "Shorter loading screens; movies and music keep their speed.");
                 });
                 grid_row(ui, "Cover image (PNG)", |ui| {
                     let pick = || rfd::FileDialog::new().add_filter("PNG image", &["png"]).pick_file();

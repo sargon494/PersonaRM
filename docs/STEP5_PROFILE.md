@@ -77,6 +77,83 @@ Ranked by time saved x player-visible benefit / risk:
 first, and the one exact candidate (rank 3) saves 4-13% CPU that no player sees and needs a generator/ABI
 change. The quick, safe win found on the way is the step-4 libcd entry (point 5).
 
+## Result: fast loading
+
+Rank 1 is done as the setting `game.<serial>.fast_loading` (`--fast-loading`, a launcher checkbox; default
+off, docs/SETTINGS.md). Measured 2026-12-06, same build and method as above.
+
+**Approach: drive timing, not a libcd replacement.** `hw::CdRom` delivers data sectors 8x faster
+(`kFastLoadFactor`; the seek, folded into two sector periods, and the Pause completion shrink with it) only
+while Setmode has neither XA-ADPCM (bit 6) nor CD-DA (bit 0) set. Both games load in mode `0xA0` and stream
+movies, XA voice and XA music in mode `0xC0`, so streams keep the real 2x timing. One more rule was needed:
+at 8x the games sometimes take a sector's data later than the next sector arrives (libcd reads the 12-byte
+header, the user data comes later), libcd then saw an overrun and retried from a fresh Setloc every 7-8
+sectors. With fast loading on, the next sector now waits until the host has read the last one's 2048 data
+bytes, at most until the real sector time; so the drive is never slower than the real one and never overruns
+the host. An HLE of `CdRead` was not needed. Off is bit-identical to the previous build (RAM, VRAM, audio and
+the CD read-state log hashed equal on EP boot to the movie, an EP map change and an IS battle entry).
+
+**Times** (emulated frames at 60 per second, from the warp to the end of the last CD read of the transition;
+both runs from the same state, no input; `--recomp`; wall time scales the same way):
+
+| transition | CD-reading frames normal / fast | done after (normal / fast) | saved |
+|---|---:|---:|---:|
+| EP JP map change, area 11 | 129 / 41 | 327 / 274 fr (5.45 / 4.57 s) | 0.88 s |
+| EP JP map change, area 3 | 87 / 26 | 138 / 90 fr | 0.80 s |
+| EP JP map change, area 20 | 146 / 49 | 197 / 144 fr | 0.88 s |
+| EP JP battle entry, event battle 1 | 229 / 49 | 535 / 423 fr (8.92 / 7.05 s) | 1.87 s |
+| EP JP battle entry, event battle 12 | 290 / 70 | 741 / 609 fr | 2.20 s |
+| EP JP main menu (Square) | 15 / 5 | 129 / 119 fr | 0.17 s |
+| EP US map change, area 11 | 129 / ~40 | 328 / 275 fr | 0.88 s |
+| EP US battle entry, event battle 1 | 234 / 52 | 517 / 401 fr | 1.93 s |
+| IS map change, area 15 | 97 / 32 | 178 / 131 fr | 0.78 s |
+| IS map change, area 5 | 135 / 49 | 320 / 275 fr | 0.75 s |
+| IS map change, area 30 | 174 / 86 | 394 / 340 fr | 0.90 s |
+| IS battle entry, event battle 1 | 347 / 152 | 645 / 492 fr (10.75 / 8.20 s) | 2.55 s |
+| IS battle entry, event battle 12 | 424 / 218 | 694 / 554 fr | 2.33 s |
+| IS main menu (Square) | 18 / 7 | 141 / 123 fr | 0.30 s |
+| EP new game, first map change (f8985) | 129 / 45 | 139 / 91 fr | 0.80 s |
+| IS new game, first field load after the title (f2262) | 147 / 54 | main load ends 2470 / 2439, last read 2617 / 2579 | 0.5-0.6 s |
+| EP new game run, all data reads to f19700 | 731 / 204 | (inputs are scripted at fixed frames) | |
+| IS new game run, all data reads to f14400 | 469 / 141 | | |
+
+CD reading drops about 3x, but transitions shorten by 15-25%: what is left is the games' own pacing. The
+loaders read into a small buffer that the game empties once per frame (with fast loading the drive reads for a
+frame, pauses, and resumes the next), and fades, the battle intro animation and fixed waits run in frames.
+A factor of 16, 32 or 64 (and a near-zero pause) measured within 1-2 frames of 8x, so 8x was kept. Shorter
+loads beyond this need changes to the games' loaders, not to the drive.
+
+**Correctness.**
+
+- Same data: the sequence of sectors whose data the game read (header MSF per sector) is identical, fast vs
+  normal, in all 14 warp scenes above (28 to 710 sectors each).
+- RAM/VRAM at the destination: dumped at the end of loading + 60 frames in each run. VRAM: identical in 4
+  scenes, under 600 pixels apart in 6 (small animated spots such as a cursor), whole display buffers apart in
+  the 3 EP battles and one dark EP office (animated battle backgrounds and a lighting cycle at another phase);
+  the screenshots show the same screen (e.g. the battle command menu). RAM: 270-750 bytes apart in the maps,
+  menus and IS battles; of those, 75-435 are not among the bytes that change by themselves over the next 34
+  frames of the normal run, and they sit in the same few blocks every time (EP `0x80075A80-0x80076100`,
+  `0x80086800-0x80087700`, IS `0x80074200-0x80074600`, `0x80084500-0x80085400`, the stack at `0x801FFxxx`):
+  frame-timed state such as timers, the sound sequencer and libcd's own position/retry state. EP battles (JP and US): 9-68 KB
+  apart, mostly `0x80140000-0x80180000` (a working buffer of the battle scene) and frame-phase data, with the
+  same screen and the same consumed sectors.
+- Movies and XA: in the EP and IS new-game runs the opening movie lasts the same number of frames (EP 3522,
+  IS 875), starts earlier by a whole number of frames, and its audio is sample-identical after that offset
+  except for stretches shifted by one sample (22.7 us) that come back; no drift over 3522 frames. The total
+  audio output is the same length (EP 14 479 733 / 14 479 732 samples, IS equal). Title-screen XA music plays
+  longer in the fast run only because the scripted Start press is at a fixed frame.
+- SDL host (`personarm_sdl --fast-loading`, hidden, unthrottled, interpreted, IS boot to the first field, 2700
+  frames): `[settings] fast loading on`, the same audio output (3 969 034 / 3 969 036 samples), and 2311 instead
+  of 2088 non-black frames (less black loading time).
+- Unit tests: `tests/unit/test_cdrom.cpp` `TestFastLoading` (8x in data mode, real speed in XA and CD-DA mode,
+  the wait for unread data, off unchanged, no sector skipped); settings, CLI and launcher round-trips.
+
+Not verified: play by hand in the SDL window at real speed, the
+memory-card save/load path (it is not a CD read), EP disc 2, Linux, and whether some other scene leaves data
+unread on purpose and so waits the real time (harmless, just no gain). The EP libcd routine at `0x8004A95C`
+(point 5) is still interpreted: the generator has no list of extra entry points to add it to (only
+`CfgOptions` pointer following), so it stays a step-4 item.
+
 ## How it was measured (reproducible)
 
 - **Sampler** (`src/core/sampling_profiler.*`, Windows): with `PRM_PROFILE=<file>` set, `personarm --boot`

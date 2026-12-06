@@ -107,6 +107,7 @@ void Engine::WireDevices() {
     m_cdrom = std::make_unique<hw::CdRom>(m_cd_override ? m_cd_override : &m_cd_source);
     m_dma = std::make_unique<hw::Dma>(*m_dma_mem);
     m_cdrom->SetIrqCallback([this] { RaiseIrq(2); });
+    m_cdrom->SetFastLoading(m_fast_loading);
     m_dma->SetIrqCallback([this] { RaiseIrq(3); });
     m_dma->SetPort(hw::Dma::kGpu, {[this] { return m_gpu.ReadGP0(); }, [this](uint32_t w) { m_gpu.WriteGP0(w); }});
     m_dma->SetPort(hw::Dma::kCdrom, {[this] { return m_cdrom->DmaRead32(); }, nullptr});
