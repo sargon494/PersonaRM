@@ -41,6 +41,8 @@ public:
     uint32_t Status() const;
     bool DataInRequest() const { return (Status() >> 28) & 1; }
     bool DataOutRequest() const { return (Status() >> 27) & 1; }
+    /// Cycles until Tick() makes more output readable: without a register access or DMA, no DRQ rises before.
+    uint64_t CyclesToNextOutput() const { return m_pending.empty() ? UINT64_MAX : m_pending.front().cycles; }
     size_t ReadyWords() const { return m_ready; }
     void Serialize(StateIO& io);  // save state
     /// Display-only observer (null = off); not part of save states, kept across Reset.

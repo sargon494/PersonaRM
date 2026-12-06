@@ -123,9 +123,11 @@ void Engine::WireDevices() {
     m_mdec->SetTap(m_mdec_tap);
     // MDEC DMA is paced by its DRQs: PsyQ starts DMA1 (out) before DMA0 (in).
     m_dma->SetPort(hw::Dma::kMdecIn, {nullptr, [this](uint32_t w) { m_mdec->DmaIn(w); },
-                                      [this] { return m_mdec->DataInRequest(); }});
+                                      [this] { return m_mdec->DataInRequest(); },
+                                      [this] { return m_mdec->CyclesToNextOutput(); }});
     m_dma->SetPort(hw::Dma::kMdecOut, {[this] { return m_mdec->DmaOut(); }, nullptr,
-                                       [this] { return m_mdec->DataOutRequest(); }});
+                                       [this] { return m_mdec->DataOutRequest(); },
+                                       [this] { return m_mdec->CyclesToNextOutput(); }});
     m_xa.Reset();
     m_xa_resampler.Reset();
     m_cdrom->SetXaCallback([this](const uint8_t* raw) { OnXaSector(raw); });
@@ -1052,7 +1054,7 @@ uint64_t Engine::NextDeviceEvent() const {
     e = std::min(e, m_cdrom->CyclesToNextEvent());
     e = std::min(e, m_dma->CyclesToNextEvent());
     // SPU (no IRQ modelled) and MDEC (no IRQ; its DRQs only matter to a paced DMA, which reports
-    // 1) change nothing the CPU sees except through their registers: they wait for CatchUp.
+    // them) change nothing the CPU sees except through their registers: they wait for CatchUp.
     return e ? e : 1;
 }
 

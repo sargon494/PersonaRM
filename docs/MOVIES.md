@@ -47,9 +47,11 @@ states. Measured over the opening movies (both games, EP JP and US):
    pixels) instead of the MDEC's 2x2 repeat.
 5. **Colour**: the MDEC's own YCbCr -> RGB factors, in float, rounded once, so colours match `original`.
 6. **Upscale**: Catmull-Rom (sharp, little ringing) by a whole factor `f = min(4, shown height / 240)`,
-   on up to 4 threads; the window's bilinear scaler does the rest (1.125x at 1080p, 2.25x at 4K).
+   on one thread (SSE2 where available); the window's bilinear scaler does the rest (1.125x at 1080p, 2.25x at 4K).
 
-Only new pictures are processed (movies change every 2-4 frames). The 15bpp MDEC output is not tapped: the games'
+Only new pictures are processed (movies change every 2-4 frames). When a game frame is presented more than once
+(`fps_target` above 60 without vsync), the first present keeps the previous picture and the new one is made for
+the second, in time that is otherwise idle: movie pictures appear one present later (8.3 ms at 120) but evenly. The 15bpp MDEC output is not tapped: the games'
 movies are shown on a 24bpp display (99.9-100% of their tiles match a 24bpp macroblock, below); a 15bpp movie
 would simply show `original` (unverified whether either game decodes 15bpp anywhere).
 
@@ -75,18 +77,31 @@ Average brightness is 0.3/255 higher, most likely from the MDEC's integer roundi
 Tiles taken from the float decode: 100% (IS) and 99.9% (EP) of the shown tiles. EP JP and US measure the
 same (the movies are the same).
 
-Cost, per new movie picture (movies change every 2-4 frames), 1920x1080 window: display decode (tile
-matching, deblocking, chroma, colour) 1.7 ms, upscale 4x on 4 threads plus the texture upload 5.3 ms. The tap
-itself is about 3.5 us per macroblock (six float IDCTs and a hash), about 0.25 ms per emulated frame during a
-movie. Upscale alone (`MovieEnhancer::Upscale`, 320x240): 1.7 ms at 2x, 3.4 ms at 4x. Nothing runs outside
+Cost, per new movie picture, 1920x1080 window, on a busy PC (other programs running, four runs each): display
+decode (tile matching, deblocking, chroma, colour) 1.4-2.0 ms, upscale 4x on one thread plus the texture upload
+2.5-3.8 ms (before: 1.8-1.9 and 5.7-6.8 ms, on four threads, same bytes). Upscale alone, best case: 0.6 ms at 2x,
+1.6 ms at 4x. The tap itself is about 0.5 us per macroblock (six float IDCTs and a hash). Nothing runs outside
 movies, and `original` runs none of it.
+
+Pacing at 120 fps (EP JP opening, f600-1800, same runs): the uneven presents in movies came mostly from the emulation,
+in both modes. While an MDEC DMA waited for data, every device was serviced after every instruction, so frames that
+decode took up to 25 ms. The DMA now reports when the MDEC's next output is due (`DmaPort::next_request`), with the
+same emulated result:
+
+| median over the runs | `original` before | `original` now | `enhanced` before | `enhanced` now |
+|---|---:|---:|---:|---:|
+| emulation per frame, mean | 11.2 ms | 7.8 ms | 11.4 ms | 7.8 ms |
+| present gap, standard deviation | 6.2 ms | 1.8 ms | 7.4 ms | 1.9 ms |
+| new pictures shown over 1 ms late | 43% | 20% | 99% | 9% |
+
+In the quietest run emulation took 6.6 ms, the gap deviation was 0.8 ms and 0.9% of `enhanced` pictures were late.
 
 ## Default: `enhanced`
 
 The option is display-only: the game, VRAM, save states, frame dumps, replays and the interpolator see the
 same data either way, so the default cannot break anything the game does. The enhanced picture stays within
 44 dB (48 dB on average) of the PS1 picture (luma), measurably removes most of the block grid and chroma
-stepping, and costs about 7 ms per new movie picture on the machine above. Players who want the PS1
+stepping, and costs about 4-6 ms per new movie picture on the machine above. Players who want the PS1
 look exactly pick `original`.
 
 ## Works with

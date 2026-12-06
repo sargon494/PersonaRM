@@ -35,6 +35,7 @@ struct DmaPort {
     std::function<uint32_t()> read;
     std::function<void(uint32_t)> write;
     std::function<bool()> request;
+    std::function<uint64_t()> next_request;  // optional: cycles until a low `request` may rise on its own
 };
 
 class Dma {
@@ -66,8 +67,8 @@ public:
     }
 
     void Tick(uint32_t cycles);
-    /// CPU cycles until Tick() may act on its own (complete a channel); 1 while a DRQ-paced transfer
-    /// runs (it may move on any tick); UINT64_MAX when idle. A host may batch ticks up to this point.
+    /// CPU cycles until Tick() may act on its own (complete a channel); a DRQ-paced transfer
+    /// that waits for its device reports DmaPort::next_request (1 without it); UINT64_MAX when idle. A host may batch ticks up to this point.
     uint64_t CyclesToNextEvent() const;
 
     /// DICR bit 31 (the IRQ3 line).
