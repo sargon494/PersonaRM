@@ -236,7 +236,50 @@ static void TestIrqEnableMask() {
     CHECK(cd.Read8(3) == (0xE0 | 0x1F));
 }
 
+// Cycles between the 3rd and 4th INT1 of a read from LBA 16 while the host acknowledges each one and,
+// with `take`, reads its 0x800 data bytes first (checked: consecutive sectors, none skipped).
+static uint32_t SectorInterval(bool fast, uint8_t mode, bool take) {
+    FakeSource src;
+    CdRom cd(&src);
+    cd.SetFastLoading(fast);
+    EnableIrqs(cd);
+    for (std::vector<uint8_t> c : {std::vector<uint8_t>{0x0E, mode}, {0x02, 0x00, 0x02, 0x16}, {0x06}}) {
+        Command(cd, c[0], std::vector<uint8_t>(c.begin() + 1, c.end()));
+        CHECK(WaitIrq(cd) == 3);
+        Response(cd);
+        Ack(cd);
+    }
+    std::vector<uint32_t> at;
+    for (uint32_t t = 0; at.size() < 4 && t < 20000000; t += 100) {
+        cd.Tick(100);
+        if (!(Flags(cd) & 7)) continue;
+        CHECK((Flags(cd) & 7) == 1);
+        at.push_back(t);
+        Response(cd);
+        if (take) {
+            cd.Write8(0, 0);
+            cd.Write8(3, 0x80);
+            for (uint32_t i = 0; i < 0x800; ++i) CHECK(cd.Read8(2) == DataByte(16 + uint32_t(at.size()) - 1, i));
+        }
+        Ack(cd);
+    }
+    CHECK(at.size() == 4);
+    return at[3] - at[2];
+}
+
+static void TestFastLoading() {
+    auto near = [](uint32_t v, uint32_t want) { return v + 200 >= want && v <= want + 200; };
+    const uint32_t real = CdRom::kCyclesPerSector2x, fast = real / CdRom::kFastLoadFactor;
+    CHECK(near(SectorInterval(false, 0x80, true), real));   // off: the real 2x drive
+    CHECK(near(SectorInterval(true, 0x80, true), fast));    // data reads speed up
+    CHECK(near(SectorInterval(true, 0xC0, true), real));    // XA mode (movies, streamed audio): real speed
+    CHECK(near(SectorInterval(true, 0x81, true), real));    // CD-DA mode: real speed
+    CHECK(near(SectorInterval(true, 0x80, false), real));   // data left unread: the drive waits up to the real time
+    CHECK(near(SectorInterval(false, 0x80, false), real));
+}
+
 int main() {
+    TestFastLoading();
     TestReadSequence();
     TestSetmodeSectorSize();
     TestBfrdDoesNotRewind();

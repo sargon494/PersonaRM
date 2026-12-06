@@ -213,7 +213,8 @@ Settings ParseSettings(const std::string& text, std::vector<std::string>* w) {
             GetEnum(&g, where, "text_speed", {"normal", "fast", "instant"}, gs.text_speed, w);
             GetEnum(&g, where, "encounter_rate", {"normal", "reduced", "none"}, gs.encounter_rate, w);
             GetInt(&g, where.c_str(), "battle_speed", 1, 3, gs.battle_speed, w);
-            for (auto [key, out] : {std::pair<const char*, std::optional<bool>*>{"recomp", &gs.recomp}, {"skip_fmv", &gs.skip_fmv}}) {
+            for (auto [key, out] : {std::pair<const char*, std::optional<bool>*>{"recomp", &gs.recomp}, {"skip_fmv", &gs.skip_fmv},
+                                    {"fast_loading", &gs.fast_loading}}) {
                 if (Missing(&g, key)) continue;
                 if (g.Find(key)->IsBool()) *out = g.Find(key)->AsBool();
                 else Warn(w, where + "." + key + ": expected true/false, ignored");
@@ -286,6 +287,7 @@ std::string DumpSettings(const Settings& s) {
         if (!gs.encounter_rate.empty()) o.Set("encounter_rate", gs.encounter_rate);
         if (gs.recomp) o.Set("recomp", *gs.recomp);
         if (gs.skip_fmv) o.Set("skip_fmv", *gs.skip_fmv);
+        if (gs.fast_loading) o.Set("fast_loading", *gs.fast_loading);
         if (gs.battle_speed) o.Set("battle_speed", gs.battle_speed);
         games.Set(serial, o);
     }
@@ -329,6 +331,7 @@ Settings ApplyCli(Settings s, const HostOptions& o, const std::string& serial) {
     if (o.recomp) g.recomp = true;
     if (o.no_recomp) g.recomp = false;
     if (o.skip_fmv) g.skip_fmv = true;
+    if (o.fast_loading) g.fast_loading = true;
     if (o.battle_speed) g.battle_speed = o.battle_speed;
     if (!g.Empty()) s.games[serial] = g;
     return s;

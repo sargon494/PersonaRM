@@ -105,6 +105,9 @@ int main() {
     const char* sk[] = {"personarm_sdl", "d.cue", "--skip-fmv"};
     CHECK(ParseHostArgs(3, sk, o) && o.skip_fmv);
     CHECK(ParseHostArgs(2, plain, o) && !o.skip_fmv);
+    const char* fl[] = {"personarm_sdl", "d.cue", "--fast-loading"};
+    CHECK(ParseHostArgs(3, fl, o) && o.fast_loading);
+    CHECK(ParseHostArgs(2, plain, o) && !o.fast_loading);
     const char* pg[] = {"personarm_sdl", "d.cue", "--pgxp"};
     CHECK(ParseHostArgs(3, pg, o) && o.pgxp);
     CHECK(ParseHostArgs(2, plain, o) && !o.pgxp);

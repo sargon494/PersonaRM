@@ -54,12 +54,23 @@ public:
     // shortcut: fixed second-response delays for GetID/Init/Pause/SeekL/ReadTOC; real ones depend on seek distance/speed.
     static constexpr uint32_t kSecondResponseCycles = 0x4A00;
     static constexpr uint32_t kSlowSecondResponseCycles = 0x1000000 / 8; // Init/ReadTOC/Pause, roughly
+    /// Fast loading: data reads (Setmode without XA-ADPCM bit6 or CD-DA bit0) run this many times faster.
+    static constexpr uint32_t kFastLoadFactor = 8;
 
     explicit CdRom(SectorSource* source = nullptr) : m_source(source) {}
 
     void SetSectorSource(SectorSource* source) { m_source = source; }
     void SetIrqCallback(std::function<void()> cb) { m_irq_cb = std::move(cb); }
     void SetXaCallback(std::function<void(const uint8_t* raw2352)> cb) { m_xa_cb = std::move(cb); }
+    /// Fast loading (setting game.fast_loading, docs/SETTINGS.md). A host option, not part of save states;
+    /// off = the real drive timing. XA audio and movie streams (XA mode) and CD-DA keep the real speed.
+    /// While on, the next data sector also waits (up to the real sector time) until the host has read the
+    /// last one: a real drive would overrun it, and libcd would retry.
+    void SetFastLoading(bool on) { m_fast_loading = on; }
+    bool FastData() const { return m_fast_loading && !(m_mode & 0x41); }
+    /// Cycles from one sector to the next at the current mode (the drive's speed, or fast loading).
+    uint32_t SectorCycles() const { return FastData() ? RealSectorCycles() / kFastLoadFactor : RealSectorCycles(); }
+    uint32_t RealSectorCycles() const { return (m_mode & 0x80) ? kCyclesPerSector2x : kCyclesPerSector1x; }
 
     uint8_t Read8(uint32_t offset);
     uint16_t Read16(uint32_t offset);
@@ -98,11 +109,16 @@ private:
     void ReadNextSector();
     void LoadDataFifo();
     uint8_t PopData();
-    uint32_t SectorCycles() const { return (m_mode & 0x80) ? kCyclesPerSector2x : kCyclesPerSector1x; }
+    /// Fast loading: the next sector is due (timer <= 0) but waits for the host to read the last one,
+    /// at most until the real sector time has passed (the timer counts on below zero meanwhile).
+    int64_t HoldLimit() const { return -int64_t(RealSectorCycles() - SectorCycles()); }
+    bool Holding() const { return FastData() && !m_taken && m_sector_timer > HoldLimit(); }
 
     SectorSource* m_source = nullptr;
     std::function<void()> m_irq_cb;
     std::function<void(const uint8_t*)> m_xa_cb;
+    bool m_fast_loading = false;
+    bool m_taken = true;  // fast loading: the host read the delivered sector's data (not saved: host-side pacing)
 
     uint8_t m_index = 0;
     uint8_t m_irq_enable = 0;

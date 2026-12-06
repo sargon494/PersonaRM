@@ -243,6 +243,8 @@ pub struct GameSettings {
     /// 1..3.
     pub battle_speed: u32,
     pub skip_fmv: bool,
+    /// Per game: faster CD data reads (movies and music keep the real speed).
+    pub fast_loading: bool,
     /// Action -> key chord ("F5", "Ctrl+S"), all of `HOST_ACTIONS`.
     pub hotkeys: BTreeMap<String, String>,
     /// Action -> gamepad button held with `pad_modifier` ("" = unbound), all of `HOST_ACTIONS`.
@@ -275,6 +277,7 @@ impl Default for GameSettings {
             encounter_rate: "normal".into(),
             battle_speed: 1,
             skip_fmv: false,
+            fast_loading: false,
             hotkeys: HOST_ACTIONS.iter().map(|h| (h.0.to_string(), h.2.to_string())).collect(),
             pad_hotkeys: HOST_ACTIONS.iter().map(|h| (h.0.to_string(), h.3.to_string())).collect(),
             pad_modifier: "guide".into(),
@@ -351,6 +354,7 @@ impl GameSettings {
             encounter_rate: game("encounter_rate").and_then(Value::as_str).unwrap_or(&d.encounter_rate).to_string(),
             battle_speed: game("battle_speed").and_then(Value::as_u64).filter(|n| (1..=3).contains(n)).map_or(d.battle_speed, |n| n as u32),
             skip_fmv: game("skip_fmv").and_then(Value::as_bool).unwrap_or(d.skip_fmv),
+            fast_loading: game("fast_loading").and_then(Value::as_bool).unwrap_or(d.fast_loading),
             hotkeys,
             pad_hotkeys,
             pad_modifier,
@@ -401,6 +405,7 @@ impl GameSettings {
             set(doc, &["game", id, "encounter_rate"], json!(self.encounter_rate));
             set(doc, &["game", id, "battle_speed"], json!(self.battle_speed));
             set(doc, &["game", id, "skip_fmv"], json!(self.skip_fmv));
+            set(doc, &["game", id, "fast_loading"], json!(self.fast_loading));
         }
         for (action, key) in &self.hotkeys {
             set(doc, &["input", "hotkeys", action], json!(key));
@@ -659,10 +664,10 @@ mod tests {
     fn gameplay_options_and_hotkeys_roundtrip() {
         let mut doc = json!({
             "input": {"hotkeys": {"skip_fmv": "F9", "future": "X"}},
-            "game": {"SLPS-02785": {"note": "keep", "encounter_rate": "reduced", "battle_speed": 3, "skip_fmv": true}}
+            "game": {"SLPS-02785": {"note": "keep", "encounter_rate": "reduced", "battle_speed": 3, "skip_fmv": true, "fast_loading": true}}
         });
         let mut s = GameSettings::from_value(&doc, &serials());
-        assert_eq!((s.encounter_rate.as_str(), s.battle_speed, s.skip_fmv), ("reduced", 3, true));
+        assert_eq!((s.encounter_rate.as_str(), s.battle_speed, s.skip_fmv, s.fast_loading), ("reduced", 3, true, true));
         assert_eq!(s.hotkeys["skip_fmv"], "F9");
         assert_eq!(s.hotkeys["text_speed"], "F4");
         s.encounter_rate = "none".into();
@@ -673,6 +678,7 @@ mod tests {
         assert_eq!(doc["game"]["SLPS-02785"]["encounter_rate"], "none");
         assert_eq!(doc["game"]["SLUS-01158"]["battle_speed"], 2);
         assert_eq!(doc["game"]["SLUS-01158"]["skip_fmv"], true);
+        assert_eq!(doc["game"]["SLUS-01158"]["fast_loading"], true);
         assert_eq!(doc["input"]["hotkeys"]["battle_speed"], "G");
         assert_eq!(doc["input"]["hotkeys"]["future"], "X");
         assert_eq!(GameSettings::from_value(&doc, &serials()), s);

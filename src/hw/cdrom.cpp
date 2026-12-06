@@ -69,6 +69,8 @@ uint32_t CdRom::DmaRead32() {
 
 uint8_t CdRom::PopData() {
     if (m_data_pos >= m_data.size()) return 0;  // unverified: empty FIFO repeats last byte on hw
+    // The user data (after the 12-byte header in 0x924 mode) is out: fast loading may deliver the next sector.
+    if (m_data_pos + 1 >= std::min<size_t>(m_data.size(), 0x80C)) m_taken = true;
     return m_data[m_data_pos++];
 }
 
@@ -154,7 +156,8 @@ void CdRom::ExecuteCommand(uint8_t cmd) {
                        m_events.end());
         Queue(kFirstResponseCycles, 3, {stat});
         // shortcut: Pause completion delay does not scale with speed (hw ~1x:0x21181C / 2x:0x10BD93).
-        Queue(kSlowSecondResponseCycles, 2, {Stat()});
+        // Fast loading shortens it in data mode: loaders pause and resume between files and chunks.
+        Queue(FastData() ? kSlowSecondResponseCycles / kFastLoadFactor : kSlowSecondResponseCycles, 2, {Stat()});
         break;
     }
     case 0x0A:  // Init: mode=0, motor on, abort read
@@ -248,6 +251,7 @@ void CdRom::StartReading() {
                                   [](const Event& e) { return e.irq == 1; }),
                    m_events.end());
     m_sector_waiting = false;
+    m_taken = true;
     m_reading = true;
     // shortcut: seek time folded into one extra sector period.
     m_sector_timer = static_cast<int64_t>(SectorCycles()) * 2;
@@ -286,7 +290,8 @@ uint64_t CdRom::CyclesToNextEvent() const {
     // acknowledge (a register write) can let it out then.
     if (!m_events.empty() && (m_irq_flags & 7) == 0) e = std::max<uint64_t>(1, m_events.front().delay);
     // While a sector waits for its INT1, reading resumes only in the tick that delivers it.
-    if (m_reading && !m_sector_waiting) e = std::min<uint64_t>(e, m_sector_timer > 0 ? uint64_t(m_sector_timer) : 1);
+    if (m_reading && !m_sector_waiting)
+        e = std::min<uint64_t>(e, m_sector_timer > 0 ? uint64_t(m_sector_timer) : Holding() ? uint64_t(m_sector_timer - HoldLimit()) : 1);
     return e;
 }
 
@@ -301,6 +306,7 @@ void CdRom::Tick(uint32_t cycles) {
             if (e.irq == 1) {
                 std::memcpy(m_delivered, m_sector, kSectorBytes);
                 m_sector_waiting = false;
+                m_taken = false;
             }
             if (e.irq == 3 || e.irq == 5) m_busy = false;
             m_events.pop_front();
@@ -313,7 +319,7 @@ void CdRom::Tick(uint32_t cycles) {
             if (m_sector_waiting) {
                 // shortcut: the drive stalls until the host takes the sector instead of overrunning it.
                 m_sector_timer = 0;
-            } else {
+            } else if (!Holding()) {
                 ReadNextSector();
                 m_sector_timer = SectorCycles();
             }
