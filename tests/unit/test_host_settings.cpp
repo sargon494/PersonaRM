@@ -291,6 +291,16 @@ int main() {
         CHECK(ParseHostArgs(4, ok, fo) && fo.fmv_fill == "stretch" && ApplyCli(DefaultSettings(), fo, "").video.fmv_fill == "stretch");
         CHECK(!ParseHostArgs(4, bad, fo) && ApplyCli(fz, HostOptions{}, "").video.fmv_fill == "zoom");
     }
+    // video.widescreen_edges: setting, round trip, flag.
+    CHECK(DefaultSettings().video.widescreen_edges == "off");
+    {
+        const Settings we = ParseSettings(R"({"video":{"widescreen_edges":"glow"}})", &w);
+        CHECK(we.video.widescreen_edges == "glow" && w.empty() && ParseSettings(DumpSettings(we), &w).video.widescreen_edges == "glow");
+        const char* ok[] = {"p", "d.cue", "--widescreen-edges", "glow"};
+        const char* bad[] = {"p", "d.cue", "--widescreen-edges", "blur"};
+        HostOptions fo;
+        CHECK(ParseHostArgs(4, ok, fo) && ApplyCli(DefaultSettings(), fo, "").video.widescreen_edges == "glow" && !ParseHostArgs(4, bad, fo));
+    }
     // video.fmv_quality: setting, round trip, flag.
     CHECK(DefaultSettings().video.fmv_quality == "enhanced");
     {

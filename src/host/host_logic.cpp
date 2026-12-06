@@ -229,6 +229,10 @@ bool ParseHostArgs(int argc, const char* const* argv, HostOptions& o) {
                 if (!ParseWidescreen(v, aw, ah)) return false;
                 o.widescreen = v;
             }
+            else if (is("--widescreen-edges")) {
+                if (std::strcmp(v, "off") && std::strcmp(v, "glow")) return false;
+                o.widescreen_edges = v;
+            }
             else if (is("--fmv-fill")) {
                 if (std::strcmp(v, "off") && std::strcmp(v, "zoom") && std::strcmp(v, "stretch")) return false;
                 o.fmv_fill = v;

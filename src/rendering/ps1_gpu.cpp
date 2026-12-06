@@ -122,6 +122,7 @@ void Ps1Gpu::FillVramRect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16
         for (uint32_t cx = 0; cx < w; ++cx) {
             uint32_t px = (x + cx) & (PS1_VRAM_WIDTH - 1);
             m_vram[py * PS1_VRAM_WIDTH + px] = color16;
+            if (!m_drawn.empty()) m_drawn[py * PS1_VRAM_WIDTH + px] = color16 ? kDrawnScene : 0;  // a coloured clear is a backdrop
         }
     }
     UpscaleRect(x, y, w, h);
@@ -220,6 +221,7 @@ void Ps1Gpu::ExecuteGP1Command(uint32_t word) {
                 m_cmd_log->push_back(uint32_t(x) | uint32_t(y) << 16);
                 for (uint32_t w : state) LogWords(&w, 1);
                 m_flip_vram = m_vram;
+                m_flip_drawn = m_drawn;
                 if (m_listener) m_listener->OnFlip(*this);
             }
             m_display.x = x;
@@ -280,6 +282,7 @@ void Ps1Gpu::WriteGP0(uint32_t word) {
         uint32_t px0 = (m_transfer_x + m_transfer_cur_x) & (PS1_VRAM_WIDTH - 1);
         uint32_t py0 = (m_transfer_y + m_transfer_cur_y) & (PS1_VRAM_HEIGHT - 1);
         m_vram[py0 * PS1_VRAM_WIDTH + px0] = p0;
+        if (!m_drawn.empty()) m_drawn[py0 * PS1_VRAM_WIDTH + px0] = kDrawnScene;
 
         m_transfer_cur_x++;
         if (m_transfer_cur_x >= m_transfer_w) {
@@ -291,6 +294,7 @@ void Ps1Gpu::WriteGP0(uint32_t word) {
             uint32_t px1 = (m_transfer_x + m_transfer_cur_x) & (PS1_VRAM_WIDTH - 1);
             uint32_t py1 = (m_transfer_y + m_transfer_cur_y) & (PS1_VRAM_HEIGHT - 1);
             m_vram[py1 * PS1_VRAM_WIDTH + px1] = p1;
+            if (!m_drawn.empty()) m_drawn[py1 * PS1_VRAM_WIDTH + px1] = kDrawnScene;
 
             m_transfer_cur_x++;
             if (m_transfer_cur_x >= m_transfer_w) {
@@ -463,6 +467,8 @@ void Ps1Gpu::ExecuteGP0Command() {
                     uint16_t p = ReadVram(sx + cx, sy + cy);
                     const uint32_t x = (dx + cx) & (PS1_VRAM_WIDTH - 1), y = (dy + cy) & (PS1_VRAM_HEIGHT - 1);
                     m_vram[y * PS1_VRAM_WIDTH + x] = p;
+                    if (!m_drawn.empty())
+                        m_drawn[y * PS1_VRAM_WIDTH + x] = m_drawn[((sy + cy) & (PS1_VRAM_HEIGHT - 1)) * PS1_VRAM_WIDTH + ((sx + cx) & (PS1_VRAM_WIDTH - 1))];
                     if (m_hook) m_hook->Invalidate(x, y, 1, 1);
                 }
             }
@@ -633,6 +639,7 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
             for (int i = 0; i < n; ++i) v[i].x = x[i];
             if (m_listener) m_listener->OnSqueeze(x, n);
             precise = false;
+            f.hud = m_sq_hud;
         }
     }
     if (precise && m_listener) {
@@ -705,7 +712,7 @@ int32_t Ps1Gpu::Squeeze(const uint32_t* xy, int32_t* x, const int32_t* y, int n,
     if (m_ws2d && m_ws2d->Scene()) {
         const int32_t cx = m_ws2d->Squeeze2D(xy, x, y, n, m_drawing.x1, m_drawing.x2, textured, semi, tex);
         if (cx == Widescreen2D::kNone) return cx;
-        m_sq_num = m_ws2d->Num(), m_sq_den = m_ws2d->Den();
+        m_sq_num = m_ws2d->Num(), m_sq_den = m_ws2d->Den(), m_sq_hud = !textured || m_ws2d->KeptWidth();
         if (m_cmd_log && !m_cmd_log->empty()) {  // before the primitive's packet, the log's last entry
             const uint32_t rec[4] = {3, 0x00AB0000u, (uint32_t(cx - x0) & 0xFFFF) | uint32_t(m_ws2d->KeptWidth()) << 16,
                                      uint32_t(m_sq_num & 0xFFF) | uint32_t(m_sq_den & 0xFFF) << 12};
@@ -715,7 +722,7 @@ int32_t Ps1Gpu::Squeeze(const uint32_t* xy, int32_t* x, const int32_t* y, int n,
     }
     if (m_ws2d || !m_rsq_ready) return Widescreen2D::kNone;
     m_rsq_ready = false;
-    m_sq_num = m_rsq_num, m_sq_den = m_rsq_den;
+    m_sq_num = m_rsq_num, m_sq_den = m_rsq_den, m_sq_hud = !textured || m_rsq_keep;
     const int32_t cx = x0 + m_rsq_off;
     Widescreen2D::SqueezeX(x, n, cx, m_sq_num, m_sq_den, m_rsq_keep);
     return cx;
@@ -808,6 +815,7 @@ void Ps1Gpu::DrawLine(const Vertex& a, const Vertex& b, bool gouraud, bool semi)
 
     DrawFlags f;
     f.semi = semi;
+    f.hud = m_polyline_cx != Widescreen2D::kNone;
     f.dither = ((m_texpage >> 9) & 1) && gouraud;
     if (m_scale > 1) DrawLineOn({m_vram_hi.data(), int32_t(m_scale)}, a, b, gouraud, f);
     DrawLineOn(Vram1x(), a, b, gouraud, f);
@@ -870,7 +878,7 @@ void Ps1Gpu::DrawRectangle(uint8_t cmd) {
     {
         int32_t x[2] = {o.x, o.x + w}, y[2] = {o.y, o.y + h};
         if (Squeeze(nullptr, x, y, 2, f.textured, f.semi, (m_texpage & 0x1FF) | uint32_t(f.clut) << 16) != Widescreen2D::kNone) {
-            o.x = x[0], dw = std::max(1, x[1] - x[0]);
+            o.x = x[0], dw = std::max(1, x[1] - x[0]), f.hud = m_sq_hud;
             const int32_t xs[2] = {o.x, o.x + dw};
             if (m_listener) m_listener->OnSqueeze(xs, 2);
         }
@@ -1029,6 +1037,10 @@ void Ps1Gpu::PlotPixel(const Target& t, int32_t x, int32_t y, int32_t r, int32_t
     uint16_t pixel = static_cast<uint16_t>(c5[0] | (c5[1] << 5) | (c5[2] << 10)) | stp;
     if (m_mask_set) pixel |= 0x8000;
     t.px[addr] = pixel;
+    if (!hi && !m_drawn.empty()) {
+        if (f.hud) m_drawn[addr] |= kDrawnHud;
+        else if (!blend) m_drawn[addr] = kDrawnScene;
+    }
     if (m_hook && !hi) m_hook->Invalidate(x & 1023, y & 511, 1, 1);
 }
 
@@ -1085,6 +1097,7 @@ void Ps1Gpu::Serialize(StateIO& io) {
        m_transfer_cur_y, m_transfer_words_left);
     io.Seq(m_vram);
     if (io.Loading() && m_vram.size() != PS1_VRAM_WORDS) { io.Fail(); m_vram.resize(PS1_VRAM_WORDS); }
+    if (io.Loading() && !m_drawn.empty()) TrackDrawn();  // not saved: no void until the next screen clear
     if (io.Loading()) UpscaleRect(0, 0, PS1_VRAM_WIDTH, PS1_VRAM_HEIGHT);  // display-only mirror (no-op at 1x)
 }
 } // namespace personarm

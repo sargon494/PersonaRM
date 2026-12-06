@@ -44,6 +44,7 @@ public:
     struct Frame {
         std::vector<uint32_t> cmds;  // packets drawn since the previous flip
         std::vector<uint16_t> vram;  // VRAM at the flip to it (Ps1Gpu::GetFlipVram)
+        std::vector<uint8_t> drawn;  // its coverage (Ps1Gpu::GetFlipDrawn; empty = off)
         GpuDisplayArea disp;
         uint64_t flip_frame = 0;     // engine frame count after the flip
     };
@@ -59,6 +60,8 @@ public:
     /// area `disp` from. A still pair gives the latest frame at every t, and t never shows a frame older
     /// than an earlier t of the same or the previous pair did.
     void Render(double t, const std::vector<uint16_t>*& out, GpuDisplayArea& disp);
+    /// Coverage (Ps1Gpu::GetDrawn) of the last Render's `out`; empty when the emulated GPU does not track it.
+    const std::vector<uint8_t>& Drawn() const { return m_shown == 2 ? m_scratch.GetDrawn() : m_shown ? m_cur.drawn : m_prev.drawn; }
     /// t for a host tick at fractional engine time `time` (frames): elapsed since the latest flip over
     /// the interval between the last two flips.
     double Fraction(double time) const;
@@ -78,6 +81,7 @@ private:
     uint32_t m_count = 0;
     Match m_match;
     bool m_pair_ok = false;
+    int m_shown = 0;  // last Render: 0 the previous frame, 1 the latest, 2 a replay
     Ps1Gpu m_scratch;
 };
 

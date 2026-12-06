@@ -677,6 +677,10 @@ fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> boo
             hint(ui, "Wider 3D view; some sprites and fades may glitch. 4:3 recommended.");
         });
         ui.end_row();
+        grid_row(ui, "Room edges", |ui| {
+            dirty |= combo(ui, "wse", &mut s.widescreen_edges, &[("off", "Black"), ("glow", "Soft glow")]);
+            hint(ui, if s.widescreen == "off" { "Only with widescreen on." } else { "The empty black beside a room, at the sides of the screen." });
+        });
         grid_row(ui, "Movies", |ui| {
             dirty |= combo(ui, "fmv", &mut s.fmv_fill, &[("off", "Side bars (4:3)"), ("zoom", "Zoom (crop top/bottom)"), ("stretch", "Stretch")]);
             hint(ui, if s.widescreen == "off" { "Only with widescreen on." } else { "How movies fill the widescreen window." });
