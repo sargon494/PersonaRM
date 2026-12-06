@@ -19,6 +19,7 @@ void Mdec::Reset() {
     m_param_index = 0;
     m_dec = mdec::BlockDecoder{};
     m_block = 0;
+    m_coef_ok = 0;
     m_out.clear();
     m_ready = 0;
     m_pending.clear();
@@ -85,6 +86,7 @@ void Mdec::Command(uint32_t word) {
         m_left = word & 0xFFFF;
         m_dec = mdec::BlockDecoder{};  // unverified: a new decode command restarts at a macroblock boundary
         m_block = 0;
+        m_coef_ok = 0;
         break;
     case 2: m_left = (word & 1) ? 32 : 16; break;
     case 3: m_left = 32; break;
@@ -125,6 +127,11 @@ void Mdec::DecodeHalfword(uint16_t n) {
     if (!m_dec.Push(n, color && m_block < 2 ? m_qt_uv : m_qt_y)) return;
     int16_t* blk = m_blocks[color ? m_block : 0];
     std::memcpy(blk, m_dec.blk, sizeof(m_dec.blk));
+    if (m_tap && color) {
+        std::memcpy(m_coef[m_block], m_dec.blk, sizeof(m_dec.blk));
+        m_coef_q[m_block] = static_cast<uint8_t>(m_dec.qscale);
+        m_coef_ok |= static_cast<uint8_t>(1u << m_block);
+    }
     mdec::Idct(blk, m_scale);
     if (!color) {
         EmitMono(blk);
@@ -143,9 +150,12 @@ void Mdec::EmitColor() {
     uint8_t bytes[768];
     for (int i = 0; i < 768; ++i) bytes[i] = static_cast<uint8_t>(rgb[i]) ^ x;
     if (Depth(m_cmd) == 2) {
+        if (m_tap && m_coef_ok == 0x3F && x == 0x80) m_tap->OnMacroblock(m_coef, m_coef_q, bytes);
+        m_coef_ok = 0;
         PushBytes(bytes, 768, 6);
         return;
     }
+    m_coef_ok = 0;  // shortcut: 15bpp output is not tapped (the games' movies are 24bpp, docs/MOVIES.md)
     uint8_t out[512];
     const uint16_t stp = ((m_cmd >> 25) & 1) ? 0x8000 : 0;
     for (int p = 0; p < 256; ++p) {
@@ -191,5 +201,6 @@ void Mdec::Serialize(StateIO& io) {
     m_ready = size_t(ready);
     io.Seq(m_pending);
     if (io.Loading() && m_ready > m_out.size()) io.Fail();
+    if (io.Loading()) m_coef_ok = 0;  // the tap's coefficients of a half-decoded macroblock are gone
 }
 } // namespace personarm::hw

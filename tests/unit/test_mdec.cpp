@@ -10,6 +10,11 @@
 #include "hw/mdec.h"
 #include "rendering/bs_decoder.h"
 #include "rendering/mdec_decoder.h"
+#include "rendering/movie_enhancer.h"
+
+#include <algorithm>
+#include <cmath>
+#include <random>
 
 using namespace personarm;
 
@@ -274,6 +279,109 @@ static void TestBsV3Dc() {
     }
 }
 
+// video.fmv_quality enhanced (rendering/movie_enhancer): the float decode and its display-only tap.
+static void TestFloatIdct() {
+    std::mt19937 rng(7);
+    double worst = 0;
+    for (int n = 0; n < 200; ++n) {
+        int16_t blk[64] = {};
+        for (int i = 0; i < 64; ++i) blk[i] = static_cast<int16_t>((int(rng() % 401) - 200) / (1 + i / 8 + i % 8));
+        float f[64];
+        MovieEnhancer::FloatIdct(blk, f);
+        mdec::Idct(blk, mdec::kDefaultScale);
+        for (int i = 0; i < 64; ++i) worst = std::max(worst, double(std::fabs(f[i] - blk[i])));
+    }
+    std::printf("float IDCT vs hardware IDCT: worst %.3f\n", worst);
+    CHECK(worst <= 2.0);  // the hardware's rounding (two >>13 passes, the table's >>3); orientation must match
+    int16_t dc[64] = {};
+    dc[0] = 100;
+    float f[64];
+    MovieEnhancer::FloatIdct(dc, f);
+    for (float v : f) CHECK(std::fabs(v - 12.5f) < 1e-4f);  // 100 / 8 exactly, where the hardware gives 12
+}
+
+namespace {
+struct Recorder : mdec::MacroblockTap {
+    int calls = 0;
+    uint8_t out[768] = {};
+    int16_t cr0 = 0;
+    void OnMacroblock(const int16_t coef[6][64], const uint8_t[6], const uint8_t o[768]) override {
+        ++calls, cr0 = coef[0][0];
+        std::memcpy(out, o, 768);
+    }
+};
+std::vector<uint8_t> DecodeDc(hw::Mdec& m, int cr, int cb, int y) {
+    m.Write32(0, 0x30000006);
+    m.Write32(0, DcBlock(cr));
+    m.Write32(0, DcBlock(cb));
+    for (int i = 0; i < 4; ++i) m.Write32(0, DcBlock(y));
+    m.Tick(6 * hw::Mdec::kCyclesPerBlock);
+    std::vector<uint8_t> px;
+    for (int i = 0; i < 192; ++i) {
+        const uint32_t w = m.DmaOut();
+        for (int b = 0; b < 4; ++b) px.push_back(static_cast<uint8_t>(w >> (8 * b)));
+    }
+    return px;
+}
+void Put24(std::vector<uint16_t>& vram, int px, int py, const std::vector<uint8_t>& mb) {
+    for (int r = 0; r < 16; ++r)
+        for (int b = 0; b < 48; ++b) {
+            const int off = px * 3 + b, row = py + r;
+            uint16_t& h = vram[size_t(row) * 1024 + off / 2];
+            h = static_cast<uint16_t>(off & 1 ? (h & 0xFF) | (mb[r * 48 + b] << 8) : (h & 0xFF00) | mb[r * 48 + b]);
+        }
+}
+uint8_t Red(uint32_t p) { return uint8_t(p); }
+} // namespace
+
+static void TestMovieEnhancer() {
+    // The tap sees the macroblock and the device's output stays bit-identical.
+    hw::Mdec plain, tapped;
+    MovieEnhancer enh;
+    Recorder rec;
+    UploadDefaultTables(plain), UploadDefaultTables(tapped);
+    plain.Write32(4, 0x60000000), tapped.Write32(4, 0x60000000);
+    tapped.SetTap(&rec);
+    const std::vector<uint8_t> a0 = DecodeDc(plain, 64, 0, 0), a = DecodeDc(tapped, 64, 0, 0);
+    CHECK(a0 == a && rec.calls == 1 && rec.cr0 == 128 && std::memcmp(rec.out, a.data(), 768) == 0);
+    tapped.SetTap(&enh);
+    CHECK(DecodeDc(tapped, 64, 0, 0) == a && DecodeDc(tapped, -64, 0, 0) == DecodeDc(plain, -64, 0, 0));
+    CHECK(enh.Tapped() == 2 && enh.Cached() == 2);
+    tapped.SetTap(nullptr);
+    const std::vector<uint8_t> b = DecodeDc(tapped, -64, 0, 0);
+
+    // Two grey macroblocks, Cr +16 and -16 (R 150 and 106), 8 rows down a 32x32 24bpp display: the tile grid is
+    // found at that phase, and the chroma step at their edge becomes a bilinear ramp.
+    std::vector<uint16_t> vram(1024 * 512, 0);
+    Put24(vram, 0, 8, a);
+    Put24(vram, 16, 8, b);
+    std::vector<uint32_t> out;
+    CHECK(enh.Render(vram, 0, 0, 32, 32, out) && enh.LastHits() == 2 && out.size() == 32 * 32);
+    CHECK(Red(out[16 * 32 + 0]) == 150 && Red(out[16 * 32 + 31]) == 106);  // inside: the exact colour
+    CHECK(Red(out[16 * 32 + 15]) == 139 && Red(out[16 * 32 + 16]) == 117);  // 150 -> 106 in steps, not one jump
+    CHECK(Red(out[0]) == 0 && Red(out[30 * 32 + 5]) == 0);                // black rows: shown from VRAM
+    for (uint32_t p : out) CHECK((p >> 24) == 0xFF);
+    // Nothing decoded matches: not a movie.
+    std::vector<uint16_t> other(1024 * 512, 0x1234);
+    CHECK(!enh.Render(other, 0, 0, 32, 32, out));
+
+    // Deblocking: a small step in a flat area is smoothed, a large one (a real edge) is kept.
+    float row[8] = {10, 10, 10, 10, 14, 14, 14, 14};
+    MovieEnhancer::DeblockEdge(&row[3], &row[4], 1, 2);
+    CHECK(std::fabs(row[4] - row[3]) < 2.f && row[2] > 10.f && row[5] < 14.f && row[0] == 10.f && row[7] == 14.f);
+    float edge[8] = {10, 10, 10, 10, 90, 90, 90, 90};
+    MovieEnhancer::DeblockEdge(&edge[3], &edge[4], 1, 2);
+    CHECK(edge[3] == 10.f && edge[4] == 90.f);
+
+    // Catmull-Rom upscale: size, flat stays flat, f = 1 copies.
+    std::vector<uint32_t> flat(6 * 4, 0xFF336699u), big;
+    MovieEnhancer::Upscale(flat, 6, 4, 3, big);
+    CHECK(big.size() == 18 * 12);
+    for (uint32_t p : big) CHECK(p == 0xFF336699u);
+    MovieEnhancer::Upscale(flat, 6, 4, 1, big);
+    CHECK(big == flat);
+}
+
 int main() {
     TestZigzag();
     TestRlDecodeQuant();
@@ -284,6 +392,8 @@ int main() {
     TestAcTablePrefixFree();
     TestBsRoundTrip();
     TestBsV3Dc();
+    TestFloatIdct();
+    TestMovieEnhancer();
     std::printf("unit_test_mdec: all passed\n");
     return 0;
 }

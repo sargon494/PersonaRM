@@ -681,6 +681,10 @@ fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> boo
             dirty |= combo(ui, "fmv", &mut s.fmv_fill, &[("off", "Side bars (4:3)"), ("zoom", "Zoom (crop top/bottom)"), ("stretch", "Stretch")]);
             hint(ui, if s.widescreen == "off" { "Only with widescreen on." } else { "How movies fill the widescreen window." });
         });
+        grid_row(ui, "Movie quality", |ui| {
+            dirty |= combo(ui, "fmvq", &mut s.fmv_quality, &[("enhanced", "Enhanced"), ("original", "Original (PS1)")]);
+            hint(ui, "Enhanced: smoother colour, less blocky, sharper when enlarged. Original: as on the PS1.");
+        });
         grid_row(ui, "Window mode", |ui| dirty |= combo(ui, "wm", &mut s.window_mode, &[("windowed", "Windowed"), ("fullscreen", "Fullscreen"), ("borderless", "Borderless")]));
     });
     dirty

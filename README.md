@@ -55,7 +55,7 @@ The chosen approach is an **interpreter-first native runtime**, with static reco
 3. ✅ **First boot.** Disc 1 runs from the intro FMVs to player control and matches a reference emulator trace (gate G1). Eternal Punishment phase complete in v0.3.0.
 4. ✅ **Static recompilation.** The main executable and each overlay are translated ahead of time, with the interpreter as fallback. Delivered in v0.2.0: the launcher prepares native code from your disc on first PLAY (TinyCC, cached), and it matches the interpreter.
 5. 🔲 **Replace library routines** (video playback, pad, memory card, CD, SPU, GPU) with hand-written native code. Not started: today the game's own Sony PsyQ library code runs (recompiled) against emulated hardware registers, which is exact but not free. Each routine is replaced only where it pays off (speed, input latency, loading, enhancements) and only once a check shows identical game behaviour. See ADR-005 in [docs/research/ARCHITECTURE_DECISIONS.md](docs/research/ARCHITECTURE_DECISIONS.md).
-6. 🟡 **Host layer.** Done: SDL3 window and input, host audio, the GPU renderer on SDL_gpu (D3D12 on Windows, Vulkan on Linux) in place of the planned OpenGL display, the launcher, and the first modern enhancements (internal resolution, frame interpolation, widescreen, save states, fast-forward, mods, gameplay options, controller glyphs). Left: widescreen polish (empty room edges at the sides). The GPU renderer no longer falls back to software; only 24bpp movies are presented at 1x.
+6. 🟡 **Host layer.** Done: SDL3 window and input, host audio, the GPU renderer on SDL_gpu (D3D12 on Windows, Vulkan on Linux) in place of the planned OpenGL display, the launcher, and the first modern enhancements (internal resolution, frame interpolation, widescreen, save states, fast-forward, mods, gameplay options, controller glyphs). Left: widescreen polish (empty room edges at the sides). The GPU renderer no longer falls back to software; only 24bpp movies skip it (decoded at 1x, then upscaled on the CPU).
 
 A JIT is not planned: the PS1 workload does not call for one.
 
@@ -83,7 +83,7 @@ A JIT is not planned: the PS1 workload does not call for one.
 | Static analysis tools (`psx_analyze`: FILEPOS, file extraction, chunks, RLE, hazard scan, control-flow graph) | ✅ Implemented |
 | GTE (geometry engine) | ✅ All 22 commands, FLAG and UNR division (not yet checked against real-hardware results) |
 | GPU and VRAM | ✅ Software rasterizer: polygons, lines, sprites, textures with CLUT, semi-transparency, GPUREAD |
-| MDEC video and XA audio | ✅ Wired in; the game's FMVs decode with sound (timing values approximated) |
+| MDEC video and XA audio | ✅ Wired in; the game's FMVs decode with sound (timing values approximated). Movies are shown enhanced by default (`video.fmv_quality`, launcher "Movie quality"): a display-only float decode with smooth colour, weaker 8x8 block edges and a sharper upscale; the game, VRAM and save states are unchanged, `original` shows the PS1 picture. See [docs/MOVIES.md](docs/MOVIES.md) |
 | SPU audio | 🟡 Registers, ADPCM, pitch, ADSR and reverb on emulated time (44,100 Hz); CD/XA audio mixed in; music and sound effects play. Gaussian interpolation uses the exact hardware table (psx-spx) |
 | BIOS HLE | ✅ Kernel events, interrupt chain, patchable tables and file calls the game uses and memory card calls |
 | Interrupts, VBlank, root counters | ✅ Implemented (timing approximated) |
@@ -235,6 +235,7 @@ This is the current layout. The planned target separates the PS1 machine core fr
 | [Launcher](docs/LAUNCHER.md) | The launcher: settings, play and automatic updates |
 | [GPU Renderer](docs/GPU_RENDERER.md) | `--renderer gpu`: SDL_gpu present path, resources and measurements |
 | [Widescreen](docs/WIDESCREEN.md) | Experimental wider 3D view: how it works and its known issues |
+| [Movies](docs/MOVIES.md) | `video.fmv_quality`: the enhanced movie picture, what stays exact, measurements |
 | [Translation Tools](docs/TRANSLATION_TOOLS.md) | `p2text`: extracting and reinserting dialogue for translation |
 | [Contributing](CONTRIBUTING.md) | Bug reports, feature requests, and pull request rules |
 

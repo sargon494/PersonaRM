@@ -39,6 +39,14 @@ void YuvToRgb(const int16_t cr[64], const int16_t cb[64], const int16_t y[64], i
 /// y_to_mono for one sample: clip to signed 9 bit, saturate to -128..127 (signed result).
 int8_t YToMono(int16_t y);
 
+/// Display-only observer of hw::Mdec (video.fmv_quality enhanced, rendering/movie_enhancer.h): called for each
+/// 24bpp unsigned colour macroblock with its dequantized coefficients (Cr, Cb, Y1..Y4, raster order), each
+/// block's q_scale, and the exact 768 output bytes. It must not touch emulated state.
+struct MacroblockTap {
+    virtual ~MacroblockTap() = default;
+    virtual void OnMacroblock(const int16_t coef[6][64], const uint8_t qscale[6], const uint8_t out[768]) = 0;
+};
+
 } // namespace mdec
 
 // ───────────────────────────────────────────────────────────────────────────

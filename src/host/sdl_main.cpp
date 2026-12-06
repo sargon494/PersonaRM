@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -31,6 +32,7 @@
 #include "rendering/controller_glyphs.h"
 #include "rendering/frame_interp.h"
 #include "rendering/gpu_renderer.h"
+#include "rendering/movie_enhancer.h"
 #include "rendering/vram_texture_hook.h"
 #include "glyph_data.h"  // generated: the Kenney glyph PNGs (cmake/embed_glyphs.cmake)
 
@@ -57,6 +59,8 @@ static void Usage() {
                          "                       (2D-only and FMV frames stay 4:3; docs/WIDESCREEN.md)\n"
                          "  --fmv-fill F         movies with --widescreen (video.fmv_fill): off (default, 4:3 with side\n"
                          "                       bars), zoom (fill the width, crop top and bottom) or stretch\n"
+                         "  --fmv-quality Q      movies (video.fmv_quality): enhanced (default: smoother decode, deblocked,\n"
+                         "                       upscaled; display only, docs/MOVIES.md) or original (the PS1 picture)\n"
                          "  --glyphs G           the games' button icons as controller buttons (input.glyphs): auto (default,\n"
                          "                       from the connected gamepad), playstation, xbox, nintendo or off (original)\n"
                          "  --pgxp               PGXP-style vertex precision (video.pgxp): sub-pixel 3D vertices and\n"
@@ -196,6 +200,9 @@ int main(int argc, char** argv) {
         } else SDL_SetWindowFullscreen(window, false);
     };
     apply_mode(window_mode);
+    // QA hook: PRM_WINDOW_SIZE=WxH sets the client size (screenshots at sizes the desktop lacks, e.g. 3840x2160 --hidden).
+    if (int qw = 0, qh = 0; std::getenv("PRM_WINDOW_SIZE") && std::sscanf(std::getenv("PRM_WINDOW_SIZE"), "%dx%d", &qw, &qh) == 2)
+        SDL_SetWindowSize(window, qw, qh);
     std::printf("[settings] file=%s window=%s x%d integer=%d aspect=%s vsync=%d interp=%d renderer=%s scale=%d volume=%d mute=%d pause_on_focus_loss=%d\n",
                 settings_path.c_str(), window_mode.c_str(), cfg.video.window_scale, cfg.video.integer_scaling,
                 cfg.video.aspect.c_str(), vsync, interp_hz, use_gpu ? "gpu" : "software", scale, cfg.audio.master_volume, cfg.audio.mute, cfg.pause_on_focus_loss);
@@ -407,6 +414,15 @@ int main(int argc, char** argv) {
     const uint64_t window_shot_frame = std::getenv("PRM_WINDOW_SHOT_FRAME") ? std::strtoull(std::getenv("PRM_WINDOW_SHOT_FRAME"), nullptr, 10) : 0;
     bool window_shot_done = false;
     int fmv_top = 0, fmv_bottom = 0;  // video.fmv_fill zoom: non-black rows of the movie since its last black picture
+    // video.fmv_quality enhanced (docs/MOVIES.md): a display-only second decode of the MDEC's macroblocks.
+    MovieEnhancer movie;
+    const bool fmv_enhanced = cfg.video.fmv_quality == "enhanced";
+    if (fmv_enhanced) engine.SetMdecTap(&movie);
+    std::vector<uint32_t> movie_src, movie_rgba, movie_big;  // exact picture it was made from, enhanced 1x, upscaled
+    bool movie_ok = false;
+    int movie_f = 0, movie_tw = 0, movie_th = 0;
+    SDL_Texture* movie_tex = nullptr;
+    uint64_t movie_ns = 0, movie_up_ns = 0, movie_pictures = 0, movie_hits = 0, movie_tiles = 0;  // cost, reported at exit
     std::string toast_text;  // host overlay (drawn after the picture is presented to the window target)
     uint64_t toast_until = 0;
     auto state_path = [&] {
@@ -727,6 +743,13 @@ int main(int argc, char** argv) {
             }
         }
 
+        // QA hook: PRM_STATE_AT=N:file writes a save state at the end of frame N (host options such as
+        // video.fmv_quality must leave it bit-identical).
+        if (const char* sa = std::getenv("PRM_STATE_AT"); sa && std::strtoull(sa, nullptr, 10) == frame && std::strchr(sa, ':')) {
+            std::vector<uint8_t> buf;
+            engine.SaveState(buf);
+            std::ofstream(std::strchr(sa, ':') + 1, std::ios::binary).write(reinterpret_cast<const char*>(buf.data()), std::streamsize(buf.size()));
+        }
         // Fast-forward presents one emulated frame out of ff_max (the display rate stays ~60 Hz, vsync or not).
         if (speed > 1 && ++ff_frames % uint64_t(speed) != 0 && !(max_frames && frame >= max_frames)) {
             pace(slot_ns);
@@ -798,13 +821,27 @@ int main(int argc, char** argv) {
                 for (uint32_t p : rgba)
                     if (p & 0xFFFFFFu) { ++lit_frames; break; }
             }
+            // video.fmv_quality enhanced: the movie picture from the display-only decode (rgba stays the exact one).
+            bool movie_new = false;
+            const bool movie_now = fmv_enhanced && d.is_24bit && !off;
+            if (movie_now && rgba != movie_src) {  // a new picture (movies change every 2-4 frames)
+                const uint64_t t0 = SDL_GetTicksNS();
+                movie_src = rgba;
+                movie_ok = movie.Render(*vram, d.x, d.y, w, h, movie_rgba);
+                movie_new = true;
+                if (movie_ok) movie_ns += SDL_GetTicksNS() - t0, ++movie_pictures, movie_hits += movie.LastHits(), movie_tiles += movie.LastTiles();
+            }
+            const bool show_movie = movie_now && movie_ok;
             if (dump) {  // t999 = live, not interpolated
                 char name[64];
                 std::snprintf(name, sizeof name, "/f%06llu_%d_t%03d.png", (unsigned long long)frame, s,
                               t < 0 ? 999 : int(t * 100 + 0.5));
                 PngCodec::EncodeToFile(dump_dir + name, w, h, reinterpret_cast<const uint8_t*>(rgba.data()));
+                if (show_movie)  // the enhanced picture at 1x next to the exact one
+                    PngCodec::EncodeToFile(dump_dir + std::string(name).insert(std::strlen(name) - 4, "_e"), w, h,
+                                           reinterpret_cast<const uint8_t*>(movie_rgba.data()));
             }
-            if (!shown) {
+            if (!shown && !show_movie) {
                 if (!texture || tex_w != int(w) || tex_h != int(h)) {
                     if (texture) SDL_DestroyTexture(texture);
                     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, int(w), int(h));
@@ -831,7 +868,25 @@ int main(int argc, char** argv) {
             const host::Rect r = host::PresentRect(win_w, win_h, cfg.video.aspect == "stretch", cfg.video.integer_scaling, sr.h,
                                                    wide_now || fmv_fill ? win_aw : 4, wide_now || fmv_fill ? win_ah : 3);
             const SDL_FRect dst{float(r.x), float(r.y), float(r.w), float(r.h)};
-            const SDL_FRect crop{float(sr.x), float(sr.y), float(sr.w), float(sr.h)};
+            SDL_FRect crop{float(sr.x), float(sr.y), float(sr.w), float(sr.h)};
+            if (show_movie) {  // Catmull-Rom up to a whole multiple near the shown size; the window scaler does the rest
+                const int f = std::clamp(r.h / std::max(sr.h, 1), 1, 4);
+                if (movie_new || f != movie_f || !movie_tex) {
+                    const uint64_t t0 = SDL_GetTicksNS();
+                    MovieEnhancer::Upscale(movie_rgba, int(w), int(h), f, movie_big);
+                    if (!movie_tex || movie_tw != int(w) * f || movie_th != int(h) * f) {
+                        if (movie_tex) SDL_DestroyTexture(movie_tex);
+                        movie_tw = int(w) * f, movie_th = int(h) * f;
+                        movie_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, movie_tw, movie_th);
+                        SDL_SetTextureScaleMode(movie_tex, SDL_SCALEMODE_LINEAR);
+                    }
+                    SDL_UpdateTexture(movie_tex, nullptr, movie_big.data(), movie_tw * 4);
+                    movie_f = f;
+                    movie_up_ns += SDL_GetTicksNS() - t0;
+                }
+                shown = movie_tex;
+                crop = {crop.x * f, crop.y * f, crop.w * f, crop.h * f};
+            }
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
             SDL_RenderClear(renderer);
             SDL_RenderTexture(renderer, shown, fmv_fill ? &crop : nullptr, &dst);
@@ -923,6 +978,11 @@ int main(int argc, char** argv) {
     if (interp_frames)
         std::printf("[interp] %llu synthesized pictures, %.3f ms each\n", (unsigned long long)interp_frames,
                     double(interp_ns) / 1e6 / double(interp_frames));
+    if (movie_pictures)
+        std::printf("[movies] %llu enhanced pictures: display decode %.3f ms + upscale %.3f ms each, %llu macroblocks tapped, %.1f%% of tiles from them\n",
+                    (unsigned long long)movie_pictures, double(movie_ns) / 1e6 / double(movie_pictures),
+                    double(movie_up_ns) / 1e6 / double(movie_pictures), (unsigned long long)movie.Tapped(),
+                    100.0 * double(movie_hits) / double(std::max<uint64_t>(movie_tiles, 1)));
     std::printf("[SDL] frames=%llu non-black=%llu audio_samples=%llu\n", (unsigned long long)engine.GetFrameCount(),
                 (unsigned long long)lit_frames, (unsigned long long)audio_samples);
     engine.GetGpu().SetCommandLog(nullptr);
@@ -935,11 +995,13 @@ int main(int argc, char** argv) {
     if (!engine.FlushMemoryCards()) std::fprintf(stderr, "a memory card could not be written\n");
     engine.SetMemoryCard(0, nullptr);
     engine.SetMemoryCard(1, nullptr);
+    engine.SetMdecTap(nullptr);
     engine.Shutdown();
     for (auto& [name, g] : glyph_tex)
         if (g.tex) SDL_DestroyTexture(g.tex);
     for (SDL_Gamepad* g : gamepads) SDL_CloseGamepad(g);
     if (texture) SDL_DestroyTexture(texture);
+    if (movie_tex) SDL_DestroyTexture(movie_tex);
     if (audio) SDL_DestroyAudioStream(audio);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);

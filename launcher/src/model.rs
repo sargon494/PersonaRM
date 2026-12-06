@@ -233,6 +233,8 @@ pub struct GameSettings {
     pub widescreen: String,
     /// `video.fmv_fill`: movies in a widescreen window, off | zoom | stretch.
     pub fmv_fill: String,
+    /// `video.fmv_quality`: movie picture, original | enhanced (display-only decode, docs/MOVIES.md).
+    pub fmv_quality: String,
     /// `video.pgxp`: precise 3D vertices (GPU renderer at 2x or more).
     pub pgxp: bool,
     pub volume: u32,
@@ -270,6 +272,7 @@ impl Default for GameSettings {
             window_mode: "windowed".into(),
             widescreen: "off".into(),
             fmv_fill: "off".into(),
+            fmv_quality: "enhanced".into(),
             pgxp: false,
             volume: 100,
             mute: false,
@@ -366,6 +369,7 @@ impl GameSettings {
             window_mode: s(&["video", "window_mode"], &d.window_mode),
             widescreen: s(&["video", "widescreen"], &d.widescreen),
             fmv_fill: s(&["video", "fmv_fill"], &d.fmv_fill),
+            fmv_quality: s(&["video", "fmv_quality"], &d.fmv_quality),
             pgxp: b(&["video", "pgxp"], d.pgxp),
             volume: u(&["audio", "master_volume"], d.volume).min(100),
             mute: b(&["audio", "mute"], d.mute),
@@ -393,6 +397,7 @@ impl GameSettings {
         set(doc, &["video", "window_mode"], json!(self.window_mode));
         set(doc, &["video", "widescreen"], json!(self.widescreen));
         set(doc, &["video", "fmv_fill"], json!(self.fmv_fill));
+        set(doc, &["video", "fmv_quality"], json!(self.fmv_quality));
         set(doc, &["video", "pgxp"], json!(self.pgxp));
         if (1..=4).contains(&resolution) {
             set(doc, &["video", "resolution_scale"], json!(resolution));
@@ -748,12 +753,24 @@ mod tests {
     #[test]
     fn apply_to_empty_or_garbage_and_roundtrip() {
         for mut doc in [json!({}), json!(null), json!([1]), json!({"video": 7})] {
-            let s = GameSettings { widescreen: "21:9".into(), fmv_fill: "zoom".into(), glyphs: "xbox".into(), window_mode: "borderless".into(), ..Default::default() };
+            let s = GameSettings { widescreen: "21:9".into(), fmv_fill: "zoom".into(), fmv_quality: "original".into(), glyphs: "xbox".into(), window_mode: "borderless".into(), ..Default::default() };
             s.apply(&mut doc, &serials(), 0);
             assert_eq!(doc["version"], 1);
             assert!(doc["video"].get("resolution_scale").is_none(), "auto/>4 is CLI-only");
             assert_eq!(GameSettings::from_value(&doc, &serials()), s);
         }
+    }
+
+    #[test]
+    fn fmv_quality_setting() {
+        assert_eq!(GameSettings::from_value(&json!({}), &serials()).fmv_quality, "enhanced");
+        let mut doc = json!({"video": {"fmv_quality": "original", "fmv_fill": "zoom"}});
+        let mut s = GameSettings::from_value(&doc, &serials());
+        assert_eq!(s.fmv_quality, "original");
+        s.fmv_quality = "enhanced".into();
+        s.apply(&mut doc, &serials(), 0);
+        assert_eq!(doc["video"]["fmv_quality"], "enhanced");
+        assert_eq!(doc["video"]["fmv_fill"], "zoom");
     }
 
     #[test]
