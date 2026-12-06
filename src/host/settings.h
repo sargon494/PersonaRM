@@ -27,6 +27,7 @@ struct VideoSettings {
     int resolution_scale = 1;              // internal resolution (display only): software 1..4, gpu 1..9; 0 = "auto" (gpu)
     int fast_forward_max = 4;              // 2..16: fast-forward speed cap (x real time)
     std::string widescreen = "off";        // off | W:H wider than 4:3 (16:9, 21:9...): GTE widescreen, docs/WIDESCREEN.md
+    std::string widescreen_edges = "off";  // off | glow: the void beside a set in widescreen, docs/WIDESCREEN.md
     std::string fmv_fill = "off";          // off | zoom | stretch: movies in a widescreen window, docs/WIDESCREEN.md
     std::string fmv_quality = "enhanced";  // original | enhanced: display-only movie decode and upscale, docs/MOVIES.md
     bool pgxp = false;                     // PGXP-style vertex precision (gpu renderer at 2x or more), docs/PGXP.md

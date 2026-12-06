@@ -78,6 +78,38 @@ The host GPU renderer (`--renderer gpu`, [GPU_RENDERER.md](GPU_RENDERER.md)) get
 software rasterizer reports each squeezed 2D primitive and line to it, so 2D over 3D keeps 4:3 there too
 (checked at f6700, 16:9, 4x).
 
+### Room edges: `video.widescreen_edges`
+
+`--widescreen-edges`, settings `video.widescreen_edges`, launcher Video page "Room edges": `off` (default: the
+black void, as before) or `glow`.
+
+**Measured** (map tour at 16:9, the last lit frame of each area 300-600 frames after the warp, each distinct
+picture once; "void" = nothing opaque drawn since the game's black screen clear, so dark scenery, wipes and
+other drawn black do not count). The side bands are the 40 px at each side the 4:3 view did not show:
+
+| | EP JP disc 1 | Innocent Sin (translated) |
+|---|---|---|
+| distinct scenes | 256 | 332 |
+| void in more than 2 / 10 / 25 / 50% of the side bands | 207 / 171 / 121 / 51 | 273 / 251 / 190 / 74 |
+| sides that are void from top to bottom | 41 of 512 | 65 of 664 |
+| side void on rows already void at the 4:3 picture's edge | 76% | 78% |
+| of the scenes over 10%: the 4:3 view itself has (almost) no void, under 1% | 7 | 8 |
+| over 25% of the side bands drawn, but black | 14 | 20 |
+
+So most of it is not new: the sets stand on black and the 4:3 game shows that black at its own edge too.
+That rules out narrowing the view (it would help 15 scenes of 588) and filling only the rows that 4:3
+filled (the halo would start halfway along a set's outline).
+
+**`glow`** (`src/rendering/edge_fill.h`): void pixels get the blurred colour of the set around them (sigma 32 px)
+at 60%, fading to black with distance. It eases in across the old 4:3 edge (from 32 px inside to 16 px outside
+it), so the middle keeps the game's black. `Ps1Gpu::TrackDrawn` keeps the coverage per VRAM pixel; blended
+layers (fades, tints) do not fill the void, and HUD 2D is ignored as a light source, so a portrait does
+not make it pulse. 1-px cracks between a set's polygons have almost no void around them and get none. There is no state or smoothing in time: it is a continuous function of the picture, also
+computed for each interpolated one. It is a layer blended (MAX) over the picture in the window, so VRAM, save
+states and `--dump-dir` are unchanged, and it works with both renderers (at 1x detail). `--screenshot` shows it.
+About 0.45 ms per presented picture (software 1x), 0.9 ms with `--renderer gpu`.
+Sets staged on black on purpose (the ceremony, f9500-11500) get the halo at the sides too.
+
 ### 2D over 3D
 
 The GPU only sees final screen coordinates, so 2D drawn on a W:H frame would be 33% too wide at 16:9.
@@ -234,6 +266,7 @@ precise positions.
    on main); this is not a widescreen issue and is not fixed here.
 2. **Room edges.** Rooms are built for a 4:3 camera; at the sides the black void outside the set
    shows (office, f18950). Correct emulation of the wider view, but it looks unfinished on a TV.
+   `video.widescreen_edges` `glow` softens it ("Room edges" above); it does not add scenery.
 3. **Aspect switch delay.** The 4:3 / W:H choice uses "any projection in the last 30 frames": opening
    the main menu shows about half a second of stretched menu before it snaps to 4:3, and a 3D scene
    right after a 2D screen starts stretched for one frame or so... it switches as soon as the GTE

@@ -460,7 +460,8 @@ bool FrameInterpolator::Consume(std::vector<uint32_t>& log, const Ps1Gpu& gpu, u
     // At the flip, not after the emulated frame: the next segment may already have drawn over it, and the
     // replay of a segment must start from the VRAM it was drawn over (the previous flip's).
     m_cur.vram = gpu.GetFlipVram();
-    if (m_prev.vram.empty()) m_prev.vram = m_cur.vram;
+    m_cur.drawn = gpu.GetFlipDrawn();
+    if (m_prev.vram.empty()) m_prev.vram = m_cur.vram, m_prev.drawn = m_cur.drawn;
     m_match = MatchPrimitives(m_prev.cmds, m_cur.cmds, kMaxJump);
     const GpuDisplayArea &a = m_prev.disp, &b = m_cur.disp;
     m_pair_ok = m_count >= 2 && !b.is_24bit && a.width == b.width && a.height == b.height && m_match.prims &&
@@ -475,15 +476,17 @@ double FrameInterpolator::Fraction(double time) const {
 
 void FrameInterpolator::Render(double t, const std::vector<uint16_t>*& out, GpuDisplayArea& disp) {
     // Not interpolable: the latest frame at once (holding the previous one only adds latency).
-    if (t >= 1 || !m_pair_ok) { out = &m_cur.vram; disp = m_cur.disp; return; }
-    if (t <= 0) { out = &m_prev.vram; disp = m_prev.disp; return; }
+    if (t >= 1 || !m_pair_ok) { out = &m_cur.vram; m_shown = 1; disp = m_cur.disp; return; }
+    if (t <= 0) { out = &m_prev.vram; m_shown = 0; disp = m_prev.disp; return; }
     LerpCommands(m_prev.cmds, m_cur.cmds, m_match, t, kMaxJump, m_lerped);
     // Replayed over the VRAM cur's segment was drawn over: unmoved, it redraws cur exactly (replayed over cur
     // itself, blended and partly covered primitives drew twice: brighter, seams, stale pixels).
     m_scratch.SetVram(m_prev.vram);
+    m_scratch.SetDrawn(m_prev.drawn);
     m_scratch.WriteGP1(0x01000000);  // reset the command buffer: replay starts on a packet boundary
     Replay(m_scratch, m_lerped);
     out = &m_scratch.GetVram();
+    m_shown = 2;
     disp = m_cur.disp;
 }
 

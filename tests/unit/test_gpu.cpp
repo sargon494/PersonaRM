@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include "rendering/edge_fill.h"
 #include "rendering/ps1_gpu.h"
 #include "rendering/widescreen_2d.h"
 
@@ -545,7 +546,51 @@ static void TestWidescreenKeepWidth() {
     CHECK_EQ("across the centre", c[1] - c[0], 3);
 }
 
+// video.widescreen_edges: which pixels are void (never drawn since the clear), and the glow layer made from them.
+static void TestEdgeGlow() {
+    Ps1Gpu gpu;
+    gpu.TrackDrawn();
+    FullArea(gpu);
+    std::vector<uint32_t> out;
+    const auto glow = [&] { return personarm::EdgeGlow(gpu.GetVram(), gpu.GetDrawn(), 0, 0, 320, 240, 3, 4, out); };
+    const auto at = [&](int x, int y) { return out[size_t(y) * 320 + x] & 0xFFFFFF; };
+    CHECK_EQ("unknown VRAM: no void", glow(), false);
+    Send(gpu, {0x02000000, XY(0, 0), XY(320, 240)});              // clear to black
+    Send(gpu, {0x60808080, XY(40, 0), XY(260, 240)});             // the set: grey, ends at x 40 and 300
+    Send(gpu, {0x60000000, XY(300, 200), XY(20, 40)});            // deliberate black drawn beside it
+    const std::vector<uint16_t> before = gpu.GetVram();
+    CHECK_EQ("void at the sides", glow(), true);
+    CHECK_EQ("VRAM untouched", gpu.GetVram() == before, true);
+    CHECK_EQ("beside the set: lit, dimmer than it", at(36, 100) > 0x202020 && at(36, 100) < 0x606060, true);
+    CHECK_EQ("fades away from the set", (at(0, 100) & 0xFF) < (at(36, 100) & 0xFF) / 2, true);
+    CHECK_EQ("the set itself", at(60, 100), 0);
+    CHECK_EQ("drawn black is not void", at(310, 220), 0);
+    Send(gpu, {0x60808080, XY(0, 0), XY(320, 240), 0x02000000, XY(16, 100), XY(16, 1)});  // a crack in a full picture
+    CHECK_EQ("a crack is not an edge", glow() && at(20, 100) > 0, false);
+    Send(gpu, {0x02000000, XY(0, 0), XY(320, 240), 0x60808080, XY(40, 0), XY(260, 240)});
+    // A fade / tint over everything (blended) does not fill the void.
+    Send(gpu, {0xE1000020, 0x62080808, XY(0, 0), XY(320, 240)});
+    CHECK_EQ("a tint leaves the void", glow() && at(36, 100) > 0, true);
+    Send(gpu, {0x02000000, XY(0, 0), XY(320, 240), 0x60808080, XY(0, 0), XY(140, 240), 0x60808080, XY(180, 0), XY(140, 240)});
+    CHECK_EQ("void in the middle of the 4:3 view stays black", glow(), false);
+    Send(gpu, {0x02400000, XY(0, 0), XY(320, 240)});
+    CHECK_EQ("a coloured clear is a backdrop", glow(), false);
+    // Widescreen HUD (a portrait) changes nothing in the void it does not cover.
+    personarm::Widescreen2D ws(3, 4);
+    gpu.SetWidescreen2D(&ws);
+    Send(gpu, {0x02000000, XY(0, 0), XY(320, 240), 0xE4000000 | 319 | (239 << 10)});
+    for (uint32_t v : {XY(40, 0), XY(300, 0), XY(40, 239)}) ws.NoteProjected(v);
+    Send(gpu, {0x20808080, XY(40, 0), XY(300, 0), XY(40, 239)});  // a 3D triangle
+    CHECK_EQ("3D set", glow(), true);
+    const std::vector<uint32_t> set = out;
+    Send(gpu, {0xE1000000, 0x600000FF, XY(240, 120), XY(60, 60)});  // squeezed HUD over the void and the set
+    CHECK_EQ("HUD drawn", gpu.ReadVram(225, 130), 0x1F);
+    CHECK_EQ("HUD over void", gpu.GetDrawn()[130 * 1024 + 225], Ps1Gpu::kDrawnHud);
+    CHECK_EQ("HUD does not light the void", glow() && at(300, 130) == (set[130 * 320 + 300] & 0xFFFFFF) && at(290, 60) == (set[60 * 320 + 290] & 0xFFFFFF), true);
+}
+
 int main() {
+    TestEdgeGlow();
     TestWidescreenKeepWidth();
     TestWidescreen2D();
     TestWidescreenRules();

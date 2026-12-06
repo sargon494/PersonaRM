@@ -173,6 +173,14 @@ public:
 
     /// Host GPU renderer listener; null = off (default).
     void SetDrawListener(GpuDrawListener* l) { m_listener = l; }
+    /// Display-only coverage (video.widescreen_edges, rendering/edge_fill.h), a byte per 1x VRAM pixel: what was
+    /// drawn there since the last black fill (the game's screen clear). kDrawnScene: something opaque, an upload; kDrawnHud: widescreen HUD 2D on top; 0 = void, or only blended over (a fade or tint does not fill
+    /// the void). Empty = off (default).
+    static constexpr uint8_t kDrawnScene = 1, kDrawnHud = 2;
+    void TrackDrawn() { m_drawn.assign(PS1_VRAM_WORDS, kDrawnScene); }
+    void SetDrawn(const std::vector<uint8_t>& drawn) { m_drawn = drawn; }  // a replay GPU: goes with SetVram
+    const std::vector<uint8_t>& GetDrawn() const { return m_drawn; }
+    const std::vector<uint8_t>& GetFlipDrawn() const { return m_flip_drawn; }  // of GetFlipVram
     uint32_t GetTexpage() const { return m_texpage; }      // E1h bits 0-13
     uint32_t GetTexWindow() const { return m_texwindow; }  // E2h bits 0-19
     bool GetMaskSet() const { return m_mask_set; }
@@ -190,6 +198,7 @@ private:
         bool textured = false;
         bool raw = false;      // raw texture (no modulation)
         bool semi = false;     // semi-transparency requested
+        bool hud = false;      // widescreen HUD 2D (TrackDrawn)
         bool dither = false;   // E1.9 and (gouraud or modulated texture)
         uint16_t clut = 0;     // CLUT attribute (X/16 in bits 0-5, Y in bits 6-14)
         bool uv_limit = false; // scaled polygon: fine samples clamped to the texels lim (UvLimits)
@@ -257,6 +266,7 @@ private:
     int32_t m_polyline_cx = INT32_MIN;  // widescreen: centre the polyline's 2D vertices are squeezed around (or kNone)
     // Widescreen squeeze of the current 2D primitive (factor num/den), and a replay's recorded squeeze (below).
     int32_t m_sq_num = 1, m_sq_den = 1;
+    bool m_sq_hud = false;  // the squeezed primitive is HUD, not a scene sprite
     int32_t m_rsq_off = 0, m_rsq_num = 1, m_rsq_den = 1;
     int m_rsq_words = 0;
     bool m_rsq_ready = false, m_rsq_keep = false;
@@ -274,6 +284,7 @@ private:
 
     // 1 MB VRAM (1024x512 16-bit pixels in RGB 1:5:5:5)
     std::vector<uint16_t> m_vram;
+    std::vector<uint8_t> m_drawn, m_flip_drawn;  // TrackDrawn
     uint32_t m_scale = 1;
     std::vector<uint16_t> m_vram_hi;  // display-only scaled mirror (SetResolutionScale)
 

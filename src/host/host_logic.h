@@ -150,6 +150,7 @@ struct HostOptions {
     int battle_speed = 0;           // --battle-speed 1..3 (0 = the settings file decides)
     std::string widescreen;         // --widescreen off|16:9|21:9|W:H (empty = the settings file decides)
     std::string fmv_fill;           // --fmv-fill off|zoom|stretch (empty = the settings file decides)
+    std::string widescreen_edges;   // --widescreen-edges off|glow (empty = the settings file decides)
     std::string fmv_quality;        // --fmv-quality original|enhanced (empty = the settings file decides)
     std::string glyphs;             // --glyphs auto|playstation|xbox|nintendo|off (empty = the settings file decides)
     std::string memcard[2];         // --memcard1/2: raw .mcd per slot, empty = no card

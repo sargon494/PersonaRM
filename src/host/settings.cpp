@@ -161,6 +161,7 @@ Settings ParseSettings(const std::string& text, std::vector<std::string>* w) {
     else GetInt(video, "video", "fps_target", 30, 120, s.video.fps_target, w);
     GetInt(video, "video", "fast_forward_max", 2, 16, s.video.fast_forward_max, w);
     GetString(video, "video", "widescreen", s.video.widescreen, w);
+    GetEnum(video, "video", "widescreen_edges", {"off", "glow"}, s.video.widescreen_edges, w);
     GetEnum(video, "video", "fmv_fill", {"off", "zoom", "stretch"}, s.video.fmv_fill, w);
     GetEnum(video, "video", "fmv_quality", {"original", "enhanced"}, s.video.fmv_quality, w);
     GetBool(video, "video", "pgxp", s.video.pgxp, w);
@@ -250,6 +251,7 @@ std::string DumpSettings(const Settings& s) {
     else v.Set("resolution_scale", "auto");
     v.Set("fast_forward_max", s.video.fast_forward_max);
     v.Set("widescreen", s.video.widescreen);
+    v.Set("widescreen_edges", s.video.widescreen_edges);
     v.Set("fmv_fill", s.video.fmv_fill);
     v.Set("fmv_quality", s.video.fmv_quality);
     v.Set("pgxp", s.video.pgxp);
@@ -320,6 +322,7 @@ Settings ApplyCli(Settings s, const HostOptions& o, const std::string& serial) {
     if (o.resolution_scale_given) s.video.resolution_scale = int(o.resolution_scale);
     if (!o.renderer.empty()) s.video.renderer = o.renderer;
     if (!o.widescreen.empty()) s.video.widescreen = o.widescreen;
+    if (!o.widescreen_edges.empty()) s.video.widescreen_edges = o.widescreen_edges;
     if (!o.fmv_fill.empty()) s.video.fmv_fill = o.fmv_fill;
     if (!o.fmv_quality.empty()) s.video.fmv_quality = o.fmv_quality;
     if (!o.glyphs.empty()) s.glyphs = o.glyphs;

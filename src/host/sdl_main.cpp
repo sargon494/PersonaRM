@@ -29,6 +29,7 @@
 #include "loader/png_codec.h"
 #include "recomp/runtime/generated_modules.h"
 #include "recomp/runtime/native_cache.h"
+#include "rendering/edge_fill.h"
 #include "rendering/controller_glyphs.h"
 #include "rendering/frame_interp.h"
 #include "rendering/gpu_renderer.h"
@@ -57,6 +58,8 @@ static void Usage() {
                          "                       (SDL_gpu: D3D12, Vulkan; docs/GPU_RENDERER.md); then --resolution-scale 1-9 or auto\n"
                          "  --widescreen A       off (default), 16:9, 21:9 or W:H: wider 3D view, shown at that aspect\n"
                          "                       (2D-only and FMV frames stay 4:3; docs/WIDESCREEN.md)\n"
+                         "  --widescreen-edges E the black void beside a room with --widescreen (video.widescreen_edges):\n"
+                         "                       off (default) or glow (a dim blur of the room fades into it; display only)\n"
                          "  --fmv-fill F         movies with --widescreen (video.fmv_fill): off (default, 4:3 with side\n"
                          "                       bars), zoom (fill the width, crop top and bottom) or stretch\n"
                          "  --fmv-quality Q      movies (video.fmv_quality): enhanced (default: smoother decode, deblocked,\n"
@@ -413,6 +416,13 @@ int main(int argc, char** argv) {
     const char* window_shot = std::getenv("PRM_WINDOW_SHOT");
     const uint64_t window_shot_frame = std::getenv("PRM_WINDOW_SHOT_FRAME") ? std::strtoull(std::getenv("PRM_WINDOW_SHOT_FRAME"), nullptr, 10) : 0;
     bool window_shot_done = false;
+    // video.widescreen_edges glow (rendering/edge_fill.h): a layer over the picture, the same for both renderers.
+    const bool edge_glow = widescreen && cfg.video.widescreen_edges == "glow";
+    if (edge_glow) engine.GetGpu().TrackDrawn();
+    std::vector<uint32_t> edge_rgba;
+    SDL_Texture* edge_tex = nullptr;
+    int edge_w = 0, edge_h = 0;
+    uint64_t edge_ns = 0, edge_pictures = 0;  // cost, reported at exit
     int fmv_top = 0, fmv_bottom = 0;  // video.fmv_fill zoom: non-black rows of the movie since its last black picture
     // video.fmv_quality enhanced (docs/MOVIES.md): a display-only second decode of the MDEC's macroblocks.
     MovieEnhancer movie;
@@ -769,6 +779,7 @@ int main(int argc, char** argv) {
         int sub = int(phases.size());
         for (int s = 0; s < sub; ++s) {
             const std::vector<uint16_t>* vram = &gpu.GetVram();
+            const std::vector<uint8_t>* drawn = &gpu.GetDrawn();
             GpuDisplayArea d = gpu.GetDisplayArea();
             bool off = (gpu.ReadGPUSTAT() >> 23) & 1;
             double t = -1;
@@ -780,6 +791,7 @@ int main(int argc, char** argv) {
                 src = lerp ? GpuRenderer::kReplay : t >= 1 || !interp.PairOk() ? GpuRenderer::kCur : GpuRenderer::kPrev;
                 if (lerp && use_gpu) gpu_renderer.BeginReplay(interp.Scratch());  // the replay draws at s x too
                 interp.Render(t, vram, d);
+                drawn = &interp.Drawn();
                 if (lerp && use_gpu) gpu_renderer.EndReplay();
                 if (lerp) interp_ns += SDL_GetTicksNS() - t0, ++interp_frames;
                 off = false;
@@ -890,6 +902,25 @@ int main(int argc, char** argv) {
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
             SDL_RenderClear(renderer);
             SDL_RenderTexture(renderer, shown, fmv_fill ? &crop : nullptr, &dst);
+            if (edge_glow && wide_now && !d.is_24bit && !off) {
+                const uint64_t t0 = SDL_GetTicksNS();
+                const int ew = d.width ? d.width : 320, eh = d.height ? d.height : 240;
+                if (EdgeGlow(*vram, *drawn, d.x, d.y, ew, eh, ws->Num(), ws->Den(), edge_rgba)) {
+                    if (!edge_tex || edge_w != ew || edge_h != eh) {
+                        if (edge_tex) SDL_DestroyTexture(edge_tex);
+                        edge_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, ew, eh);
+                        SDL_SetTextureScaleMode(edge_tex, SDL_SCALEMODE_LINEAR);
+                        // MAX: a tinted void or a set's edge keeps the brighter of the two; a renderer without it adds.
+                        const SDL_BlendMode most = SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_MAXIMUM,
+                                                                              SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_MAXIMUM);
+                        if (!SDL_SetTextureBlendMode(edge_tex, most)) SDL_SetTextureBlendMode(edge_tex, SDL_BLENDMODE_ADD);
+                        edge_w = ew, edge_h = eh;
+                    }
+                    SDL_UpdateTexture(edge_tex, nullptr, edge_rgba.data(), ew * 4);
+                    SDL_RenderTexture(renderer, edge_tex, nullptr, &dst);
+                }
+                edge_ns += SDL_GetTicksNS() - t0, ++edge_pictures;
+            }
             // Controller glyphs over the game's icons (before --screenshot reads the window: they are part of the picture).
             const std::string glyph_layout =
                 host::GlyphLayout(cfg.glyphs, gamepads.empty() ? "" : SDL_GetGamepadStringForType(SDL_GetGamepadType(gamepads[0])));
@@ -978,6 +1009,8 @@ int main(int argc, char** argv) {
     if (interp_frames)
         std::printf("[interp] %llu synthesized pictures, %.3f ms each\n", (unsigned long long)interp_frames,
                     double(interp_ns) / 1e6 / double(interp_frames));
+    if (edge_pictures)
+        std::printf("[edges] %llu pictures, %.3f ms each\n", (unsigned long long)edge_pictures, double(edge_ns) / 1e6 / double(edge_pictures));
     if (movie_pictures)
         std::printf("[movies] %llu enhanced pictures: display decode %.3f ms + upscale %.3f ms each, %llu macroblocks tapped, %.1f%% of tiles from them\n",
                     (unsigned long long)movie_pictures, double(movie_ns) / 1e6 / double(movie_pictures),
@@ -1002,6 +1035,7 @@ int main(int argc, char** argv) {
     for (SDL_Gamepad* g : gamepads) SDL_CloseGamepad(g);
     if (texture) SDL_DestroyTexture(texture);
     if (movie_tex) SDL_DestroyTexture(movie_tex);
+    if (edge_tex) SDL_DestroyTexture(edge_tex);
     if (audio) SDL_DestroyAudioStream(audio);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
