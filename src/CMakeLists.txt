@@ -22,6 +22,8 @@ set(CORE_SOURCES
     core/json_lite.h
     core/hash.h
     core/state_io.h
+    core/sampling_profiler.h
+    core/sampling_profiler.cpp
     recomp/mips_decode.h
     recomp/mips_decode.cpp
     recomp/cfg.h
@@ -142,6 +144,9 @@ target_include_directories(personarm_core PUBLIC
 
 target_compile_features(personarm_core PUBLIC cxx_std_17)
 target_link_libraries(personarm_core PUBLIC ${CMAKE_DL_LIBS})  # module_loader: dlopen
+if(WIN32)
+    target_link_libraries(personarm_core PRIVATE dbghelp psapi)  # sampling_profiler: stack symbols
+endif()
 include(${PROJECT_SOURCE_DIR}/cmake/libchdr.cmake)
 target_link_libraries(personarm_core PRIVATE chdr-static)  # DiscReader: .chd images
 

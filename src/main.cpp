@@ -46,6 +46,7 @@
 #include "rendering/window_context.h"
 #include "rendering/gl_renderer.h"
 #include "rendering/mdec_decoder.h"
+#include "core/sampling_profiler.h"
 
 static constexpr const char* LAUNCHER_NAME    = "PersonaRM - Native Launcher & Hub";
 static constexpr const char* LAUNCHER_VERSION = "0.2.0";
@@ -930,6 +931,7 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
     personarm::EngineBootConfig config;
     config.enable_bios_hle = true;
     engine.Initialize(config);
+    std::vector<const personarm::recomp::Module*> native_modules;  // PRM_PROFILE labels
     if (opt.recomp) {
         std::string note;
         const auto modules = personarm::recomp::NativeModulesFor(disc_path, personarm::recomp::GeneratedModules(), note);
@@ -940,6 +942,7 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
         }
         std::cout << "[BOOT] --recomp: " << modules.size() << " modules (" << note << ")\n";
         engine.SetRecompModules(modules, opt.recomp_quantum);
+        native_modules = modules;
     }
     engine.SetEagerDevices(opt.eager_devices);
     if (!engine.BootFromDisc(disc_path)) {
@@ -1111,8 +1114,15 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
     bool seen_sound = false;
     const auto wall_start = std::chrono::steady_clock::now();
     const uint64_t first_frame = engine.GetFrameCount();
+    personarm::prof::StartFromEnv(native_modules, [&engine] { return engine.GetFrameCount(); });
     while (engine.GetFrameCount() < opt.max_frames && engine.GetState() == personarm::EngineState::Running) {
         engine.RunFrame();
+        {  // PRM_CDSTAT=1: log CD-ROM read state/mode changes per frame (loading measurements, docs/STEP5_PROFILE.md)
+            static const bool cdstat = std::getenv("PRM_CDSTAT") != nullptr;
+            static uint32_t last = ~0u;
+            const uint32_t v = (engine.GetCdRom().Stat() & 0x20u) | (uint32_t(engine.GetCdRom().Mode()) << 8);
+            if (cdstat && v != last) std::printf("cdstat f=%llu read=%u mode=%02X\n", (unsigned long long)engine.GetFrameCount(), (v >> 5) & 1, v >> 8), last = v;
+        }
         {
             engine.TakeAudio(chunk);
             if (!seen_sound && std::any_of(chunk.begin(), chunk.end(), [](int16_t v) { return v != 0; }))
@@ -1214,6 +1224,7 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
         save_state_at_frame();
     }
     const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall_start).count();
+    personarm::prof::Stop();
     engine.SetStepHook(nullptr);
     engine.SetSpuKeyOnHook(nullptr);
     std::printf("%swall %.2f s, %.1f frames/s\n", stamp().c_str(), wall,
