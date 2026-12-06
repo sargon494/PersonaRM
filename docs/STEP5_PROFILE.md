@@ -36,7 +36,8 @@ What the numbers say:
    (`Ps1Gpu::DrawTriangle`, `PlotPixel`, `FetchTexel`) is 38-58% of every 3D or menu scene: that is the price
    of libgpu's `DrawOTag` feeding exact VRAM. In movies, two thirds of the time is the MDEC/DMA/timer
    devices being brought up to date at many small service points (MDEC DMA is paced block by block), not
-   the decoding itself (`mdec::Idct` is 1.7%).
+   the decoding itself (`mdec::Idct` is 1.7%). Since then a waiting MDEC DMA no longer forces those service
+   points ([MOVIES.md](MOVIES.md), pacing); the movie rows here are from before.
 3. **Loading is CD-bound, and that is player-visible.** With the CD-ROM's read state logged per frame
    (`PRM_CDSTAT=1`), the drive is reading during most of each transition, at the real 2x speed:
 

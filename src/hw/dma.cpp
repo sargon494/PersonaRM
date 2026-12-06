@@ -158,7 +158,9 @@ uint64_t Dma::CyclesToNextEvent() const {
     uint64_t e = UINT64_MAX;
     for (const Chan& c : m_ch) {
         if (!c.running) continue;
-        e = std::min<uint64_t>(e, c.paced || c.pending == 0 ? 1 : c.pending);
+        uint64_t n = c.paced || c.pending == 0 ? 1 : c.pending;
+        if (c.paced && (c.bcr >> 16) && c.port.next_request && !c.port.request()) n = c.port.next_request();
+        e = std::min(e, n);
     }
     return e;
 }

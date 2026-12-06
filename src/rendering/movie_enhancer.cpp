@@ -3,7 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <thread>
+
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#define PRM_MOVIE_SSE2 1
+#endif
 
 namespace personarm {
 
@@ -62,11 +66,50 @@ int GridStart(int phase) { return phase ? phase - 16 : 0; }
 
 uint8_t ToByte(float v) { return uint8_t(std::min(std::max(v + 128.f, 0.f), 255.f) + 0.5f); }
 
+// Upscale's two inner loops (RGBX floats). The SSE2 and plain versions give the same bytes.
+#ifdef PRM_MOVIE_SSE2
+__m128 Sum4(const __m128 k[4], const float* a, const float* b, const float* c, const float* d) {
+    const __m128 ab = _mm_add_ps(_mm_mul_ps(k[0], _mm_loadu_ps(a)), _mm_mul_ps(k[1], _mm_loadu_ps(b)));
+    return _mm_add_ps(_mm_add_ps(ab, _mm_mul_ps(k[2], _mm_loadu_ps(c))), _mm_mul_ps(k[3], _mm_loadu_ps(d)));
+}
+#endif
+
+// One widened pixel from four neighbouring ones.
+void WidenPixel(const float* s, const float k[4], float* out) {
+#ifdef PRM_MOVIE_SSE2
+    const __m128 v[4] = {_mm_set1_ps(k[0]), _mm_set1_ps(k[1]), _mm_set1_ps(k[2]), _mm_set1_ps(k[3])};
+    _mm_storeu_ps(out, Sum4(v, s, s + 4, s + 8, s + 12));
+#else
+    for (int c = 0; c < 4; ++c) out[c] = k[0] * s[c] + k[1] * s[4 + c] + k[2] * s[8 + c] + k[3] * s[12 + c];
+#endif
+}
+
+// n bytes from four widened rows, clamped and rounded.
+void BlendRows(const float* const r[4], const float k[4], int n, uint8_t* out) {
+    int i = 0;
+#ifdef PRM_MOVIE_SSE2
+    const __m128 v[4] = {_mm_set1_ps(k[0]), _mm_set1_ps(k[1]), _mm_set1_ps(k[2]), _mm_set1_ps(k[3])}, half = _mm_set1_ps(0.5f);
+    const float *a = r[0], *b = r[1], *c = r[2], *d = r[3];
+    auto four = [&](int j) { return _mm_cvttps_epi32(_mm_add_ps(Sum4(v, a + j, b + j, c + j, d + j), half)); };
+    for (; i + 16 <= n; i += 16)  // the saturating packs clamp
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + i),
+                         _mm_packus_epi16(_mm_packs_epi32(four(i), four(i + 4)), _mm_packs_epi32(four(i + 8), four(i + 12))));
+#endif
+    for (; i < n; ++i)
+        out[i] = uint8_t(std::min(std::max(k[0] * r[0][i] + k[1] * r[1][i] + k[2] * r[2][i] + k[3] * r[3][i], 0.f), 255.f) + 0.5f);
+}
+
 } // namespace
 
 uint64_t MovieEnhancer::HashTile(const uint8_t* bytes, size_t n) {
     uint64_t h = 1469598103934665603ull;
-    for (size_t i = 0; i < n; ++i) h = (h ^ bytes[i]) * 1099511628211ull;
+    size_t i = 0;
+    for (uint64_t v; i + 8 <= n; i += 8) {  // FNV-1a on 8-byte words; the shift brings their high bytes back down
+        std::memcpy(&v, bytes + i, 8);
+        h = (h ^ v) * 1099511628211ull;
+        h ^= h >> 32;
+    }
+    for (; i < n; ++i) h = (h ^ bytes[i]) * 1099511628211ull;
     return h;
 }
 
@@ -76,12 +119,14 @@ void MovieEnhancer::FloatIdct(const int16_t coef[64], float out[64]) {
     float* src = a;
     float* dst = b;
     for (int pass = 0; pass < 2; ++pass) {  // mdec::Idct's two transposing passes, without the integer rounding
-        for (int x = 0; x < 8; ++x)
-            for (int y = 0; y < 8; ++y) {
-                float sum = 0;
-                for (int z = 0; z < 8; ++z) sum += src[y + z * 8] * kBasis.s[x + z * 8];
-                dst[x + y * 8] = sum;
+        for (int y = 0; y < 8; ++y) {  // x innermost: the compiler vectorizes it, the sums are the same
+            float sum[8] = {};
+            for (int z = 0; z < 8; ++z) {
+                const float c = src[y + z * 8];
+                for (int x = 0; x < 8; ++x) sum[x] += c * kBasis.s[x + z * 8];
             }
+            std::memcpy(dst + y * 8, sum, sizeof sum);
+        }
         std::swap(src, dst);
     }
     std::memcpy(out, src, sizeof(float) * 64);
@@ -256,57 +301,32 @@ bool MovieEnhancer::Render(const std::vector<uint16_t>& vram, uint32_t x, uint32
 
 void MovieEnhancer::Upscale(const std::vector<uint32_t>& src, int w, int h, int f, std::vector<uint32_t>& dst) {
     if (f <= 1 || w <= 0 || h <= 0) { dst = src; return; }
-    struct Tap { int i[4]; float k[4]; };
-    auto taps = [f](int n) {  // Catmull-Rom weights of each output sample along an axis of n source samples
-        std::vector<Tap> t(size_t(n) * f);
-        for (int o = 0; o < n * f; ++o) {
-            const float s = (float(o) + 0.5f) / float(f) - 0.5f, b = std::floor(s), u = s - b;
-            Tap& p = t[o];
-            p.k[0] = u * ((2 - u) * u - 1) / 2, p.k[1] = (u * u * (3 * u - 5) + 2) / 2;
-            p.k[2] = u * ((4 - 3 * u) * u + 1) / 2, p.k[3] = u * u * (u - 1) / 2;
-            for (int j = 0; j < 4; ++j) p.i[j] = std::clamp(int(b) - 1 + j, 0, n - 1);
-        }
-        return t;
+    struct Tap { int i; float k[4]; };  // first source sample (from -2), Catmull-Rom weights
+    auto tap = [f](int o) {
+        const float s = (float(o) + 0.5f) / float(f) - 0.5f, b = std::floor(s), u = s - b;
+        return Tap{int(b) - 1, {u * ((2 - u) * u - 1) / 2, (u * u * (3 * u - 5) + 2) / 2, u * ((4 - 3 * u) * u + 1) / 2, u * u * (u - 1) / 2}};
     };
-    const std::vector<Tap> tx = taps(w), ty = taps(h);
-    const int W = w * f, H = h * f, n = W * 3;
-    std::vector<float> in(size_t(w) * h * 3), tmp(size_t(n) * h);
-    for (size_t i = 0; i < size_t(w) * h; ++i)
-        for (int ch = 0; ch < 3; ++ch) in[i * 3 + ch] = float(src[i] >> (8 * ch) & 0xFF);
+    const int W = w * f, H = h * f, n = W * 4;
+    std::vector<Tap> tx;
+    for (int o = 0; o < W; ++o) tx.push_back(tap(o));
+    // One thread, a few rows at a time: only the last four widened source rows are kept, so all of it stays in cache.
+    std::vector<float> in(size_t(w + 4) * 4), ring(size_t(n) * 4);
     dst.resize(size_t(W) * H);
-    // Rows split over a few threads: 4x of 320x240 is ~15M multiply-adds, too slow for one frame on one core.
-    auto parallel = [](int rows, const auto& fn) {
-        const int nt = int(std::clamp(std::thread::hardware_concurrency(), 1u, 4u));
-        std::vector<std::thread> pool;
-        for (int t = 1; t < nt; ++t) pool.emplace_back([&, t] { fn(rows * t / nt, rows * (t + 1) / nt); });
-        fn(0, rows / nt);
-        for (std::thread& th : pool) th.join();
-    };
-    parallel(h, [&](int r0, int r1) {  // horizontal pass
-        for (int r = r0; r < r1; ++r) {
-            const float* s = &in[size_t(r) * w * 3];
-            float* t = &tmp[size_t(r) * n];
-            for (int o = 0; o < W; ++o) {
-                const Tap& p = tx[o];
-                for (int ch = 0; ch < 3; ++ch)
-                    t[o * 3 + ch] = p.k[0] * s[p.i[0] * 3 + ch] + p.k[1] * s[p.i[1] * 3 + ch] + p.k[2] * s[p.i[2] * 3 + ch] +
-                                    p.k[3] * s[p.i[3] * 3 + ch];
+    int widened = 0;  // source rows done
+    for (int o = 0; o < H; ++o) {
+        const Tap t = tap(o);
+        for (; widened <= std::min(t.i + 3, h - 1); ++widened) {
+            for (int x = -2; x < w + 2; ++x) {  // edge samples repeat
+                const uint32_t c = src[size_t(widened) * w + std::clamp(x, 0, w - 1)];
+                for (int ch = 0; ch < 4; ++ch) in[size_t(x + 2) * 4 + ch] = float(c >> (8 * ch) & 0xFF);
             }
+            float* d = &ring[size_t(widened & 3) * n];
+            for (int X = 0; X < W; ++X) WidenPixel(&in[size_t(tx[X].i + 2) * 4], tx[X].k, d + X * 4);
         }
-    });
-    parallel(H, [&](int o0, int o1) {  // vertical pass: flat loops the compiler vectorizes
-        std::vector<float> line(static_cast<size_t>(n));
-        for (int o = o0; o < o1; ++o) {
-            const Tap& t = ty[o];
-            const float *r0 = &tmp[size_t(t.i[0]) * n], *r1 = &tmp[size_t(t.i[1]) * n], *r2 = &tmp[size_t(t.i[2]) * n],
-                        *r3 = &tmp[size_t(t.i[3]) * n];
-            for (int k = 0; k < n; ++k)
-                line[k] = std::min(std::max(t.k[0] * r0[k] + t.k[1] * r1[k] + t.k[2] * r2[k] + t.k[3] * r3[k], 0.f), 255.f) + 0.5f;
-            uint32_t* d = &dst[size_t(o) * W];
-            for (int X = 0; X < W; ++X)
-                d[X] = 0xFF000000u | uint32_t(line[X * 3]) | uint32_t(line[X * 3 + 1]) << 8 | uint32_t(line[X * 3 + 2]) << 16;
-        }
-    });
+        const float* r[4];
+        for (int j = 0; j < 4; ++j) r[j] = &ring[size_t(std::clamp(t.i + j, 0, h - 1) & 3) * n];
+        BlendRows(r, t.k, n, reinterpret_cast<uint8_t*>(&dst[size_t(o) * W]));
+    }
 }
 
 } // namespace personarm

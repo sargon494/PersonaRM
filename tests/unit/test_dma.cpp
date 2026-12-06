@@ -94,7 +94,7 @@ static void TestRequestPacedOutBeforeIn() {
     bool in_open = true;
     dma.SetPort(Dma::kMdecIn, {nullptr, [&](uint32_t v) { fifo.push_back(v * 10); }, [&] { return in_open; }});
     dma.SetPort(Dma::kMdecOut, {[&] { uint32_t v = fifo.front(); fifo.pop_front(); return v; }, nullptr,
-                                [&] { return fifo.size() >= 4; }});
+                                [&] { return fifo.size() >= 4; }, [] { return uint64_t(448); }});
     for (uint32_t i = 0; i < 8; ++i) ram.at(0x1000 + 4 * i) = i + 1;
     dma.Write32(0x70, 0x000000BB);  // enable DMA0 and DMA1
     dma.Write32(Reg(1, 0), 0x2000);
@@ -102,6 +102,7 @@ static void TestRequestPacedOutBeforeIn() {
     dma.Write32(Reg(1, 8), 0x01000200);  // MDEC -> RAM, slice mode
     dma.Tick(100);
     CHECK(dma.Busy(Dma::kMdecOut) && ram.at(0x2000) == 0);  // no data yet: nothing moved
+    CHECK(dma.CyclesToNextEvent() == 448);                  // and nothing will before the device says so
     in_open = false;
     dma.Write32(Reg(0, 0), 0x1000);
     dma.Write32(Reg(0, 4), 0x00020004);
@@ -109,6 +110,7 @@ static void TestRequestPacedOutBeforeIn() {
     dma.Tick(1);
     CHECK(fifo.empty() && dma.Busy(Dma::kMdecIn));  // DRQ low: waits
     in_open = true;
+    CHECK(dma.CyclesToNextEvent() == 1);
     dma.Tick(1);  // DMA0 moves both blocks, then DMA1 drains them
     dma.Tick(1);
     CHECK(!dma.Busy(Dma::kMdecIn) && !dma.Busy(Dma::kMdecOut));

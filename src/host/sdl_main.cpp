@@ -824,6 +824,10 @@ int main(int argc, char** argv) {
             // video.fmv_quality enhanced: the movie picture from the display-only decode (rgba stays the exact one).
             bool movie_new = false;
             const bool movie_now = fmv_enhanced && d.is_24bit && !off;
+            if (!movie_now) movie_src.clear();
+            // Above 60 Hz the first present waits for the emulation, the next one is idle: keep the previous picture
+            // until then, so a new one is made in idle time and appears on an even beat (dumps stay in step).
+            else if (s == 0 && sub > 1 && !dump && movie_ok && movie_src.size() == rgba.size()) rgba = movie_src;
             if (movie_now && rgba != movie_src) {  // a new picture (movies change every 2-4 frames)
                 const uint64_t t0 = SDL_GetTicksNS();
                 movie_src = rgba;
