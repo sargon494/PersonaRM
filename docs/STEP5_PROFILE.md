@@ -55,7 +55,8 @@ What the numbers say:
 4. **Input latency is not in libpad.** From the EP field, a Square press applied for emulated frame 18920
    is in the game's pad buffer at the end of that same frame (RAM diff against a run without the press:
    one byte, `0x80087453`), and the picture first differs at frame 18928. The 8 frames are the game's own
-   logic (the field runs at 30 fps) and its double buffering; a native pad routine cannot remove them.
+   logic (the field runs at 30 fps) and its double buffering. One of them is a pad copy that a replacement
+   could skip (see [Result: input latency](#result-input-latency)).
 5. **One libcd routine never runs natively.** On EP, code at `0x8004A95C` (libcd range) is reached only
    through a pointer, so the generator never found it: native code hands back to the interpreter there
    11.6 million times in the new-game run (3.2% of all instructions, the "interpreter" bucket). That is a
@@ -154,6 +155,43 @@ memory-card save/load path (it is not a CD read), EP disc 2, Linux, and whether 
 unread on purpose and so waits the real time (harmless, just no gain). The EP libcd routine at `0x8004A95C`
 (point 5) is still interpreted: the generator has no list of extra entry points to add it to (only
 `CfgOptions` pointer following), so it stays a step-4 item.
+
+## Result: input latency
+
+Measured, nothing changed: the host polls at the right moment, and both ways to save more make the frame
+pacing worse or save next to nothing. Field scenes of both games (states at EP f18900, IS f13950), scripted presses at four
+consecutive frames, against a run without the press; software renderer 1x, 16:9, no vsync, hidden window.
+
+| stage | 60 | 120 |
+|---|---|---|
+| event poll to emulated frame start | 0.01 ms (the poll is after the pacing wait) | same |
+| frame start to the game's pad read | 6 100 of 564 480 cycles (0.2 ms of game time), once per frame: sampling later gains nothing | same |
+| pad buffer to the game's own copy of it | **1 frame** (EP `0x80087453` to `0x8008381B`) | same |
+| wait for the 30 Hz game tick | 0 or 1 frame | same |
+| game tick to new ordering table, to drawn and flipped | 2 + 2 frames | same |
+| **press read to the flip, whole frames** | **5-6** walking, **7-8** Square (menu) | same |
+| poll to the first picture of that emulated frame, median | 16.2-16.3 ms (EP 8.4, IS 6.3-8.0 of it waiting) | EP 8.8-9.8, IS 10.7-10.9 ms (no wait: over the 8.33 ms slot) |
+| held by the interpolator | none | 1 picture (8.3 ms) for characters and 2D; 3D then moves over 1 game frame (33 ms) |
+
+A press also waits 0-16.7 ms for the next poll. At 90 the interpolator holds back 0 or 1 picture, depending on
+which frame the flip falls; at the display's 144, at most 1. Vsync was not measured (the window is hidden).
+
+- **Tried and rejected: dropping the held picture.** At a flip the interpolator first shows the previous game
+  frame (t = 0), then t = 1/4, 1/2, 3/4. Showing 1/4, 1/2, 3/4, 1 is the same motion one picture (8.3 ms at 120)
+  earlier, with identical save states. But the first picture after a flip then needs a replay (4.5-6.5 ms) in
+  the slot that already holds the emulated frame (7-8 ms): gaps between presents at 120 went from sd 2.3-3.3 to
+  4.3-5.6 ms (EP) and 3.0-3.4 to 6.4-6.8 ms (IS), 8 runs each. Worth another look once emulated frame + replay
+  fit in 8.3 ms.
+- **Not built: starting the frame later** (sleep before the poll, keep a budget of the slowest recent frame +
+  2 ms). Simulated on the new-game runs at 60: mean gain 0.3-0.4 ms for 0.3-0.8 extra late frames per minute (120-frame
+  window). At 120 there is no wait to move.
+- **Game side, not built: the pad copy.** The games act on the pad read of the frame before. Refreshing the
+  game's copy in the frame of the read would save 1 frame (16.7 ms) of the 5-8. It changes the
+  frame the game sees every press, so recorded input would replay one frame off: it needs a setting.
+
+The PC was about half busy with other work; the runs compared for pacing were at high priority and repeated.
+An emulated field frame took 7-8 ms there, twice the 3.8 ms of the profile above, so the 120 figures may be
+better on an idle PC.
 
 ## How it was measured (reproducible)
 
