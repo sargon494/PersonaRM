@@ -120,6 +120,7 @@ void Engine::WireDevices() {
         m_spu.DmaWrite(b, 4);
     }});
     m_mdec = std::make_unique<hw::Mdec>();
+    m_mdec->SetTap(m_mdec_tap);
     // MDEC DMA is paced by its DRQs: PsyQ starts DMA1 (out) before DMA0 (in).
     m_dma->SetPort(hw::Dma::kMdecIn, {nullptr, [this](uint32_t w) { m_mdec->DmaIn(w); },
                                       [this] { return m_mdec->DataInRequest(); }});

@@ -70,7 +70,9 @@ nothing lost); the translated Innocent Sin poem (f1805-2264, text 94..224 with E
 198..224) shifts the crop down to rows 45..224 so the subtitles stay. Subtitles burned into the bottom of
 a full-frame movie are cut by `zoom` (no room for them); use `stretch` or `off` there. With
 `integer_scaling` the zoomed movie is a whole multiple of its 180 shown rows. Software and `--renderer
-gpu` behave the same (movies are converted at 1x in both), so does frame interpolation.
+gpu` behave the same (movies are converted at 1x in both), so does frame interpolation. With
+`video.fmv_quality` `enhanced` ([MOVIES.md](MOVIES.md)) the crop is computed on the exact 1x picture and
+applied to the upscaled one.
 
 The host GPU renderer (`--renderer gpu`, [GPU_RENDERER.md](GPU_RENDERER.md)) gets the same picture: the
 software rasterizer reports each squeezed 2D primitive and line to it, so 2D over 3D keeps 4:3 there too

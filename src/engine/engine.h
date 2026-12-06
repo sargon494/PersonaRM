@@ -271,6 +271,8 @@ public:
     void SetEagerDevices(bool eager) { m_eager_devices = eager; }
     /// Fast loading (setting game.fast_loading, hw::CdRom::SetFastLoading); kept across Reset.
     void SetFastLoading(bool on) { m_fast_loading = on; m_cdrom->SetFastLoading(on); }
+    /// Display-only MDEC observer (video.fmv_quality enhanced, hw::Mdec::SetTap); kept across Reset.
+    void SetMdecTap(mdec::MacroblockTap* tap) { m_mdec_tap = tap; m_mdec->SetTap(tap); }
 
 private:
     Engine();
@@ -321,6 +323,7 @@ private:
     uint64_t m_due = 0, m_next_event = 0;
     bool m_eager_devices = false;
     bool m_fast_loading = false;
+    mdec::MacroblockTap* m_mdec_tap = nullptr;
     uint64_t NextDeviceEvent() const;  // cycles from m_timer_cycles, >= 1
     void ScheduleDevices();            // recompute m_next_event (and the native deadline)
     uint64_t DueTime() const {

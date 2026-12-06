@@ -43,6 +43,8 @@ public:
     bool DataOutRequest() const { return (Status() >> 27) & 1; }
     size_t ReadyWords() const { return m_ready; }
     void Serialize(StateIO& io);  // save state
+    /// Display-only observer (null = off); not part of save states, kept across Reset.
+    void SetTap(mdec::MacroblockTap* tap) { m_tap = tap; }
 
 private:
     void Command(uint32_t word);
@@ -69,6 +71,12 @@ private:
     size_t m_ready = 0;
     struct Pending { uint32_t words, cycles; };
     std::deque<Pending> m_pending;  // still "decoding", front counts down
+
+    // m_tap only: the current macroblock's coefficients before the IDCT (bit n of m_coef_ok = block n seen).
+    mdec::MacroblockTap* m_tap = nullptr;
+    int16_t m_coef[6][64] = {};
+    uint8_t m_coef_q[6] = {};
+    uint8_t m_coef_ok = 0;
 };
 
 } // namespace personarm::hw

@@ -291,6 +291,19 @@ int main() {
         CHECK(ParseHostArgs(4, ok, fo) && fo.fmv_fill == "stretch" && ApplyCli(DefaultSettings(), fo, "").video.fmv_fill == "stretch");
         CHECK(!ParseHostArgs(4, bad, fo) && ApplyCli(fz, HostOptions{}, "").video.fmv_fill == "zoom");
     }
+    // video.fmv_quality: setting, round trip, flag.
+    CHECK(DefaultSettings().video.fmv_quality == "enhanced");
+    {
+        const Settings fq = ParseSettings(R"({"video":{"fmv_quality":"original"}})", &w);
+        CHECK(fq.video.fmv_quality == "original" && w.empty() && ParseSettings(DumpSettings(fq), &w).video.fmv_quality == "original");
+        CHECK(ParseSettings(R"({"video":{"fmv_quality":"hd"}})", &w).video.fmv_quality == "enhanced" && w.size() == 1);
+        w.clear();
+        const char* ok[] = {"p", "d.cue", "--fmv-quality", "original"};
+        const char* bad[] = {"p", "d.cue", "--fmv-quality", "best"};
+        HostOptions fo;
+        CHECK(ParseHostArgs(4, ok, fo) && ApplyCli(DefaultSettings(), fo, "").video.fmv_quality == "original");
+        CHECK(!ParseHostArgs(4, bad, fo) && ApplyCli(fq, HostOptions{}, "").video.fmv_quality == "original");
+    }
     Rect fr = FmvSourceRect("off", 320, 240, 16, 9);
     CHECK(fr.x == 0 && fr.y == 0 && fr.w == 320 && fr.h == 240);
     fr = FmvSourceRect("stretch", 320, 240, 16, 9);

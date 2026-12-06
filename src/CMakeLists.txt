@@ -101,6 +101,8 @@ set(RENDERING_SOURCES
     rendering/gl_renderer.h
     rendering/mdec_decoder.cpp
     rendering/mdec_decoder.h
+    rendering/movie_enhancer.cpp
+    rendering/movie_enhancer.h
     rendering/bs_decoder.cpp
     rendering/bs_decoder.h
 )

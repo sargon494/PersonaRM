@@ -233,6 +233,10 @@ bool ParseHostArgs(int argc, const char* const* argv, HostOptions& o) {
                 if (std::strcmp(v, "off") && std::strcmp(v, "zoom") && std::strcmp(v, "stretch")) return false;
                 o.fmv_fill = v;
             }
+            else if (is("--fmv-quality")) {
+                if (std::strcmp(v, "original") && std::strcmp(v, "enhanced")) return false;
+                o.fmv_quality = v;
+            }
             else if (is("--glyphs")) {
                 if (GlyphLayout(v, "ps4").empty() && std::strcmp(v, "off")) return false;
                 o.glyphs = v;

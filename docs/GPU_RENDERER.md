@@ -116,7 +116,9 @@ primitives with the same pipeline, scissor and HD image become one draw call.
 - **Draw area**: scissor rect (x1·s, y1·s)–((x2+1)·s, (y2+1)·s).
 
 Nothing falls back to the software rasterizer any more. 24bpp display (FMV) is presented by the software
-path at 1x; the GPU work is still flushed.
+path at 1x; the GPU work is still flushed. With `video.fmv_quality` `enhanced` (the default) that 1x movie
+picture is replaced, for display only, by the float decode of [MOVIES.md](MOVIES.md), upscaled on the CPU,
+the same with either renderer.
 
 ## VRAM coherence
 
