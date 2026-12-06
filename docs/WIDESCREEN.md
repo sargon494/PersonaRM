@@ -101,7 +101,7 @@ That rules out narrowing the view (it would help 15 scenes of 588) and filling o
 filled (the halo would start halfway along a set's outline).
 
 **`glow`** (`src/rendering/edge_fill.h`): void pixels get the blurred colour of the set around them (sigma 32 px)
-at 60%, fading to black with distance. It eases in across the old 4:3 edge (from 32 px inside to 16 px outside
+at 35%, fading to black with distance. It eases in across the old 4:3 edge (from 32 px inside to 16 px outside
 it), so the middle keeps the game's black. `Ps1Gpu::TrackDrawn` keeps the coverage per VRAM pixel; blended
 layers (fades, tints) do not fill the void, and HUD 2D is ignored as a light source, so a portrait does
 not make it pulse. 1-px cracks between a set's polygons have almost no void around them and get none. There is no state or smoothing in time: it is a continuous function of the picture, also

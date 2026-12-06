@@ -20,7 +20,7 @@ namespace personarm {
 inline bool EdgeGlow(const std::vector<uint16_t>& vram, const std::vector<uint8_t>& drawn, uint32_t dx, uint32_t dy,
                      int w, int h, int num, int den, std::vector<uint32_t>& out) {
     constexpr int kCell = 16, kRadius = 5;  // px per cell (every 2nd pixel each way sampled); blur radius in cells
-    constexpr float kSigma = 2.f, kDim = 0.6f;
+    constexpr float kSigma = 2.f, kDim = 0.35f;
     if (drawn.size() != PS1_VRAM_WORDS || w < kCell || h < kCell) return false;
     const auto at = [&](int x, int y) { return ((dy + uint32_t(y)) & 511) * PS1_VRAM_WIDTH + ((dx + uint32_t(x)) & 1023); };
     // Weight by column: 0 up to 32 px inside the old 4:3 edge, 1 from 16 px outside it.
