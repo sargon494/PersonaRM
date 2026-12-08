@@ -176,7 +176,7 @@ play without an exception. Fixed on the way (`widescreen_2d.h`, 16:9 only unless
 
 Left: the translucent 48 x 32 pieces `788000CC` / `784000AC` change place for about 20 frames in b012 and b026.
 At 16:9 GPU 4x text differs from software by fine pixel columns (about 700 of 76 800 px in a battle; none at 4:3).
-EP JP (11 battles) and Rev 1 (5) against the build before: 4:3 frames and all RAM identical, 16:9 differs only as above.
+EP JP (11 battles) and Rev 1 (5) against the build before: 4:3 frames and all RAM identical, at 16:9 the differences traced (EP battles 1, 3 and 20) are the fixes above; the rest were not traced.
 
 EP JP at 16:9 (63 battles + 8 menus, `office_wt.state`): the same flags as a build before the change (the known
 b040-b054 / b063 address errors only), native = interpreter; 9 cases (b023-b030, b036) differ, only by the
