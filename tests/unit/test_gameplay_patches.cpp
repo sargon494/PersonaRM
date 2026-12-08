@@ -139,6 +139,11 @@ int main() {
     CHECK(ir[0].trigger == 0x80078184u && ir[0].only_if_nonzero && ir[0].expect[0].address == 0x8001B358u);
     CHECK((ir[0].expect[0].bytes == std::vector<uint8_t>{0xC4, 0x00, 0x86, 0xAF}) && (ir[0].write.bytes == std::vector<uint8_t>{1, 0, 0, 0}));
     CHECK(it[0].trigger == 0x8007B254u && it[0].expect[0].address == 0x8001B658u);
+    // text instant writes 1 on IS, never 0: the game divides by the delay while a button is held (a freeze)
+    GameplayOptions inst;
+    inst.text_speed = TextSpeed::Instant;
+    for (const std::string& id : {r1, tr})
+        CHECK((BuildGamePatches(id, inst)[0].write.bytes == std::vector<uint8_t>{1, 0, 0, 0}));
     // encounters: F92 step at 0x800AB930 (25 words), none zeroes the distance load at +4
     CHECK(ir[1].trigger == 0x800AB990u && ir[1].expect[0].address == 0x800AB930u && ir[1].expect[0].bytes.size() == 100);
     CHECK(ir[1].write.address == 0x800AB934u && word(ir[1].write.bytes, 0) == 0x00001821u);
