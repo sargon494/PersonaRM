@@ -102,6 +102,8 @@ public:
     /// Once per emulated frame (VBlank).
     void NextFrame() {
         ++m_frames;
+        m_stall = m_drew ? 0 : uint16_t(std::min<int>(m_stall + 1, kMaxStall + 1));
+        m_drew = false;
         if (++m_gen == 0) {  // generation counter wrapped (~18 min): forget everything
             std::fill(m_seen.begin(), m_seen.end(), uint16_t(0));
             m_gen = 1, m_gen_3d = 0, m_any = false, m_fallback = false, m_fans.clear(), m_sticky.clear(), m_bg.clear(), m_hud.clear();
@@ -109,10 +111,19 @@ public:
         }
     }
     /// GP0 vertex word (signed 11-bit X / Y, drawing offset not applied) produced by the GTE in the last
-    /// kKeepFrames frames. The game draws its ordering table a frame or two after projecting.
+    /// Keep() frames. The game draws its ordering table a frame or two after projecting.
     bool Projected(uint32_t xy) const {
         const uint16_t e = m_seen[Key(xy)];
-        return e != 0 && uint16_t(m_gen - e) <= kKeepFrames;
+        return e != 0 && uint16_t(m_gen - e) <= Keep();
+    }
+    /// The primitive is 3D: 2 or more of its vertices came from the GTE (one match can be chance: a glyph on a stale
+    /// projected point; a repeated corner counts once, or the dungeons' light circle broke up for a frame), or it is a quarter of a GTE quad the game split on the CPU (the cubes of IS battles 26-29): a
+    /// corner from the GTE, whose two neighbours are halfway to two other projected corners.
+    bool Is3D(const uint32_t* xy, int n) const {
+        int hits = 0, at = 0;
+        for (int i = 0; i < n; ++i)
+            if (Projected(xy[i]) && std::find(xy, xy + i, xy[i]) == xy + i) ++hits, at = i;
+        return hits >= 2 || (hits == 1 && n == 4 && Halfway(xy[at], xy[at ^ 1]) && Halfway(xy[at], xy[at ^ 2]));
     }
     /// A 3D scene is up (the GTE projected in the last 30 frames). 2D-only screens (title, menus without a
     /// scene) are not classified.
@@ -144,18 +155,21 @@ public:
     /// The last Squeeze2D kept the primitive's width (SqueezeX keep_width).
     bool KeptWidth() const { return m_kept; }
 
-    /// Any GP0 command that is not a polygon, line or rectangle: what follows is HUD 2D. A drawing area or
-    /// offset (E3h-E5h, PutDrawEnv) starts a new frame: 2D before its first 3D is background, unless the
+    /// Any GP0 command that is not a polygon, line or rectangle: what follows is HUD 2D. A drawing area
+    /// (draw_env: E3h / E4h, PutDrawEnv) starts a new frame: 2D before its first 3D is background, unless the
     /// drawing area went elsewhere and came back, in the frame the 3D was drawn (same VBlank), to the area that
-    /// 3D was drawn in (IS battles draw into a texture between the 3D and the HUD); an offset change alone
-    /// still starts a frame (EP US battle menu). area = drawing area top-left once the command applies.
+    /// 3D was drawn in (IS battles draw into a texture between the 3D and the HUD).
+    /// An area inside the 3D's one in that frame is a clipped window (battle prompts): HUD, placed on the whole screen.
+    /// area = drawing area top-left once the command applies.
     void OtherCommand(bool draw_env, uint32_t area = 0) {
         m_scene = m_group = m_overlay = false;
         if (!draw_env) return;
         m_area = area;
         if (area != m_area_3d) m_away = true, m_back = false;
         else if (m_away) m_away = false, m_back = true;
-        m_frame_3d = m_back && m_gen == m_gen_3d;
+        const uint32_t ax = area & 0x3FF, ay = area >> 10, x3 = m_area_3d & 0x3FF, y3 = m_area_3d >> 10;
+        m_window = area != m_area_3d && m_gen == m_gen_3d && ax >= x3 && int32_t(ax) < m_x2_3d && ay >= y3 && ay < y3 + 240;
+        m_frame_3d = (m_back || m_window) && m_gen == m_gen_3d;
     }
 
     /// Squeeze a primitive's X coordinates (VRAM space, drawing offset applied; y likewise) if it is
@@ -165,14 +179,16 @@ public:
     /// fallback).
     int32_t Squeeze2D(const uint32_t* xy, int32_t* x, const int32_t* y, int n, int32_t x1, int32_t x2,
                       bool textured, bool semi, uint32_t tex) {
-        int32_t lo = x[0], hi = x[0], ylo = y[0], yhi = y[0], hits = 0;
-        for (int i = 0; i < n; ++i) {
-            hits += xy && Projected(xy[i]);
+        m_drew = true;
+        int32_t lo = x[0], hi = x[0], ylo = y[0], yhi = y[0];
+        for (int i = 0; i < n; ++i)
             lo = std::min(lo, x[i]), hi = std::max(hi, x[i]), ylo = std::min(ylo, y[i]), yhi = std::max(yhi, y[i]);
-        }
-        if (hits >= 2) {  // one match can be chance (a glyph on a stale projected point); GTE polygons match fully
+        if (xy && Is3D(xy, n)) {
+            // Into a texture (x 640 on, right of both frame buffers) a match is chance: an IS summon's sprite there took
+            // over the 3D's area, and the characters jumped for a frame.
+            if ((m_area & 0x3FF) >= 640) return kNone;
             m_frame_3d = m_scene = true, m_group = m_overlay = false;
-            m_area_3d = m_area, m_gen_3d = m_gen, m_away = m_back = false;
+            m_area_3d = m_area, m_gen_3d = m_gen, m_x1_3d = x1, m_x2_3d = x2, m_away = m_back = m_window = false;
             NoteFan(xy, x[0], y[0], n);
             return kNone;
         }
@@ -181,21 +197,28 @@ public:
             if (textured) m_bg[tex] = m_gen;
             return kNone;
         }
+        if (m_window) x1 = m_x1_3d, x2 = m_x2_3d;
         // Back in the 3D's area after drawing into a texture (IS battle summons): a texture drawn as background
         // in the last frames over a shadow, and not used as HUD in an ordinary frame, stays background (IS battle characters come
         // before the floor), not HUD.
-        if (m_back && textured) {
+        // Arenas that draw the characters after the floor have them as scene sprites: they stay that (as HUD they
+        // jumped toward the centre 8 frames into every summon). So do characters over their shadow after a GP0 command
+        // (EP battle effects).
+        const auto st = textured ? m_sticky.find(tex) : m_sticky.end();
+        const bool was_scene = st != m_sticky.end() && st->second.scene && uint16_t(m_gen - st->second.seen) <= kForget &&
+                               (m_back || (!m_scene && FindFan(lo, hi, ylo, kNone) != kNone));
+        if (m_back && textured && !was_scene) {
             auto it = m_bg.find(tex);
             // a texture used as HUD in an ordinary frame (the status panel, before a summon of any length) is not a character
             const bool hud = m_hud.count(tex) != 0;
-            if (it != m_bg.end() && uint16_t(m_gen - it->second) <= kKeepFrames && !hud &&
+            if (it != m_bg.end() && uint16_t(m_gen - it->second) <= Keep() && !hud &&
                 FindFan(lo, hi, ylo, kNone) != kNone) {
                 it->second = m_gen;
                 return kNone;
             }
         }
         if (!textured) m_scene = false;
-        const bool scene = textured && Sticky(tex, m_scene);
+        const bool scene = textured && Sticky(tex, m_scene || was_scene);
         const int32_t w = x2 - x1 + 1;
         int32_t cx = (x1 + x2 + 1) / 2;
         if (scene) {
@@ -225,8 +248,10 @@ public:
             // gouraud lines, Kismet floor transition) crosses the screen edge but belongs with the wipe.
             const bool line = xy && n == 2;
             // A texture already drawn as HUD stays HUD at the edge: a rotating compass letter reaching the
-            // edge (IS / EP dungeon compass W) was stretched there, up to 40 px away from its ring.
-            const bool hud_tex = textured && m_hud.count(tex) != 0;
+            // edge (IS / EP dungeon compass W) was stretched there, up to 40 px away from its ring. So does a piece
+            // as small as the battle menus' hand cursor (x 2), which was drawn 40 px to the left of its menu, and the
+            // summon aura (back in the 3D area).
+            const bool hud_tex = textured && (m_back || hi - lo <= 16 || m_hud.count(tex) != 0);
             const bool anchored = line ? lo <= x1 && hi >= x2
                                        : ((lo <= x1 + kEdge || hi >= x2 - kEdge) && !hud_tex) || (hi - lo) * 16 >= w * 15;
             // Untextured 2D right after an overlay piece is part of it (the vignette's inner ring, the
@@ -236,7 +261,7 @@ public:
                 return kNone;
             }
             m_overlay = false;
-            if (semi && (hi - lo) * 4 >= w * 3 && std::abs(lo + hi - x1 - x2) * 8 > w) Uncertain(lo, hi, ylo);
+            if (semi && !m_window && (hi - lo) * 4 >= w * 3 && std::abs(lo + hi - x1 - x2) * 8 > w) Uncertain(lo, hi, ylo);
         }
         if (textured && !scene && !m_back) m_hud.insert(tex);
         if (Fallback()) return kNone;
@@ -250,13 +275,27 @@ public:
     static constexpr int32_t kEdge = 4;           // px from the drawing area edge that still counts as touching it
     static constexpr int32_t kNear = 16;          // px between two pieces of one character (arm, head, legs)
     static constexpr uint16_t kStickyFrames = 8;  // frames a texture's scene/HUD context must disagree to flip
+    static constexpr uint16_t kForget = 60;       // frames unused after which a texture's decision starts over
     static constexpr uint16_t kFallbackFrames = 120;
+    static constexpr uint16_t kMaxStall = 6;      // VBlanks without drawing that still count as a slow frame
 
 private:
     struct Fan { int32_t x, y; uint16_t gen; };
     struct StickyEntry { bool scene; uint16_t seen, disagree_gen, disagree; };
     static constexpr uint32_t kNoWord = 0xFFFFFFFFu;
 
+    /// How many frames old a projection may be: kKeepFrames, plus the VBlanks of a slow frame (nothing drawn for 2 or
+    /// more of them, as when a battle loads a Persona), which left its 3D unrecognised and its 2D stretched for a frame.
+    uint16_t Keep() const { return uint16_t(kKeepFrames + (m_stall >= 2 && m_stall <= kMaxStall ? m_stall : 0)); }
+    /// Vertex m is the midpoint (either rounding) of p and another projected vertex.
+    bool Halfway(uint32_t p, uint32_t m) const {
+        if (p == m) return false;
+        for (int i = 0; i < 9; ++i) {
+            const uint32_t x = 2 * m - p + uint32_t(i % 3) - 1, y = 2 * (m >> 16) - (p >> 16) + uint32_t(i / 3) - 1;
+            if (Projected((x & 0xFFFF) | y << 16)) return true;
+        }
+        return false;
+    }
     static uint32_t Key(uint32_t xy) { return (xy & 0x7FF) | ((xy >> 16) & 0x7FF) << 11; }
     // Precise vertices: a hash table probing kPrecWays slots. Direct-mapped, two live vertices hashing to one
     // slot (a few per frame) lost one's precision: its polygons fell back to native next to precise
@@ -268,7 +307,7 @@ private:
         if (m_prec.empty()) return nullptr;
         const uint32_t k = Key(xy);
         const PrecEntry& e = m_prec[Find(k)];
-        return e.gen == 0 || e.key != k || uint16_t(m_gen - e.gen) > kKeepFrames ? nullptr : &e;
+        return e.gen == 0 || e.key != k || uint16_t(m_gen - e.gen) > Keep() ? nullptr : &e;
     }
     static bool Inside(uint32_t xy, float x, float y) {
         const float ix = float(int32_t((xy & 0x7FF) << 21) >> 21), iy = float(int32_t(((xy >> 16) & 0x7FF) << 21) >> 21);
@@ -305,7 +344,7 @@ private:
     /// The newest recent shadow fan under a piece spanning lo..hi from top ylo, else fallback.
     int32_t FindFan(int32_t lo, int32_t hi, int32_t ylo, int32_t fallback) const {
         for (auto f = m_fans.rbegin(); f != m_fans.rend(); ++f) {
-            if (uint16_t(m_gen - f->gen) > kKeepFrames) break;
+            if (uint16_t(m_gen - f->gen) > Keep()) break;
             if (f->x >= lo - kNear && f->x <= hi + kNear && f->y >= ylo && f->y <= ylo + 160) return f->x;
         }
         return fallback;
@@ -314,7 +353,7 @@ private:
     /// for kStickyFrames frames in a row (a texture unused for a second starts over).
     bool Sticky(uint32_t tex, bool context) {
         auto it = m_sticky.find(tex);
-        if (it == m_sticky.end() || uint16_t(m_gen - it->second.seen) > 60) {
+        if (it == m_sticky.end() || uint16_t(m_gen - it->second.seen) > kForget) {
             m_sticky[tex] = {context, m_gen, 0, 0};
             return context;
         }
@@ -340,6 +379,10 @@ private:
     std::vector<uint16_t> m_seen;  // 2048 x 2048 screen positions -> generation last projected (0 = never)
     uint16_t m_gen = 1, m_last_projection = 0, m_fallback_gen = 0;
     uint64_t m_frames = 0;
+    uint16_t m_stall = kMaxStall + 1;  // VBlanks without a drawn primitive just before this one (4:3 tracker: never drawn)
+    bool m_window = false; // the drawing area is a window inside this frame's 3D area, [m_x1_3d, m_x2_3d]
+    int32_t m_x1_3d = 0, m_x2_3d = 0;
+    bool m_drew = false;   // a primitive was drawn since the last VBlank
     bool m_any = false, m_fallback = false, m_kept = false;
     bool m_frame_3d = false;  // a 3D primitive was drawn since the last drawing environment
     bool m_scene = false;     // the last drawing command was 3D or a textured 2D sprite following one

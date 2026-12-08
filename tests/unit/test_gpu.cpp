@@ -381,9 +381,16 @@ static void TestWidescreen2D() {
     CHECK_EQ("tex rect 2", gpu.ReadVram(159, 200), 4);
     CHECK_EQ("tex rect end", gpu.ReadVram(160, 200), 0);
 
-    Send(gpu, {0xE5000000, 0x60FFFFFF, XY(0, 3), XY(40, 1)});  // new drawing env: background again
+    // An offset alone (the battle menus' help line) stays in the frame: HUD, 100..139 -> 115..144
+    Send(gpu, {0xE5000000 | 50, 0x60FFFFFF, XY(50, 6), XY(40, 1), 0xE5000000});
+    CHECK_EQ("offset only: HUD", CountSet(gpu, 0, 6, 320, 1) == 30 && gpu.ReadVram(115, 6) != 0, 1);
+    Send(gpu, {0xE3000000, 0x60FFFFFF, XY(0, 3), XY(40, 1)});  // new drawing env: background again
     CHECK_EQ("next frame background", CountSet(gpu, 0, 3, 320, 1), 40);
-    for (int i = 0; i <= Widescreen2D::kKeepFrames; ++i) ws.NextFrame();
+    // A slow frame (2 to kMaxStall VBlanks with nothing drawn) keeps the projections made before it; a longer gap,
+    // or as many VBlanks with drawing, does not.
+    for (int i = 0; i <= Widescreen2D::kMaxStall; ++i) ws.NextFrame();
+    CHECK_EQ("ws slow frame", ws.Projected(XY(10, 10)), 1);
+    ws.NextFrame();
     CHECK_EQ("ws stale", ws.Projected(XY(10, 10)), 0);
     for (int i = 0; i < 30; ++i) ws.NextFrame();
     CHECK_EQ("ws back to 4:3", ws.Wide(), 0);
@@ -418,15 +425,32 @@ static void TestWidescreenRules() {
 
     // IS battle: after the 3D the game draws into a texture (another drawing area), then returns to the 3D's
     // area for the HUD in the same frame: that HUD is squeezed. A new area, or the same one a frame later,
-    // starts a new frame (2D before its 3D is background), and so does an offset change alone (EP US battle menu).
+    // starts a new frame (2D before its 3D is background).
     tri3d();
     ws.OtherCommand(true, 0);
-    CHECK_EQ("offset only: background", rect(100, 140, false, false, 0), Widescreen2D::kNone);
+    CHECK_EQ("same area again: background", rect(100, 140, false, false, 0), Widescreen2D::kNone);
     tri3d();
     ws.OtherCommand(true, 896);
     CHECK_EQ("texture area: background", rect(100, 140, false, false, 0), Widescreen2D::kNone);
+    tri3d();  // a chance match in the texture does not move the 3D's area
     ws.OtherCommand(true, 0);
     CHECK_EQ("back to the 3D area: HUD", rect(100, 140, false, false, 0), 160);
+    // Battle prompt: a window clipped to 14..297 inside the 3D's area is HUD around the screen's centre, its box not
+    // an overlay for filling the window; the other buffer (y 240) is no window. A 16-px cursor at the edge is HUD.
+    frame();
+    tri3d();
+    ws.OtherCommand(true, 14 | 15 << 10);
+    int32_t wx[2] = {14, 305}, wy[2] = {15, 32};
+    CHECK_EQ("window box: HUD", ws.Squeeze2D(nullptr, wx, wy, 2, 14, 297, false, false, 0), 160);
+    wx[0] = 14, wx[1] = 254;  // the layer that reveals the text grows from the left: no reason to show 4:3
+    CHECK_EQ("window layer: HUD", ws.Squeeze2D(nullptr, wx, wy, 2, 14, 297, false, true, 0) == 160 && !ws.Fallback(), 1);
+    ws.OtherCommand(true, 240 << 10);
+    CHECK_EQ("other buffer: background", rect(100, 140, false, false, 0), Widescreen2D::kNone);
+    tri3d();
+    ws.OtherCommand(false);
+    CHECK_EQ("menu cursor at the edge: HUD", rect(2, 18, true, false, 17), 160);
+    ws.OtherCommand(true, 0);
+    tri3d();
     frame();
     ws.OtherCommand(true, 0);
     CHECK_EQ("next frame: background", rect(100, 140, false, false, 0), Widescreen2D::kNone);
@@ -453,6 +477,19 @@ static void TestWidescreenRules() {
     CHECK_EQ("character back in the 3D area: background", rect(40, 60, true, false, 11), Widescreen2D::kNone);
     CHECK_EQ("panel back in the 3D area: HUD", rect(40, 60, true, false, 13), 160);
     CHECK_EQ("new texture back in the 3D area: HUD", rect(100, 140, true, false, 12), 160);
+    // IS battle, characters drawn after the floor (scene sprites, own centre 220): the summon draws them after the
+    // texture pass for a few seconds, and they stay scene sprites.
+    frame();
+    tri3d();
+    CHECK_EQ("character after the 3D: scene", rect(210, 230, true, false, 14), 220);
+    for (int i = 0; i < 2 * Widescreen2D::kStickyFrames; ++i) {
+        frame();
+        tri3d();
+        ws.OtherCommand(true, 896);
+        ws.OtherCommand(true, 0);
+        CHECK_EQ("character during a summon: scene", rect(210, 230, true, false, 14), 220);
+        CHECK_EQ("summon aura at the edge: HUD", rect(270, 318, true, true, 18), 160);
+    }
 
     // IS dungeon compass: the ring right after the floor is a scene sprite (own centre 256) until an opaque
     // untextured marker is drawn inside it; from then on the ring's texture is HUD (screen centre 160).
@@ -470,6 +507,16 @@ static void TestWidescreenRules() {
     CHECK_EQ("letter W: HUD", rect(270, 292, true, false, 15), 160);
     CHECK_EQ("letter W at the edge: HUD", rect(297, 319, true, false, 15), 160);
     CHECK_EQ("new texture at the edge: overlay", rect(297, 319, true, false, 16), Widescreen2D::kNone);
+
+    // A GTE quad the game splits in four on the CPU (IS battles 26-29): each quarter has one GTE corner, its neighbours
+    // are halfway to the other corners (rounded down): 3D. The same shape without the far corners is 2D.
+    for (uint32_t p : {XY(-21, 60), XY(100, 63), XY(-20, 91), XY(101, 94)}) ws.NoteProjected(p);
+    const uint32_t q1[4] = {XY(-21, 60), XY(39, 61), XY(-21, 75), XY(40, 77)}, q4[4] = {XY(40, 77), XY(100, 78), XY(40, 92), XY(101, 94)};
+    const uint32_t q0[4] = {XY(10, 50), XY(30, 50), XY(10, 70), XY(30, 70)};
+    CHECK_EQ("split quad: 3D", ws.Is3D(q1, 4) && ws.Is3D(q4, 4), 1);
+    CHECK_EQ("one GTE corner: 2D", ws.Projected(q0[0]) && !ws.Is3D(q0, 4), 1);
+    const uint32_t q2[4] = {XY(30, 50), XY(10, 50), XY(30, 70), XY(10, 50)};  // a corner sent twice (dungeon light circle)
+    CHECK_EQ("one GTE corner twice: 2D", ws.Is3D(q2, 4), 0);
 
     // Safety net: a centred translucent box (dialogue window) is HUD; an off-centre translucent layer
     // 10..250 cannot be placed: fallback to 4:3 (nothing squeezed, GTE not widened), sticky for
@@ -516,6 +563,15 @@ static void TestWidescreenParty() {
     // A corpse (no shadow) and its blood pool in another palette stay one: both around the corpse's centre.
     CHECK_EQ("corpse", piece(200, 240, 0x3F94), 220);
     CHECK_EQ("blood pool", piece(236, 260, 0x3E24), 220);
+    // EP battle effects: a GP0 command before the characters does not make them HUD while they stand on their shadow;
+    // a texture without one (a portrait first drawn after 3D) does become HUD.
+    for (int i = 0; i < 2 * Widescreen2D::kStickyFrames; ++i) {
+        ws.NextFrame();
+        fan(100);
+        ws.OtherCommand(false);
+        CHECK_EQ("maya after a command", piece(90, 110, 0x3E14), 100);
+        CHECK_EQ("no shadow after a command", piece(200, 240, 0x3F94), i < Widescreen2D::kStickyFrames - 1 ? 220 : 160);
+    }
 }
 
 // Squeezed text keeps its shape as it moves: a glyph sliding 1 px at a time (also across the centre) is
