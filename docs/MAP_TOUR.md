@@ -191,3 +191,23 @@ states and options): the same 31 flagged areas with the same flags on each image
 (2 x 397 per image) byte-identical to the 2026-11-29 run: the classifier change touches no field area at this
 story point (the dungeon compass is F92, not reached by `--warp-map`). The table above stands. The later fix
 for IS battle characters during summons (docs/BATTLE_TOUR.md) leaves every Rev 1 map frame byte-identical too.
+
+### Later game at 16:9: areas, dungeons, movies (2026-12-08)
+
+Player settings (16:9; software 1x, GPU 4x and GPU 4x PGXP, each at 120 Hz against its 60 Hz run), translated image:
+
+- **397 areas:** no crash, hang, exception or 4:3 fallback. The flags are the artefacts above; "GPU differs" is at
+  most 685 of 76 800 px. In the two areas traced it is fine pixel columns of squeezed text, and it is gone at 4:3 in
+  the 12 areas compared. One-frame pops are the game's own animation (the same at 4:3 in those areas); area 25 had a real one at 16:9, gone with
+  the battle fixes.
+  Rev 1, 20 areas: nothing new.
+- **Dungeons (F92):** entered as event `0x800BCA7C` does: game state `[0]` dungeon, `[1]` floor, `[3]` x, `[4]` y, `[9]`
+  direction, scene mode 0, field request byte 1. Dungeon d is file 97 + d: 40 dungeons, 143 floors. Every floor loads and
+  takes walk and turn input with no exception; the player pass ran on one floor of each. Dungeon 39 has no
+  encounters; dungeon 3 is nearly black at 4:3 too (a light circle). Fixed: its darkness broke up for a frame while
+  turning at 16:9 (a layer quad with a repeated corner on one stale GTE point counted as 3D).
+- **Movies:** all 20 ids (request byte 9, id at game state `+0x10B4`) decode, have sound, end and return to the field;
+  each also ran to its end in `personarm_sdl` with `--fmv-quality enhanced`, GPU 4x (98-100% of the tiles enhanced).
+
+EP JP, 17 areas against the build before: 4:3 identical; at 16:9 only area 97 changes (its dialogue box, portraits
+and text were stretched as background, now 4:3 like everywhere else).

@@ -362,8 +362,10 @@ void Ps1Gpu::ExecuteGP0Command() {
     }
     if (m_listener) m_listener->OnGp0(*this, m_gp0_packet.data(), m_gp0_packet.size());
 
-    if (m_ws2d && (cmd < 0x20 || cmd > 0x7F))  // the drawing area top-left once this command applies (E3h sets it)
-        m_ws2d->OtherCommand(cmd >= 0xE3 && cmd <= 0xE5, cmd == 0xE3 ? w0 & 0x7FFFF : uint32_t(m_drawing.x1 | m_drawing.y1 << 10));
+    // The drawing area top-left once this command applies (E3h sets it). An offset (E5h) sent alone does not start a
+    // frame: the battle menus move it for the help line's text and back, then draw the cursor.
+    if (m_ws2d && (cmd < 0x20 || cmd > 0x7F))
+        m_ws2d->OtherCommand(cmd == 0xE3 || cmd == 0xE4, cmd == 0xE3 ? w0 & 0x7FFFF : uint32_t(m_drawing.x1 | m_drawing.y1 << 10));
     if (cmd == 0x00 && m_prec_replay && !m_rsq_words && (m_prec_left || (w0 & 0xFFFF0000u) == kLogPrecise)) {
         // replay: a recorded precise polygon (see DrawPolygon), its words read before anything else
         if (m_prec_left) {
@@ -624,13 +626,9 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
         }
     }
     m_prec_ready = false;
-    if (m_cmd_log && m_proj && !m_cmd_log->empty()) {
-        int hits = 0;
-        for (int i = 0; i < n; ++i) hits += m_proj->Projected(xyw[i]);
-        if (hits >= 2) {  // the same 3D rule as Widescreen2D::Squeeze2D; before the packet, the log's last entry
-            const uint32_t rec[2] = {1, kLog3D};
-            m_cmd_log->insert(m_cmd_log->end() - std::ptrdiff_t(m_gp0_packet.size() + 1), rec, rec + 2);
-        }
+    if (m_cmd_log && m_proj && !m_cmd_log->empty() && m_proj->Is3D(xyw, n)) {  // before the packet, the log's last entry
+        const uint32_t rec[2] = {1, kLog3D};
+        m_cmd_log->insert(m_cmd_log->end() - std::ptrdiff_t(m_gp0_packet.size() + 1), rec, rec + 2);
     }
     {
         int32_t x[4], y[4];

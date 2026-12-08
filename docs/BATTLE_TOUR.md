@@ -160,6 +160,24 @@ over a shadow fan and never drawn as HUD in an ordinary frame, stays background)
 the same part, stays HUD. With the fix, the 16:9 flags are unchanged on both images and native = interpreter;
 the summon frames of 7 Rev 1 and 15 translated battles change (characters and enemies back at their place).
 
+Later-game pass (2026-12-08, translated image, 16:9, a level-44 party of five written over the prison state):
+battles 1-60, interpreter = native, plus software 1x / GPU 4x / GPU 4x PGXP at 120 Hz for each. **No address
+error with the right party**: every id that faulted above runs; b047 needs Jun instead of Yukino. So the faults
+were the missing members. 39 random battles (one per dungeon with encounters, docs/MAP_TOUR.md) also start and
+play without an exception. Fixed on the way (`widescreen_2d.h`, 16:9 only unless noted):
+
+| Seen | Cause | Battles |
+|---|---|---|
+| 8 frames into a Persona summon the characters jumped toward the centre | after the summon's texture pass scene sprites became HUD | all whose characters come after the floor |
+| menu hand cursor 40 px left of its menu, help line stretched; prompt box stretched | an offset (E5h) or a clipped window counted as a new frame | all (EP too) |
+| the cubes of the Joker arenas squeezed twice | quads split in four on the CPU were not seen as 3D; they are now also interpolated at 120 Hz (4:3 too) | 26-29, some EP arenas |
+| whole picture wrong for one frame | a slow frame outlived the projections, or the Persona sprite drawn into a texture matched old ones | 2, 5, 14 |
+| attack animations: characters moved to the HUD's place | a GP0 command before them; on their shadow they now stay scene sprites | EP |
+
+Left: the translucent 48 x 32 pieces `788000CC` / `784000AC` change place for about 20 frames in b012 and b026.
+At 16:9 GPU 4x text differs from software by fine pixel columns (about 700 of 76 800 px in a battle; none at 4:3).
+EP JP (11 battles) and Rev 1 (5) against the build before: 4:3 frames and all RAM identical, at 16:9 the differences traced (EP battles 1, 3 and 20) are the fixes above; the rest were not traced.
+
 EP JP at 16:9 (63 battles + 8 menus, `office_wt.state`): the same flags as a build before the change (the known
 b040-b054 / b063 address errors only), native = interpreter; 9 cases (b023-b030, b036) differ, only by the
 Persona summon sprite, now squeezed to 4:3 proportions instead of stretched (as IS's); the characters fix
