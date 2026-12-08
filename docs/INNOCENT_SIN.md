@@ -4,8 +4,8 @@ The second game PersonaRM boots, after *Eternal Punishment*. Status: **boots and
 movement**, interpreted and with native code; the boot harness can then change map and start event battles
 (the map and battle tours cover every field area, 60 event battles and the main menu), and a memory card save
 loads back. The story was then played by input script, with the game's own logic, through Sumaru Prison, the
-Hirasaka shops, the rumor system and the Velvet Room into the Seven Sisters High dungeon and its first random
-battle (translated image, "Story played" below).
+Hirasaka shops, the rumor system and the Velvet Room, and through the whole Seven Sisters High dungeon and its
+boss to the open city map (translated image, "Story played" below).
 
 | | |
 |---|---|
@@ -260,12 +260,48 @@ of the first script to f192 000 (its header lists the steps). Found on the way:
 | Memory card | in the dungeon, 1F main entrance: Save, slot 1, FILE 1, "Saving complete." (play time 00:53:08), [is_tr_save_school_dungeon_to_card1.txt](examples/is_tr_save_school_dungeon_to_card1.txt); a fresh boot with `is_rev1_continue_from_card1.txt` loads it straight into the dungeon (F92, scene mode 0) by f3 330, and walking there starts a random battle |
 | The script in one run | from the f95 000 state, one run of the committed script ends at f192 000 with the same cycle count and RAM as the chain of segment states |
 
+### The Seven Sisters High dungeon and its boss (2026-12-07)
+
+Played on from f192 000 on the translated image, driven frame by frame from outside (no committed script: it needs
+the pokes below). The story ran on its own logic, with no warp and no story flag set:
+
+| Frame | Step |
+|---|---|
+| f196 400-204 700 | 3F Principal's Office (area 8): Maya and Yukino, the demon battle (won with the default commands) |
+| f215 700-247 500 | the seven emblem clocks in the classrooms |
+| f252 350-267 900 | Faculty Room (area 10): Saeko, three more clocks, the announcement, the hint about the janitor |
+| f282 400-286 630 | Janitor's Room (area 11): the clock tower key |
+| f293 034-301 900 | 4F clock tower (area 12): Principal Hanya. The two-tile door opens only from its middle |
+| f326 218-332 682 | the tower falls (area 13), the student's question, free movement on 4F |
+| f337 600 | out of the main entrance to the Rengedai map; Hirasaka and Yumezaki are open |
+| f340 200-344 864 | Velvet Room (area 296): a Persona of the Magician arcana summoned with 64 tarot cards |
+
+Losing to Hanya works too: Philemon's game over scene (area 214), then the title screen (scene mode 4). The level-up
+screen after the win waits until all points are spent and the question is answered with left (yes); circle alone
+loops there, as the game intends.
+
+Shortcuts: `encounter_rate` none (poked once at f192 000: a state saved with F92 already loaded keeps the old code
+until the overlay loads again) and `text_speed` fast; in the Hanya battle the party's HP 999 and one attack stat 60
+(it had skipped every random battle); in the Velvet Room 200 Magician cards (u16 `0x8007F7B6`, MEDIUM) and the
+summon screen's level limit 11 -> 20 (`0x8009FC40`).
+
+Found and fixed: `text_speed` instant froze the game on both images when a button was held while text printed. It
+wrote a letter delay of 0, and the text draw (`0x8001BB74`, translated `0x8001BE74`) divides by it. Instant now
+writes 1 here, the same as fast, so the instant figures under "Gameplay options" above are the old ones. A state
+saved with the old instant can still hold the 0 until the next text box is set up by the game.
+
+| Check (f192 000-344 864) | Result |
+|---|---|
+| Errors in the log | none: no exception, no unimplemented call, no engine stop |
+| Sound | `--dump-audio` over all 2 548 seconds: median RMS 1 856; 6 seconds are silent, all at scene changes (f204 780-204 900 after the battle, f292 920, f326 340, f328 140) |
+| Native code vs interpreter | the recorded inputs and pokes replayed by `--boot`: RAM identical at f247 499, f293 034 (interpreter against the native play) and f344 864 (both replays), 152/152 frames identical; 68-71 frames/s interpreted, 167 native. F92 carries the encounter patch, so it ran interpreted in both |
+| Pictures | looked at: the summon screens and the summon effect in the Velvet Room. The dungeon, battles and scenes were judged by RAM, text and picture numbers only |
+
 ## What is missing / unknown
 
-- The story was played to the first random battle in the Seven Sisters High dungeon (translated image,
-  f192 000). Not reached yet: the rest of that dungeon (the Hanako rumor, Maya and Yukki, the clocks, the janitor's
-  key) and its boss, Principal Hanya in the clock tower; the Velvet Room's Persona services with tarot cards.
-  Rev 1 is played only to the school's 2F (above).
+- The story was played through the Seven Sisters High dungeon to the open city map (translated image, f344 864);
+  nothing after that (the next step is the Peace Diner in Yumezaki). In that dungeon, random battles were off and the
+  boss was beaten with raised stats. Rev 1 is played only to the school's 2F (above).
 - A card saved on the translated image does not load on Rev 1 (see "Cards across images"); default cards
   are kept per image for that, explicit card paths are not.
 - Only Rev 1 is compared against a reference emulator (PCSX-Redux, up to the 7th overlay load); the translated

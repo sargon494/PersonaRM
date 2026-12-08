@@ -169,7 +169,12 @@ std::vector<GamePatch> BuildGamePatches(const std::string& image, const Gameplay
         g.trigger = site.global;
         g.only_if_nonzero = true;   // crt0 clears it to 0: leave that alone
         g.expect.push_back({site.store_pc, Le32(site.store)});  // text_init's store of this EXE
-        g.write = {site.global, Le32(options.text_speed == TextSpeed::Fast ? 1u : 0u)};
+        // Innocent Sin never gets 0: with a button held its text draw (0x8001BB74, translated 0x8001BE74) divides by
+        // this delay to add letters, and by 0 it loops ~4 billion times (a freeze); the translated image also keeps
+        // delay - 1 per window. EP only divides in a path its message code never asks for.
+        // shortcut: on IS instant = fast (translated: whole line at once); a true 0 needs a patch of resident code.
+        const bool zero = options.text_speed == TextSpeed::Instant && site.store != 0xAF8600C4u;
+        g.write = {site.global, Le32(zero ? 0u : 1u)};
         patches.push_back(std::move(g));
     }
     if (options.text_speed != TextSpeed::Normal && !found) unsupported("text_speed", TextSpeedName(options.text_speed));
