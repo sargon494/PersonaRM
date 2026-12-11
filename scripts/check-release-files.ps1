@@ -33,7 +33,10 @@ if ($extra -or $missing) {
 }
 # PersonaRM.exe and launcher.exe must be the same launcher binary (launcher.exe is the pre-rename name).
 if ($Dir) {
-    $a = (Get-FileHash (Join-Path $root 'PersonaRM.exe')).Hash; $b = (Get-FileHash (Join-Path $root 'launcher.exe')).Hash
+    # .NET, not Get-FileHash: under ctest the Utility module may not autoload (seen on the CI runner)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $a = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes((Join-Path $root 'PersonaRM.exe'))))
+    $b = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes((Join-Path $root 'launcher.exe'))))
     if ($a -ne $b) { throw "PersonaRM.exe and launcher.exe differ: PersonaRM.exe is not the launcher" }
 }
 Write-Host "release files OK ($($files.Count) files, no generated game code)"
