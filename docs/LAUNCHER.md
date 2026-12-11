@@ -36,6 +36,35 @@ Dark theme, resizable window (minimum 480x520), no repaint loop while idle (idle
 Keyboard: Tab / arrows move focus (red focus ring), Enter plays (or opens Set up) on a focused card, Esc goes back
 from the game and settings pages. The header shows `Release vX.Y.Z` (`PRM_VERSION` or the crate version).
 
+## Shin Megami Tensei IV (3DS)
+
+A third card, badge `3DS`, for the player's own decrypted cartridge image of the US release (`.3ds` / `.cci`,
+title `00040000000E5C00`). The launcher identifies an image with `personarm_ctr info --json` (next to the
+launcher; cached like discs). **Find my discs** also finds `.3ds` / `.cci` files; other 3DS titles it recognises
+(SMT IV Japan, SMT IV: Apocalypse US and Europe) are listed as "not supported yet" and never put in the field.
+
+The game page has the image field, **Window scale** (`--scale`; Default = the runtime's own setting; fullscreen is F11
+in the game, there is no flag for it), the cover and playtime. Settings > **Mute** adds `--mute`.
+
+**PLAY**, the first time, prepares the game on this PC (docs/CTR_ROADMAP.md, about 13 minutes):
+`personarm_ctr prepare <image> --out <data>/ctr/<title>/build --low-priority` on a background thread, shown as a
+bar with the step name and the total percent, with **Cancel** (ends the whole process tree; the next PLAY goes on
+from the last finished step). Every line goes to `logs/prepare.log`; an `error:` line is shown in red with the log's
+path. A finished preparation is reused (all five steps skip in a moment); a launcher with new pins redoes only
+the steps they change.
+
+Missing tools (`missing git|rust|rust-gnu|gcc` from prepare) are named, and on Windows each has an **Install**
+button that runs, only when clicked and in a console window of its own: `winget install --id Git.Git -e`,
+`winget install --id Rustlang.Rustup -e` then `rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal`
+(the default toolchain is never changed), `winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e`. The tools
+are started with `%USERPROFILE%\.cargo\bin` and `%ProgramFiles%\Git\cmd` added to PATH, so a fresh install works
+without restarting the launcher. On Linux the same is shown as package-manager hints; nothing is installed.
+
+Then the game runs through the watcher like Persona 2:
+`<build>/target/release/smt4 <image> --data <data>/ctr/<title>/data [--mute] [--scale n] [the entry's args]`, with its working folder
+and `APPDATA` (Linux: `XDG_CONFIG_HOME`) set to `<data>/ctr/<title>`, because the runtime keeps its
+`zakuro/settings.toml` there whatever `--data` says. Saves, cheats and states are under `data`.
+
 ## Playtime
 
 The windowless watcher (`PersonaRM --run`) that waits for the game records every session in `playtime.json`
@@ -100,6 +129,8 @@ If `personarm_sdl` is not next to the launcher, pick it under Settings > **Game 
 | `%APPDATA%\PersonaRM\playtime.json` | playtime per game (see Playtime); separate from `launcher.json`; a damaged file is moved to `playtime.json.corrupt` and the stats restart |
 | `%APPDATA%\PersonaRM\PersonaRM\settings.json` | the game's settings ([SETTINGS.md](SETTINGS.md)); the launcher changes only its keys, every other key is preserved |
 | `%APPDATA%\PersonaRM\logs\personarm_sdl.log` | stderr of the last game run |
+| `%APPDATA%\PersonaRM\logs\prepare.log` | every line of the last 3DS preparation |
+| `%APPDATA%\PersonaRM\ctr\<title>\` | 3DS: `build` (the prepared program, about 1.8 GB), `data` (saves), `zakuro\settings.toml` |
 
 Linux uses `$XDG_DATA_HOME` (default `~/.local/share`) instead of `%APPDATA%`. Disc paths are set by the user
 in the UI; nothing is hard-coded.
@@ -157,13 +188,15 @@ Test it without GitHub (debug builds only; release builds ignore these variables
    tag name) creates a **draft** release instead: review it and publish it by hand.
 
 The zip `PersonaRM-vX.Y.Z-windows-x64.zip` contains `PersonaRM.exe` (and `launcher.exe`, see below), `personarm_sdl.exe`, `SDL3.dll`,
-`personarm_native.exe`, `libtcc.dll` (TinyCC, LGPL; licence and source offer in `licenses/`),
+`personarm_native.exe`, `libtcc.dll` (TinyCC, LGPL; licence and source offer in `licenses/`), `personarm_ctr.exe` and the
+3DS game recipe `games/smt4/` (`Cargo.toml`, `Cargo.lock`, `build.rs`, `src/main.rs`: source that prepare builds on the player's PC),
 `README.md`, `LICENSE`, `docs/LAUNCHER.md`, `docs/SETTINGS.md` and `docs/NATIVE_CODE.md`. It never contains game data,
 BIOS files or recompiled game code (the release build does not set `PRM_RECOMP_GENERATED_DIR`; `scripts/check-release-files.ps1`
-fails the release on any file outside that list).
+fails the release on any file outside that list, and names first any `code/`, `port/`, `target/` folder, `.a`/`.c`/`.o`
+file or `.3ds`/`.cci`/`.cxi` image).
 
 The Linux archive `PersonaRM-vX.Y.Z-linux-x64.tar.gz` (flat, no top folder: unpack it into a folder of its
-own) contains `PersonaRM`, `personarm_sdl`, `personarm_native`, `libSDL3.so.0`, `libtcc.so`, the same docs and
+own) contains `PersonaRM`, `personarm_sdl`, `personarm_native`, `personarm_ctr`, `libSDL3.so.0`, `libtcc.so`, `games/smt4/`, the same docs and
 `licenses/`, and is checked by `scripts/check-release-files.sh`. The programs find the two libraries next to
 themselves (RUNPATH `$ORIGIN`). Built on Ubuntu 22.04, so it needs glibc 2.35 or newer. Only a
 published (non-draft, non-pre-release) release counts as "latest" for the updater.

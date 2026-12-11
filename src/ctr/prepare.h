@@ -11,6 +11,7 @@
 //   skip <n>/<m> <what>              a step was already done
 //   progress <n>/<m> <pct>% total <pct>%
 //   done <path of the program>
+//   missing <git|rust|rust-gnu|gcc>  a tool step 2 needs is not installed (one line each, before the error)
 // Errors: "error: <message>" on stderr, exit code 1. The tools' own output is passed on indented by two spaces.
 
 #include <cstdint>

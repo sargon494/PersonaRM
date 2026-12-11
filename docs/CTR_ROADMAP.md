@@ -122,17 +122,51 @@ report; Zakuro's `--help` lists the rest.
 Measured on the owner's PC (USA image, `--low-priority`): first preparation 12 min 40 s (3dsrecomp 7 s, recompiling 8 min 23 s, the program 4 min); a re-run skips every step
 in 0.1 s. `--headless 3600 --mute`: 3600 frames in 4.85 s, 0.07% interpreted. Output folder: 1.8 GB.
 
-Not done here: the launcher (step 2); a release does not carry `games/` yet (prepare looks for `games/smt4` above
-where `personarm_ctr` is, which is the repository); Linux is untested.
+Not done here: the launcher (step 2, done since); Linux is untested. prepare looks for `games/smt4` above where
+`personarm_ctr` is: the repository in a build, the program folder in a release (step 2).
 
 Done when: one command takes the USA image and produces a program that starts the game's entry point under
 Zakuro, with nothing derived from the game in the repository or the release. **Done.**
 
-### Step 2: launcher integration
+### Step 2: launcher integration (done)
 
-SMT IV listed next to Persona 2; picking the image identifies it with step 0; the first run prepares the
-native code with a progress bar (as docs/NATIVE_CODE.md does for Persona 2); settings; saves in the
-PersonaRM save folder.
+What the player sees (details in docs/LAUNCHER.md, "Shin Megami Tensei IV"):
+
+- A third library card, **Shin Megami Tensei IV**, badge `3DS`. Its page takes the player's `.3ds` / `.cci`; the
+  launcher identifies it with `personarm_ctr info --json` (no second parser in Rust) and says "US release
+  (00040000000E5C00)". **Find my discs** also finds 3DS images; SMT IV Japan and both Apocalypse images are listed as
+  "not supported yet" and never put in the field.
+- **PLAY** the first time runs `personarm_ctr prepare <image> --out <data>/ctr/<title>/build --low-priority` on a
+  background thread: a progress bar with the step name and total percent, **Cancel** (kills the process tree), the
+  `error:` line in red with the path of `logs/prepare.log`. The UI never blocks. Later PLAYs skip every step.
+- Missing tools come from new `missing <git|rust|rust-gnu|gcc>` lines of prepare (all of them at once, not only the
+  first). Windows: an **Install** button per tool runs winget / rustup in a visible console, only on click; rustup
+  only adds `stable-x86_64-pc-windows-gnu`, never changes the default. Linux: package-manager hints as text.
+- Then the program runs through the launcher's watcher (playtime, error report): `smt4 <image> --data
+  <data>/ctr/<title>/data`, `--mute` if Settings > Mute is on, `--scale n` from the game page's **Window scale**
+  (the runtime has no fullscreen flag: F11 in the game).
+- The release zip / tar carries `personarm_ctr(.exe)` and the recipe `games/smt4/` (Cargo.toml, Cargo.lock, build.rs,
+  src/main.rs); `check-release-files` keeps the exact list and also names any `code/`, `port/`, `target/`, `3dsrecomp/`
+  folder, `.a`/`.lib`/`.o`/`.c` file or `.3ds`/`.cci`/`.cxi` image.
+
+The runtime's own files: with `--data` its saves, cheats, states and log go to `data`, but it keeps
+`settings.toml` in `%APPDATA%\zakuro` (Linux `~/.config/zakuro`) whatever `--data` says. The launcher starts the game
+with `APPDATA` (Linux `XDG_CONFIG_HOME`) and the working folder set to `<data>/ctr/<title>`, so that file is
+`<data>/ctr/<title>/zakuro/settings.toml` and nothing is written to the player's `%APPDATA%\zakuro`.
+
+Measured on the owner's PC (USA image, release folder built with `scripts/package-release.ps1`, launcher data dir
+moved with `APPDATA`): **Find my discs** in Downloads found all four 3DS images and the Persona 2 discs in 0.1 s
+(`info --json` takes about 0.13 s per image, then cached); a full preparation into the launcher's data dir took
+14 min 8 s, a second one skipped every step in 0.07 s; the game through the launcher's watcher with the launcher's
+arguments plus `--headless 600`: 600 frames in 0.5 s (0.9 s with start-up), 0.30% interpreted, playtime recorded under
+Shin Megami Tensei IV, settings.toml written under the title folder and the real `%APPDATA%\zakuro` untouched.
+Data dir after the run: 1.8 GB.
+
+Known gaps: driving the PLAY button was not automated (the preparation was run with the exact command the launcher
+builds, and the game with the launcher's arguments); the Install buttons were not clicked (the tools are installed
+here), the missing-tools path was checked with a PATH and `RUSTUP_HOME` that hide them; the build folder is per title
+(prepare's own keys redo what a different image of the same title changes); the 8 GB free-space check is on the
+launcher's data disk (usually C:); Linux untested.
 
 Done when: a player with the USA image goes from the launcher to the title screen without a command line.
 

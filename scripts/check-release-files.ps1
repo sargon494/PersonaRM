@@ -6,7 +6,8 @@ $ErrorActionPreference = 'Stop'
 $expected = @(
     'PersonaRM.exe', 'launcher.exe', 'personarm_sdl.exe', 'SDL3.dll', 'personarm_native.exe', 'libtcc.dll',
     'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/LAUNCHER.md', 'docs/SETTINGS.md', 'docs/NATIVE_CODE.md',
-    'licenses/TinyCC-LICENSE.txt', 'licenses/TinyCC-SOURCE.txt', 'licenses/Kenney-Input-Prompts-License.txt') | Sort-Object
+    'licenses/TinyCC-LICENSE.txt', 'licenses/TinyCC-SOURCE.txt', 'licenses/Kenney-Input-Prompts-License.txt',
+    'personarm_ctr.exe', 'games/smt4/Cargo.toml', 'games/smt4/Cargo.lock', 'games/smt4/build.rs', 'games/smt4/src/main.rs') | Sort-Object
 if ($Zip) {
     $files = @(tar -t -f $Zip | Where-Object { $_ -and -not $_.EndsWith('/') } | ForEach-Object { $_ -replace '^\./', '' })
     if ($LASTEXITCODE) { throw "cannot list $Zip" }
@@ -15,6 +16,9 @@ if ($Zip) {
     $files = @(Get-ChildItem $root -Recurse -File | ForEach-Object { $_.FullName.Substring($root.Length + 1) -replace '\\', '/' })
 }
 $files = $files | Sort-Object
+# Named first, so the message says why: a prepared 3DS folder (recompiled code, build output) or a game image.
+$bad = @($files | Where-Object { $_ -match '(^|/)(code|port|target|3dsrecomp)/|\.(3ds|cci|cxi|a|lib|o|c)$|librecomp' })
+if ($bad) { throw "recompiled code, build output or game data must never ship: $($bad -join ', ')" }
 # Case-sensitive: Windows file names are not, so a personarm.exe once silently replaced PersonaRM.exe.
 $extra = @($files | Where-Object { $expected -cnotcontains $_ })
 $missing = @($expected | Where-Object { $files -cnotcontains $_ })

@@ -13,11 +13,16 @@ THIRD_PARTY_NOTICES.md
 docs/LAUNCHER.md
 docs/NATIVE_CODE.md
 docs/SETTINGS.md
+games/smt4/Cargo.lock
+games/smt4/Cargo.toml
+games/smt4/build.rs
+games/smt4/src/main.rs
 libSDL3.so.0
 libtcc.so
 licenses/Kenney-Input-Prompts-License.txt
 licenses/TinyCC-LICENSE.txt
 licenses/TinyCC-SOURCE.txt
+personarm_ctr
 personarm_native
 personarm_sdl'
 case "${1:-}" in
@@ -25,6 +30,13 @@ case "${1:-}" in
     --archive) files=$(tar -tzf "$2" | sed 's|^\./||' | grep -v '/$' | grep . | LC_ALL=C sort) ;;
     *) echo "usage: $0 --dir <folder> | --archive <file.tar.gz>" >&2; exit 2 ;;
 esac
+# Named first, so the message says why: a prepared 3DS folder (recompiled code, build output) or a game image.
+bad=$(echo "$files" | grep -E '(^|/)(code|port|target|3dsrecomp)/|\.(3ds|cci|cxi|a|lib|o|c)$|librecomp' || true)
+if [ -n "$bad" ]; then
+    echo "recompiled code, build output or game data must never ship:" >&2
+    echo "$bad" >&2
+    exit 1
+fi
 if [ "$files" != "$expected" ]; then
     echo "release files differ from the allowed list (no generated game code may ship):" >&2
     diff <(echo "$expected") <(echo "$files") >&2 || true
