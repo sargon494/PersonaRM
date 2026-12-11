@@ -164,28 +164,35 @@ std::string FindGcc() {
     return "";
 }
 
-/// Checks git, Rust and gcc and hands them to every program run later. False with a message.
+/// Checks git, Rust and gcc and hands them to every program run later. False with a message naming every
+/// missing tool; each is also printed as "missing <git|rust|rust-gnu|gcc>" for a UI.
 bool CheckTools(std::string* err) {
-    if (Output({"git", "--version"}).empty()) { *err = "git was not found: install it from https://git-scm.com"; return false; }
+    std::vector<std::string> missing;
+    auto miss = [&](const char* key, const std::string& why) {
+        missing.push_back(key);
+        *err += (err->empty() ? "" : "; ") + why;
+    };
+    err->clear();
+    if (Output({"git", "--version"}).empty()) miss("git", "git was not found: install it from https://git-scm.com");
 #ifdef _WIN32
+    const bool rustup = !Output({"rustup", "--version"}).empty();  // before RUSTUP_TOOLCHAIN names a toolchain
     // The C side is built with MinGW-w64, so Rust must be its GNU toolchain; the user's default stays as it is.
     SetEnv("RUSTUP_TOOLCHAIN", "stable-x86_64-pc-windows-gnu");
-    if (Output({"rustc", "-vV"}).find("host: x86_64-pc-windows-gnu") == std::string::npos) {
-        *err = "Rust's GNU toolchain was not found: install Rust from https://rustup.rs, then run "
-               "\"rustup toolchain install stable-x86_64-pc-windows-gnu\"";
-        return false;
+    if (Output({"rustc", "-vV"}).find("host: x86_64-pc-windows-gnu") == std::string::npos || Output({"cargo", "--version"}).empty()) {
+        if (rustup) miss("rust-gnu", "Rust's GNU toolchain was not found: run \"rustup toolchain install stable-x86_64-pc-windows-gnu\"");
+        else miss("rust", "Rust was not found: install it from https://rustup.rs, then run \"rustup toolchain install stable-x86_64-pc-windows-gnu\"");
     }
 #else
-    if (Output({"rustc", "-vV"}).empty()) { *err = "Rust was not found: install it from https://rustup.rs"; return false; }
+    if (Output({"rustc", "-vV"}).empty() || Output({"cargo", "--version"}).empty()) miss("rust", "Rust was not found: install it from https://rustup.rs");
 #endif
-    if (Output({"cargo", "--version"}).empty()) { *err = "cargo was not found: install Rust from https://rustup.rs"; return false; }
     const std::string gcc = FindGcc();
-    if (gcc.empty()) {
 #ifdef _WIN32
-        *err = "no 64-bit gcc was found: install MinGW-w64 GCC, for example with \"winget install BrechtSanders.WinLibs.POSIX.UCRT\"";
+    if (gcc.empty()) miss("gcc", "no 64-bit gcc was found: install MinGW-w64 GCC, for example with \"winget install BrechtSanders.WinLibs.POSIX.UCRT\"");
 #else
-        *err = "gcc was not found: install it with your system's package manager";
+    if (gcc.empty()) miss("gcc", "gcc was not found: install it with your system's package manager");
 #endif
+    if (!missing.empty()) {
+        for (const std::string& m : missing) Line("missing " + m);
         return false;
     }
     const fs::path dir = fs::u8path(gcc).parent_path();
@@ -396,7 +403,8 @@ int Prepare(const PrepareOptions& o) {
     if (done3) {
         skip(3, "building the recompiler: already built");
     } else {
-        step(3, "building the recompiler (3dsrecomp " + pin.substr(0, 9) + ")");
+        step(3, "building the recompiler");  // no third-party name: the launcher shows this line to the player
+        Line("  3dsrecomp " + pin);
         fs::remove(out / "recompiler.done", ec);
         const fs::path src = out / "3dsrecomp";
         auto none = [](const std::string&) { return -1; };

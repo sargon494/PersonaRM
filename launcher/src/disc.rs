@@ -38,6 +38,9 @@ pub enum Region {
 
 impl Region {
     pub fn of(serial: &str) -> Self {
+        if let Some((_, r)) = ctr_title(serial) {
+            return r;
+        }
         match serial.get(..4) {
             Some("SLPS" | "SLPM" | "SCPS" | "SCPM" | "SIPS") => Region::Japan,
             Some("SLUS" | "SCUS") => Region::Us,
@@ -61,6 +64,58 @@ impl Region {
             Region::Other => None,
         }
     }
+}
+
+// ── 3DS cartridge images (.3ds / .cci), read by personarm_ctr ──
+
+/// 3DS titles the launcher recognises: title id, name, region. Only a library entry's own ids are playable;
+/// the others are listed as "not supported yet".
+const CTR_TITLES: [(&str, &str, Region); 4] = [
+    ("00040000000E5C00", "Shin Megami Tensei IV", Region::Us),
+    ("0004000000088A00", "Shin Megami Tensei IV", Region::Japan),
+    ("000400000019A200", "Shin Megami Tensei IV: Apocalypse", Region::Us),
+    ("00040000001A6B00", "Shin Megami Tensei IV: Apocalypse", Region::Europe),
+];
+
+pub fn ctr_title(id: &str) -> Option<(&'static str, Region)> {
+    CTR_TITLES.iter().find(|t| t.0 == id).map(|t| (t.1, t.2))
+}
+
+fn is_ctr(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("3ds") || e.eq_ignore_ascii_case("cci"))
+}
+
+/// `personarm_ctr`, next to the launcher (the release puts every program in one folder).
+pub fn ctr_tool() -> PathBuf {
+    let name = if cfg!(windows) { "personarm_ctr.exe" } else { "personarm_ctr" };
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(name))).unwrap_or_else(|| name.into())
+}
+
+/// What `personarm_ctr info --json` says about an image: its title id, and a problem when a checksum fails.
+pub fn ctr_from_info(json: &str) -> Result<Disc, String> {
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "Not a 3DS cartridge image".to_string())?;
+    let id = v.get("program_id").and_then(|x| x.as_str()).ok_or("Not a 3DS cartridge image")?;
+    let exefs_ok = v.get("exefs").and_then(|x| x.as_array()).is_some_and(|a| a.iter().all(|e| e.get("hash_ok") == Some(&true.into())));
+    let ok = v.get("exheader_hash_ok") == Some(&true.into()) && exefs_ok && v.get("code_error").and_then(|x| x.as_str()) == Some("");
+    Ok(Disc { serial: id.into(), problem: (!ok).then(|| "a checksum does not match".into()) })
+}
+
+fn identify_ctr(path: &Path) -> Result<Disc, String> {
+    let mut cmd = std::process::Command::new(ctr_tool());
+    cmd.arg("info").arg(path).arg("--json");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let out = cmd.output().map_err(|_| "3DS images need personarm_ctr next to the launcher".to_string())?;
+    if !out.status.success() {
+        // "<path>: this image is encrypted; ..." -> the reason only
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let err = err.strip_prefix(&format!("{}: ", path.display())).unwrap_or(&err).to_string();
+        return Err(if err.is_empty() { "Not a 3DS cartridge image".into() } else { err });
+    }
+    ctr_from_info(&String::from_utf8_lossy(&out.stdout))
 }
 
 // ── cue ──
@@ -241,6 +296,9 @@ fn sector_size(f: &mut Img, start: u64) -> u64 {
 
 /// Identify the disc behind a .cue, .bin, .iso or .chd. `Err` = not usable at all (missing file, not a PS1 disc).
 pub fn identify(path: &Path) -> Result<Disc, String> {
+    if is_ctr(path) {
+        return identify_ctr(path);
+    }
     let name = |p: &Path| p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
     // (file with the data track, its start sector, every file that must exist)
     let (data, start, all) = if is_cue(path) {
@@ -326,10 +384,14 @@ pub fn verdict(game: &Game, slot: &str, r: &Result<Disc, String>) -> (bool, Stri
         Err(e) => return (false, e.clone()),
         Ok(d) => d,
     };
+    let ctr = ctr_title(&d.serial).filter(|_| game.platform == crate::model::CTR);
     if let Some(p) = &d.problem {
-        return (false, format!("Disc image incomplete ({p})"));
+        return (false, if ctr.is_some() { format!("Image damaged ({p})") } else { format!("Disc image incomplete ({p})") });
     }
     let short = game.name.split(':').next().unwrap_or(&game.name);
+    if let (Some((name, region)), false) = (ctr, game.serials.contains(&d.serial)) {
+        return (false, format!("{name} ({}) is not supported yet", region.label()));
+    }
     if !game.serials.contains(&d.serial) {
         return (false, format!("Not {short} (found {})", d.serial));
     }
@@ -386,7 +448,7 @@ pub fn find_images(roots: &[PathBuf], depth: u32, deadline: std::time::Instant) 
                 if d < depth && !skip_dir(&name) {
                     todo.push((p, d + 1));
                 }
-            } else if p.extension().is_some_and(|x| ["cue", "iso", "chd"].iter().any(|e| x.eq_ignore_ascii_case(e))) {
+            } else if p.extension().is_some_and(|x| ["cue", "iso", "chd", "3ds", "cci"].iter().any(|e| x.eq_ignore_ascii_case(e))) {
                 out.push(p);
             }
         }
@@ -403,7 +465,9 @@ pub fn scan(games: &[Game], extra: &[String], cache: &mut Cache) -> Vec<Found> {
     let mut found = vec![];
     for path in find_images(&default_roots(extra), 4, deadline) {
         if let Ok(disc) = identify_cached(cache, &path) {
-            if let Some(game) = games.iter().position(|g| g.serials.contains(&disc.serial)) {
+            // a 3DS title without its own entry (not supported yet) is listed under the 3DS entry
+            let ctr = || ctr_title(&disc.serial).and(games.iter().position(|g| g.platform == crate::model::CTR));
+            if let Some(game) = games.iter().position(|g| g.serials.contains(&disc.serial)).or_else(ctr) {
                 found.push(Found { path, game, disc });
             }
         }
@@ -582,6 +646,33 @@ mod tests {
         assert!(!verdict(&g, "en", &bad).0);
         assert_eq!(slot_of(&g, &Disc { serial: "SLPS-02786".into(), problem: None }), None);
         assert_eq!(slot_of(&g, &Disc { serial: "SLPS-02785".into(), problem: None }), Some("ja"));
+    }
+
+    #[test]
+    fn ctr_images() {
+        let info = |id: &str, ok: bool| format!(r#"{{"program_id":"{id}","exheader_hash_ok":true,"code_error":"","exefs":[{{"name":".code","hash_ok":{ok}}}]}}"#);
+        assert_eq!(ctr_from_info(&info("00040000000E5C00", true)), Ok(Disc { serial: "00040000000E5C00".into(), problem: None }));
+        assert!(ctr_from_info(&info("00040000000E5C00", false)).unwrap().problem.is_some());
+        assert!(ctr_from_info(&info("00040000000E5C00", true).replace(r#""code_error":"""#, r#""code_error":"bad""#)).unwrap().problem.is_some());
+        assert!(ctr_from_info("garbage").is_err());
+        assert!(ctr_from_info("{}").is_err());
+        let smt4 = crate::model::LauncherConfig::default().games.remove(2);
+        let d = |s: &str| Ok(Disc { serial: s.into(), problem: None });
+        assert_eq!(verdict(&smt4, "en", &d("00040000000E5C00")), (true, "US release (00040000000E5C00)".into()));
+        assert_eq!(verdict(&smt4, "en", &d("000400000019A200")), (false, "Shin Megami Tensei IV: Apocalypse (US) is not supported yet".into()));
+        assert_eq!(verdict(&smt4, "en", &d("0004000000088A00")), (false, "Shin Megami Tensei IV (Japan) is not supported yet".into()));
+        assert!(verdict(&smt4, "en", &Ok(Disc { serial: "00040000000E5C00".into(), problem: Some("x".into()) })).1.starts_with("Image damaged"));
+        assert_eq!(slot_of(&smt4, &Disc { serial: "00040000000E5C00".into(), problem: None }), Some("en"));
+        assert_eq!(slot_of(&smt4, &Disc { serial: "000400000019A200".into(), problem: None }), None); // never put in the slot
+        assert_eq!((Region::of("00040000001A6B00"), Region::of("SLUS-01158")), (Region::Europe, Region::Us));
+        // a PS1 entry does not talk about 3DS titles
+        let p2 = crate::model::LauncherConfig::default().games.remove(0);
+        assert!(verdict(&p2, "en", &d("00040000000E5C00")).1.starts_with("Not Persona 2"));
+        // found by the search, read through personarm_ctr (missing in tests: an error, not a crash)
+        let dir = tmp("ctr");
+        std::fs::write(dir.join("g.3ds"), b"not a cartridge").unwrap();
+        assert_eq!(find_images(&[dir.clone()], 0, std::time::Instant::now() + std::time::Duration::from_secs(5)), [dir.join("g.3ds")]);
+        assert!(identify(&dir.join("g.3ds")).is_err());
     }
 
     #[test]

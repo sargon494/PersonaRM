@@ -101,6 +101,26 @@ enum Msg {
     NativeEnd(Option<String>),
     /// "Find my discs" finished: what it found, the cache entries it made, seconds it took.
     Scan(Vec<disc::Found>, disc::Cache, f32),
+    /// 3DS preparation (`personarm_ctr prepare`): its process id (for Cancel), each line, its end (true = exit 0).
+    PrepPid(u32),
+    Prep(PrepLine),
+    PrepEnd(bool),
+    /// A tool install the player started finished: the tool, and why it failed.
+    Installed(String, Option<String>),
+}
+
+/// A running 3DS preparation: what the bar shows, and what PLAY needs once it is done.
+struct Prep {
+    step: String,
+    total: f32,
+    pid: Option<u32>,
+    cancelled: bool,
+    program: Option<String>,
+    errors: Vec<String>,
+    missing: Vec<String>,
+    /// The game program's arguments, and `model::ctr_dir` of the title.
+    args: Vec<String>,
+    dir: PathBuf,
 }
 
 enum Upd {
@@ -154,6 +174,10 @@ struct App {
     tz: i64,
     confirm_reset: bool,
     all_sessions: bool,
+    /// 3DS: the preparation running now, the tools its last run found missing, the install running now.
+    prep: Option<Prep>,
+    missing: Vec<String>,
+    installing: Option<String>,
 }
 
 impl App {
@@ -232,7 +256,7 @@ impl App {
                 }
             });
         }
-        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false };
+        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false, prep: None, missing: Vec::new(), installing: None };
         // First launch, no disc set anywhere: look for the discs once (hidden `--find` forces it).
         let no_disc = !app.cfg.games.iter().any(|g| g.discs.values().any(|d| path_state(d, false) == PathState::Found));
         if (!app.cfg.scanned && no_disc) || std::env::args().any(|a| a == "--find") {
@@ -242,7 +266,9 @@ impl App {
     }
 
     fn save(&mut self) {
-        let serials = self.cfg.games[self.sel].serials.clone();
+        // a 3DS entry has none of the per-game keys of the Persona 2 settings file
+        let g = &self.cfg.games[self.sel];
+        let serials = if g.platform == CTR { Vec::new() } else { g.serials.clone() };
         self.settings.apply(&mut self.doc, &serials, self.cfg.resolution);
         if let Err(e) = save_game_doc(&self.doc).and_then(|_| save_launcher(&self.cfg)) {
             self.error = Some(format!("Could not save settings: {e}"));
@@ -254,6 +280,9 @@ impl App {
         self.error = None;
         self.save();
         let g = &self.cfg.games[self.sel];
+        if g.platform == CTR {
+            return self.play_ctr(ctx);
+        }
         let Some(exe) = game_exe_for(&self.cfg, g) else {
             self.error = Some(format!("{} not found: pick it under Settings > Game executable.", exe_name()));
             self.go(ctx, Page::Settings);
@@ -280,19 +309,161 @@ impl App {
             });
             return;
         }
-        self.launch(ctx, exe, args);
+        self.launch(ctx, exe, args, None);
     }
 
-    fn launch(&mut self, ctx: &egui::Context, exe: PathBuf, args: Vec<String>) {
+    /// 3DS: `personarm_ctr prepare` builds the game program on this PC (each step is skipped once done),
+    /// then the program runs. The UI stays live: progress, Cancel, missing tools.
+    fn play_ctr(&mut self, ctx: &egui::Context) {
+        let g = &self.cfg.games[self.sel];
+        let tool = disc::ctr_tool();
+        if !tool.is_file() {
+            self.error = Some(format!("{} not found next to the launcher.", tool.file_name().unwrap_or_default().to_string_lossy()));
+            return;
+        }
+        let Some(image) = disc_to_boot(g, "en").map(String::from) else {
+            self.error = Some("Set the cartridge image (.3ds / .cci) first.".into());
+            self.go(ctx, Page::Game);
+            return;
+        };
+        let dir = ctr_dir(&g.serials[0]);
+        let mut args = ctr_game_args(&image, &dir.join("data"), self.settings.mute, self.cfg.ctr_scale);
+        args.extend(g.args.iter().cloned());
+        self.missing.clear();
+        self.prep = Some(Prep { step: "Starting...".into(), total: 0.0, pid: None, cancelled: false, program: None, errors: Vec::new(), missing: Vec::new(), args, dir: dir.clone() });
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let ok = run_prepare(&tool, &prepare_args(&image, &dir.join("build")), &tx, &ctx);
+            let _ = tx.send(Msg::PrepEnd(ok));
+            ctx.request_repaint();
+        });
+    }
+
+    /// The preparation ended: start the game, or say why not.
+    fn prep_end(&mut self, ctx: &egui::Context, ok: bool) {
+        let Some(p) = self.prep.take() else { return };
+        let log = log_dir().join("prepare.log");
+        match (p.cancelled, ok, p.program) {
+            (true, _, _) => self.error = Some("Preparation cancelled. PLAY goes on from the last finished step.".into()),
+            (false, true, Some(exe)) => {
+                let _ = std::fs::create_dir_all(p.dir.join("data"));
+                self.launch(ctx, PathBuf::from(exe), p.args, Some(p.dir));
+            }
+            _ => {
+                let why = p.errors.last().cloned().unwrap_or_else(|| "it stopped unexpectedly".into());
+                self.error = Some(format!("The game could not be prepared: {why}\nFull log: {}", log.display()));
+                self.missing = p.missing;
+            }
+        }
+    }
+
+    /// Ends the preparation and every program it started.
+    fn cancel_prep(&mut self) {
+        let Some(p) = &mut self.prep else { return };
+        p.cancelled = true;
+        let Some(pid) = p.pid else { return };
+        let mut cmd = if cfg!(windows) {
+            let mut c = std::process::Command::new("taskkill");
+            c.args(["/T", "/F", "/PID", &pid.to_string()]);
+            c
+        } else {
+            let mut c = std::process::Command::new("kill");
+            c.args(["-TERM", "--", &format!("-{pid}")]); // its process group
+            c
+        };
+        no_window(&mut cmd);
+        let _ = cmd.status();
+    }
+
+    /// Windows: runs the install commands of a missing tool in a console the player can see (winget may ask).
+    fn install(&mut self, ctx: &egui::Context, key: String) {
+        self.installing = Some(key.clone());
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let mut err = None;
+            for c in install_commands(&key) {
+                let mut cmd = std::process::Command::new(c[0]);
+                cmd.args(&c[1..]).env("PATH", tool_path()); // rustup right after winget installed it
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0000_0010); // CREATE_NEW_CONSOLE
+                }
+                match cmd.status() {
+                    Ok(s) if s.success() => {}
+                    Ok(s) => err = Some(format!("{} ended with code {}", c.join(" "), s.code().unwrap_or(-1))),
+                    Err(e) => err = Some(format!("could not start {}: {e}", c[0])),
+                }
+                if err.is_some() {
+                    break;
+                }
+            }
+            let _ = tx.send(Msg::Installed(key, err));
+            ctx.request_repaint();
+        });
+    }
+
+    fn launch(&mut self, ctx: &egui::Context, exe: PathBuf, args: Vec<String>, home: Option<PathBuf>) {
         // The UI process exits while the game runs (an OpenGL window costs ~100 MB even hidden); a
         // windowless watcher (`--run`, a few MB) waits for the game and reopens the launcher.
         let me = update::relaunch_exe().unwrap_or_default();
-        if let Err(e) = std::process::Command::new(me).arg("--run").arg(&exe).args(&args).spawn() {
+        let mut cmd = std::process::Command::new(me);
+        if let Some(h) = home {
+            cmd.env("PRM_GAME_HOME", h);
+        }
+        if let Err(e) = cmd.arg("--run").arg(&exe).args(&args).spawn() {
             self.error = Some(format!("Could not start the game: {e}"));
             return;
         }
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
+}
+
+fn no_window(_cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        _cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+}
+
+/// Runs `personarm_ctr prepare ...`, forwarding its lines and keeping all of them in logs/prepare.log. True = exit 0.
+fn run_prepare(tool: &std::path::Path, args: &[String], tx: &mpsc::Sender<Msg>, ctx: &egui::Context) -> bool {
+    use std::io::{BufRead, Read, Write};
+    let mut cmd = std::process::Command::new(tool);
+    cmd.args(args).env("PATH", tool_path()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    no_window(&mut cmd);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0); // Cancel ends the whole group
+    let _ = std::fs::create_dir_all(log_dir());
+    let mut log = std::fs::File::create(log_dir().join("prepare.log")).ok();
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = tx.send(Msg::Prep(PrepLine::Error(format!("could not start {}: {e}", tool.display()))));
+            return false;
+        }
+    };
+    let _ = tx.send(Msg::PrepPid(child.id()));
+    let mut send = |line: &str| {
+        if let Some(f) = &mut log {
+            let _ = writeln!(f, "{line}");
+        }
+        if let Some(l) = parse_prep_line(line) {
+            let _ = tx.send(Msg::Prep(l));
+            ctx.request_repaint();
+        }
+    };
+    if let Some(out) = child.stdout.take() {
+        std::io::BufReader::new(out).lines().map_while(Result::ok).for_each(|l| send(&l));
+    }
+    // only prepare's own "error:" lines go to stderr, after its output
+    let mut err = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        let _ = e.read_to_string(&mut err);
+    }
+    err.lines().for_each(|l| send(l));
+    child.wait().is_ok_and(|s| s.success())
 }
 
 /// Runs `personarm_native <cue> --json`, forwarding its progress. None = native code ready.
@@ -855,7 +1026,8 @@ impl App {
         let mut dirty = false;
         let s = &mut self.settings;
         let (cap, hk_msg) = (&mut self.capture, &mut self.hk_msg);
-        let (cache, g) = (&mut self.cfg.disc_cache, &mut self.cfg.games[self.sel]);
+        let (cache, g, scale) = (&mut self.cfg.disc_cache, &mut self.cfg.games[self.sel], &mut self.cfg.ctr_scale);
+        let ctr = g.platform == CTR;
         let (ctx, scanning, found, secs) = (ui.ctx().clone(), self.scanning, &self.found, self.scan_secs);
         let (mut find, mut folder) = (false, None);
         let name = g.name.clone();
@@ -872,9 +1044,11 @@ impl App {
             area = area.vertical_scroll_offset(y); // hidden `--scroll <px>`: screenshots of the lower part
         }
         area.show(ui, |ui| {
-            heading(ui, "DISCS");
+            heading(ui, if ctr { "GAME IMAGE" } else { "DISCS" });
             let slots = game_slots(g);
-            hint(ui, &if slots.len() > 1 {
+            hint(ui, &if ctr {
+                format!("Pick the .3ds or .cci of your own {name} cartridge (US release, decrypted). The first PLAY prepares the game for this PC (about 15 minutes, once).")
+            } else if slots.len() > 1 {
                 format!("Pick the .cue or .chd of your own {name} disc image (Japanese and/or US release). The Language option below chooses which disc boots.")
             } else {
                 format!("Pick the .cue or .chd of your own {name} disc image (Japanese release).")
@@ -891,23 +1065,29 @@ impl App {
             });
             for f in found.iter().filter(|f| f.game == self.sel) {
                 let promo = disc::PROMO_SERIALS.contains(&f.disc.serial.as_str());
-                let t = format!("{} \u{2014} {} ({}){}", name, disc::Region::of(&f.disc.serial).label(), f.disc.serial, if promo { " \u{b7} Disc 2 promo, not the game disc" } else { "" });
-                let ok = f.disc.problem.is_none();
+                let title = disc::ctr_title(&f.disc.serial).map_or(name.as_str(), |t| t.0);
+                let t = format!("{} \u{2014} {} ({}){}", title, disc::Region::of(&f.disc.serial).label(), f.disc.serial, if promo { " \u{b7} Disc 2 promo, not the game disc" } else { "" });
+                let other = !g.serials.contains(&f.disc.serial); // another 3DS title
+                let ok = f.disc.problem.is_none() && !other;
                 let ic = if !ok { Icon::Cross } else if promo { Icon::Ring } else { Icon::Check };
-                icon_line(ui, ic, if ok { PAPER } else { RED_HI }, &if ok { t } else { format!("{t} \u{b7} incomplete") })
-                    .on_hover_text(f.path.to_string_lossy());
+                let t = match (other, ok) {
+                    (true, _) => format!("{t} \u{b7} not supported yet"),
+                    (_, true) => t,
+                    _ => format!("{t} \u{b7} {}", if ctr { "damaged" } else { "incomplete" }),
+                };
+                icon_line(ui, ic, if ok { PAPER } else if other { MUTED } else { RED_HI }, &t).on_hover_text(f.path.to_string_lossy());
             }
             match (scanning, secs, found.iter().any(|f| f.game == self.sel)) {
-                (false, Some(s), false) => hint(ui, &format!("No disc found ({s:.1} s). Use Search a folder, or Browse below.")),
-                (false, Some(s), true) => hint(ui, &format!("Searched in {s:.1} s. Empty disc fields were filled in.")),
+                (false, Some(s), false) => hint(ui, &format!("No {} found ({s:.1} s). Use Search a folder, or Browse below.", if ctr { "image" } else { "disc" })),
+                (false, Some(s), true) => hint(ui, &format!("Searched in {s:.1} s. {} filled in.", if ctr { "An empty image field was" } else { "Empty disc fields were" })),
                 _ => {}
             }
             ui.add_space(2.0);
             grid("discs").show(ui, |ui| {
                 for (code, label) in [("ja", "Japanese disc"), ("en", "English disc")].into_iter().filter(|(c, _)| slots.contains(c)) {
-                    grid_row(ui, label, |ui| {
+                    grid_row(ui, if ctr { "Cartridge image" } else { label }, |ui| {
                         let mut p = g.discs.get(code).cloned().unwrap_or_default();
-                        let pick = || rfd::FileDialog::new().add_filter("Disc image", &["cue", "chd", "iso"]).pick_file();
+                        let pick = || if ctr { rfd::FileDialog::new().add_filter("3DS cartridge image", &["3ds", "cci"]).pick_file() } else { rfd::FileDialog::new().add_filter("Disc image", &["cue", "chd", "iso"]).pick_file() };
                         let v = (path_state(&p, false) == PathState::Found).then(|| {
                             let r = disc::identify_cached(cache, std::path::Path::new(p.trim().trim_matches('"')));
                             disc::verdict(g, code, &r)
@@ -920,6 +1100,21 @@ impl App {
                 }
             });
             heading(ui, "OPTIONS");
+            if ctr {
+                grid("opts").show(ui, |ui| {
+                    grid_row(ui, "Window scale", |ui| {
+                        dirty |= ui.horizontal(|ui| (0..=4u32).map(|n| ui.selectable_value(scale, n, if n == 0 { "Default".to_string() } else { format!("{n}x") }).changed()).fold(false, |a, b| a | b)).inner;
+                        hint(ui, "Size of the window (both screens). Fullscreen: F11 in the game; Esc opens its menu.");
+                    });
+                    grid_row(ui, "Sound", |ui| hint(ui, "Mute under Settings applies to this game too."));
+                    grid_row(ui, "Cover image (PNG)", |ui| {
+                        let pick = || rfd::FileDialog::new().add_filter("PNG image", &["png"]).pick_file();
+                        dirty |= path_row(ui, &mut g.cover, false, PathState::NotSet, "not set (title card)", pick);
+                    });
+                });
+                playtime_section(ui, pt, now, tz, confirm, all, &mut reset);
+                return;
+            }
             grid("opts").show(ui, |ui| {
                 grid_row(ui, "Language", |ui| dirty |= combo(ui, "lang", &mut s.language, &[("ja", "Japanese"), ("en", "English")]));
                 grid_row(ui, "Text speed", |ui| dirty |= combo(ui, "ts", &mut s.text_speed, &[("normal", "Normal"), ("fast", "Fast"), ("instant", "Instant")]));
@@ -1115,7 +1310,37 @@ impl eframe::App for App {
                             let _ = std::fs::create_dir_all(log_dir()).and_then(|_| std::fs::write(log_dir().join("last_error.txt"),
                                 format!("Native code could not be prepared ({e}); the game ran with the interpreter.")));
                         }
-                        self.launch(&ctx, exe, args);
+                        self.launch(&ctx, exe, args, None);
+                    }
+                }
+                Msg::PrepPid(pid) => {
+                    if let Some(p) = &mut self.prep {
+                        p.pid = Some(pid);
+                        if p.cancelled {
+                            self.cancel_prep();
+                        }
+                    }
+                }
+                Msg::Prep(l) => {
+                    if let Some(p) = &mut self.prep {
+                        match l {
+                            PrepLine::Step(s) => p.step = s,
+                            PrepLine::Progress(t) => p.total = t,
+                            PrepLine::Done(exe) => p.program = Some(exe),
+                            PrepLine::Missing(k) => p.missing.push(k),
+                            PrepLine::Error(e) => p.errors.push(e),
+                        }
+                    }
+                }
+                Msg::PrepEnd(ok) => self.prep_end(&ctx, ok),
+                Msg::Installed(key, err) => {
+                    self.installing = None;
+                    match err {
+                        None => {
+                            self.missing.retain(|k| *k != key);
+                            self.error = Some(format!("{} is installed. Press PLAY again.", tool_label(&key)));
+                        }
+                        Some(e) => self.error = Some(format!("Installing {} failed: {e}", tool_label(&key))),
                     }
                 }
                 Msg::Scan(found, cache, secs) => {
@@ -1168,6 +1393,43 @@ impl eframe::App for App {
                     ui.label(RichText::new("Preparing native code for your disc\u{2026} (first time only)").color(PAPER));
                     ui.add(egui::ProgressBar::new(*p).text(msg.as_str()).animate(true));
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+                let mut cancel = false;
+                if let Some(p) = &self.prep {
+                    ui.label(RichText::new("Preparing the game for this PC (first time only, about 15 minutes; the PC stays usable)").color(PAPER));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::ProgressBar::new(p.total).text(p.step.as_str()).desired_width(ui.available_width() - 90.0).animate(!p.cancelled));
+                        cancel = ui.add_enabled(!p.cancelled, egui::Button::new("Cancel")).clicked();
+                    });
+                    ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                }
+                if cancel {
+                    self.cancel_prep();
+                }
+                let mut install = None;
+                if !self.missing.is_empty() {
+                    let names: Vec<&str> = self.missing.iter().map(|k| tool_label(k)).collect();
+                    ui.label(RichText::new(format!("Preparing the game needs: {}.", names.join(", "))).color(RED_HI));
+                    if cfg!(windows) {
+                        ui.horizontal_wrapped(|ui| {
+                            for k in &self.missing {
+                                let b = egui::Button::new(format!("Install {}", tool_label(k)));
+                                if ui.add_enabled(self.installing.is_none(), b).on_hover_text(install_commands(k).iter().map(|c| c.join(" ")).collect::<Vec<_>>().join("\n")).clicked() {
+                                    install = Some(k.clone());
+                                }
+                            }
+                            if let Some(k) = &self.installing {
+                                ui.label(RichText::new(format!("Installing {} in its own window...", tool_label(k))).size(13.0).color(MUTED));
+                            }
+                        });
+                    } else {
+                        for k in &self.missing {
+                            hint(ui, install_hint(k));
+                        }
+                    }
+                }
+                if let Some(k) = install {
+                    self.install(&ctx, k);
                 }
                 let bt = anim(&ctx, "banner", matches!(self.upd, Upd::Available(_)), 0.18);
                 match &self.upd {
@@ -1229,7 +1491,7 @@ impl eframe::App for App {
         if self.dirty {
             self.save();
         }
-        if play && self.native.is_none() {
+        if play && self.native.is_none() && self.prep.is_none() {
             self.play(&ctx);
         }
     }
@@ -1256,6 +1518,11 @@ fn run_watcher(exe: &str, args: &[String]) {
     let log = std::fs::create_dir_all(log_dir()).and_then(|_| std::fs::File::create(&log_path));
     let mut cmd = std::process::Command::new(exe);
     cmd.args(args).stdout(std::process::Stdio::null());
+    if let Some(home) = std::env::var_os("PRM_GAME_HOME") {
+        // 3DS: the runtime keeps settings.toml in %APPDATA%\zakuro (~/.config/zakuro) whatever --data says: give it ours.
+        let _ = std::fs::create_dir_all(&home);
+        cmd.env(if cfg!(windows) { "APPDATA" } else { "XDG_CONFIG_HOME" }, &home).env_remove("PRM_GAME_HOME").current_dir(&home);
+    }
     if let Ok(f) = log {
         cmd.stderr(f);
     }

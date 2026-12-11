@@ -40,8 +40,17 @@ pub enum Status {
     NotPlayable,
 }
 
-/// Executable for `g`: its own `exe` if set and present, else the shared one.
+/// Platform of the 3DS entries: their program is built on this PC by `personarm_ctr prepare`.
+pub const CTR: &str = "3DS";
+/// Shin Megami Tensei IV (USA), the one 3DS title that can be prepared (docs/CTR_ROADMAP.md).
+pub const SMT4_TITLE: &str = "00040000000E5C00";
+
+/// Executable for `g`: its own `exe` if set and present, else the shared one. A 3DS entry needs `personarm_ctr`.
 pub fn game_exe_for(cfg: &LauncherConfig, g: &Game) -> Option<PathBuf> {
+    if g.platform == CTR {
+        let t = crate::disc::ctr_tool();
+        return t.is_file().then_some(t);
+    }
     if !g.exe.is_empty() {
         let p = PathBuf::from(&g.exe);
         return p.is_file().then_some(p);
@@ -97,6 +106,8 @@ pub struct LauncherConfig {
     pub scanned: bool,
     /// Disc identification by path (valid while size and mtime match): see `disc::identify_cached`.
     pub disc_cache: crate::disc::Cache,
+    /// 3DS games: window scale (`--scale`), 0 = the runtime's own setting.
+    pub ctr_scale: u32,
 }
 
 impl Default for LauncherConfig {
@@ -110,6 +121,7 @@ impl Default for LauncherConfig {
             scan_dirs: Vec::new(),
             scanned: false,
             disc_cache: Default::default(),
+            ctr_scale: 0,
             games: vec![Game {
                 name: "Persona 2: Eternal Punishment".into(),
                 serials: ["SLPS-02785", "SLPS-02786", "SLUS-01158", "SLUS-01339"].map(String::from).to_vec(),
@@ -123,6 +135,14 @@ impl Default for LauncherConfig {
                 serials: vec!["SLPS-02100".into()],
                 discs: BTreeMap::new(),
                 platform: default_platform(),
+                cover: String::new(),
+                exe: String::new(),
+                args: Vec::new(),
+            }, Game {
+                name: "Shin Megami Tensei IV".into(),
+                serials: vec![SMT4_TITLE.into()],
+                discs: BTreeMap::new(),
+                platform: CTR.into(),
                 cover: String::new(),
                 exe: String::new(),
                 args: Vec::new(),
@@ -574,6 +594,103 @@ pub fn parse_native_line(line: &str) -> Option<NativeLine> {
     })
 }
 
+// ── 3DS: preparation (`personarm_ctr prepare`) and play ──
+
+/// Per title, in the launcher's data dir: `build` (prepare's output) and `data` (saves, `--data`).
+pub fn ctr_dir(title: &str) -> PathBuf { launcher_dir().join("ctr").join(title) }
+
+pub fn prepare_args(image: &str, out: &std::path::Path) -> Vec<String> {
+    vec!["prepare".into(), image.into(), "--out".into(), out.to_string_lossy().into_owned(), "--low-priority".into()]
+}
+
+/// The game program's arguments: the image (it reads the RomFS from it), saves, mute and window scale.
+pub fn ctr_game_args(image: &str, data: &std::path::Path, mute: bool, scale: u32) -> Vec<String> {
+    let mut a = vec![image.to_string(), "--data".into(), data.to_string_lossy().into_owned()];
+    if mute {
+        a.push("--mute".into());
+    }
+    if scale > 0 {
+        a.extend(["--scale".into(), scale.to_string()]);
+    }
+    a
+}
+
+/// One line of `personarm_ctr prepare` (src/ctr/prepare.h). The tools' own lines (indented) are None.
+#[derive(Debug, PartialEq)]
+pub enum PrepLine {
+    /// A step starts or is skipped: "Step 4/5: recompiling the game's code".
+    Step(String),
+    /// Total percent, 0..1.
+    Progress(f32),
+    Done(String),
+    Missing(String),
+    Error(String),
+}
+
+pub fn parse_prep_line(line: &str) -> Option<PrepLine> {
+    let line = line.trim_end();
+    let (word, rest) = line.split_once(' ')?;
+    Some(match word {
+        "step" | "skip" => {
+            let (n, what) = rest.split_once(' ')?;
+            PrepLine::Step(format!("Step {n}: {what}"))
+        }
+        "progress" => PrepLine::Progress(rest.split_once("total ")?.1.trim_end_matches('%').parse::<f32>().ok()? / 100.0),
+        "done" => PrepLine::Done(rest.into()),
+        "missing" => PrepLine::Missing(rest.into()),
+        "error:" => PrepLine::Error(rest.into()),
+        _ => return None,
+    })
+}
+
+/// What a missing tool (`missing <key>`) is called for the player.
+pub fn tool_label(key: &str) -> &str {
+    match key {
+        "git" => "Git",
+        "rust" => "Rust",
+        "rust-gnu" => "Rust's GNU toolchain",
+        "gcc" => "a 64-bit GCC (MinGW-w64)",
+        k => k,
+    }
+}
+
+/// Windows: the commands that install a missing tool, run in order when the player clicks Install.
+/// rustup only adds the GNU toolchain; the player's default toolchain stays as it is.
+pub fn install_commands(key: &str) -> Vec<Vec<&'static str>> {
+    let gnu = vec!["rustup", "toolchain", "install", "stable-x86_64-pc-windows-gnu", "--profile", "minimal"];
+    match key {
+        "git" => vec![vec!["winget", "install", "--id", "Git.Git", "-e"]],
+        "rust" => vec![vec!["winget", "install", "--id", "Rustlang.Rustup", "-e"], gnu],
+        "rust-gnu" => vec![gnu],
+        "gcc" => vec![vec!["winget", "install", "--id", "BrechtSanders.WinLibs.POSIX.UCRT", "-e"]],
+        _ => vec![],
+    }
+}
+
+/// Linux: how to install a missing tool (shown as text; nothing is installed for the player).
+pub fn install_hint(key: &str) -> &'static str {
+    match key {
+        "git" => "git: sudo apt install git (Fedora: sudo dnf install git)",
+        "gcc" => "gcc: sudo apt install gcc (Fedora: sudo dnf install gcc)",
+        _ => "Rust: install rustup from https://rustup.rs (or your distribution's rustup package)",
+    }
+}
+
+/// PATH for the tools: the launcher's own, plus where a fresh Rust or Git install puts its programs
+/// (a program started before the install does not see the new PATH).
+pub fn tool_path() -> std::ffi::OsString {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let home = var(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let extra = [home.map(|h| h.join(".cargo").join("bin")), if cfg!(windows) { var("ProgramFiles").map(|p| p.join("Git").join("cmd")) } else { None }];
+    for d in extra.into_iter().flatten() {
+        if d.is_dir() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_default()
+}
+
 // ── io ──
 
 /// Hand-edited files (Windows PowerShell, Notepad) often start with a UTF-8 BOM.
@@ -880,7 +997,44 @@ mod tests {
     fn older_config_gets_new_games() {
         let old: LauncherConfig = serde_json::from_str(r#"{"games":[{"name":"P2","serials":["SLPS-02785"],"discs":{"ja":"a.cue"}}]}"#).unwrap();
         let c = add_new_games(old);
-        assert_eq!(c.games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["P2", "Persona 2: Innocent Sin"]);
+        assert_eq!(c.games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["P2", "Persona 2: Innocent Sin", "Shin Megami Tensei IV"]);
         assert_eq!(add_new_games(c.clone()), c);
+    }
+
+    #[test]
+    fn smt4_entry_boots_its_usa_image() {
+        let mut g = LauncherConfig::default().games.remove(2);
+        assert_eq!((g.platform.as_str(), game_slots(&g)), (CTR, vec!["en"]));
+        g.discs.insert("en".into(), "smt4.3ds".into());
+        assert_eq!((disc_to_boot(&g, "ja"), disc_to_boot(&g, "en")), (Some("smt4.3ds"), Some("smt4.3ds")));
+    }
+
+    #[test]
+    fn prepare_lines() {
+        assert_eq!(parse_prep_line("step 4/5 recompiling the game's code (20 to 30 minutes)"), Some(PrepLine::Step("Step 4/5: recompiling the game's code (20 to 30 minutes)".into())));
+        assert_eq!(parse_prep_line("skip 3/5 building the recompiler: already built"), Some(PrepLine::Step("Step 3/5: building the recompiler: already built".into())));
+        assert_eq!(parse_prep_line("progress 4/5 50% total 45%"), Some(PrepLine::Progress(0.45)));
+        assert_eq!(parse_prep_line("done D:/x/target/release/smt4.exe\r"), Some(PrepLine::Done("D:/x/target/release/smt4.exe".into())));
+        assert_eq!(parse_prep_line("missing rust-gnu"), Some(PrepLine::Missing("rust-gnu".into())));
+        assert_eq!(parse_prep_line("error: not enough free space"), Some(PrepLine::Error("not enough free space".into())));
+        assert_eq!(parse_prep_line("    Compiling zakuro v0.1.0"), None); // a tool's own line
+        assert_eq!(parse_prep_line("progress garbage"), None);
+        assert_eq!(parse_prep_line(""), None);
+    }
+
+    #[test]
+    fn ctr_commands() {
+        let a = ctr_game_args("g.3ds", std::path::Path::new("D"), true, 3);
+        assert_eq!(a, ["g.3ds", "--data", "D", "--mute", "--scale", "3"]);
+        assert_eq!(ctr_game_args("g.3ds", std::path::Path::new("D"), false, 0), ["g.3ds", "--data", "D"]);
+        assert_eq!(prepare_args("g.3ds", std::path::Path::new("O")), ["prepare", "g.3ds", "--out", "O", "--low-priority"]);
+        // every key prepare prints has a label and an install command; rustup never sets a default toolchain
+        for k in ["git", "rust", "rust-gnu", "gcc"] {
+            assert_ne!(tool_label(k), k);
+            let cmds = install_commands(k);
+            assert!(!cmds.is_empty() && cmds.iter().all(|c| !c.contains(&"default")), "{k}");
+        }
+        assert_eq!(install_commands("rust").last().unwrap()[..4], ["rustup", "toolchain", "install", "stable-x86_64-pc-windows-gnu"]);
+        assert!(install_commands("other").is_empty());
     }
 }
