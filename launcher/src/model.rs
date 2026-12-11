@@ -624,16 +624,28 @@ pub fn parse_native_line(line: &str) -> Option<NativeLine> {
 
 // ── 3DS: preparation (`personarm_ctr prepare`) and play ──
 
-/// Per title, in the launcher's data dir: `build` (prepare's output) and `data` (saves, `--data`).
+/// Per title, in the launcher's data dir: `native` (prepare's output: the game's code as a library) and `data`
+/// (saves, `--data`). `build` was the output of earlier versions (1.8 GB): PLAY deletes it.
 pub fn ctr_dir(title: &str) -> PathBuf { launcher_dir().join("ctr").join(title) }
+
+/// Deletes `<title dir>/build`, what earlier versions prepared there (git, Rust and gcc output, 1.8 GB), now
+/// unused. What it did, for the log; None when there was nothing.
+pub fn remove_old_build(title_dir: &std::path::Path) -> Option<String> {
+    let old = title_dir.join("build");
+    old.is_dir().then(|| match std::fs::remove_dir_all(&old) {
+        Ok(()) => format!("removed {}: the earlier preparation (1.8 GB) is not needed any more", old.display()),
+        Err(e) => format!("could not remove {}: {e}; it is not needed any more, delete it by hand", old.display()),
+    })
+}
 
 pub fn prepare_args(image: &str, out: &std::path::Path) -> Vec<String> {
     vec!["prepare".into(), image.into(), "--out".into(), out.to_string_lossy().into_owned(), "--low-priority".into()]
 }
 
-/// The game program's arguments: the image (it reads the RomFS from it), saves, mute and window scale.
-pub fn ctr_game_args(image: &str, data: &std::path::Path, mute: bool, scale: u32) -> Vec<String> {
-    let mut a = vec![image.to_string(), "--data".into(), data.to_string_lossy().into_owned()];
+/// The game program's arguments: the image (it reads the RomFS from it), the game's code prepare compiled, saves,
+/// mute and window scale.
+pub fn ctr_game_args(image: &str, library: &str, data: &std::path::Path, mute: bool, scale: u32) -> Vec<String> {
+    let mut a = vec![image.to_string(), "--recompiled".into(), library.into(), "--data".into(), data.to_string_lossy().into_owned()];
     if mute {
         a.push("--mute".into());
     }
@@ -787,12 +799,12 @@ pub fn ctr_report(zip_path: &std::path::Path, home: &std::path::Path, logs: &std
 /// One line of `personarm_ctr prepare` (src/ctr/prepare.h). The tools' own lines (indented) are None.
 #[derive(Debug, PartialEq)]
 pub enum PrepLine {
-    /// A step starts or is skipped: "Step 4/5: recompiling the game's code".
+    /// A step starts or is skipped: "Step 3/3: compiling the game's code".
     Step(String),
     /// Total percent, 0..1.
     Progress(f32),
+    /// The library of the game's code.
     Done(String),
-    Missing(String),
     Error(String),
 }
 
@@ -806,58 +818,9 @@ pub fn parse_prep_line(line: &str) -> Option<PrepLine> {
         }
         "progress" => PrepLine::Progress(rest.split_once("total ")?.1.trim_end_matches('%').parse::<f32>().ok()? / 100.0),
         "done" => PrepLine::Done(rest.into()),
-        "missing" => PrepLine::Missing(rest.into()),
         "error:" => PrepLine::Error(rest.into()),
         _ => return None,
     })
-}
-
-/// What a missing tool (`missing <key>`) is called for the player.
-pub fn tool_label(key: &str) -> &str {
-    match key {
-        "git" => "Git",
-        "rust" => "Rust",
-        "rust-gnu" => "Rust's GNU toolchain",
-        "gcc" => "a 64-bit GCC (MinGW-w64)",
-        k => k,
-    }
-}
-
-/// Windows: the commands that install a missing tool, run in order when the player clicks Install.
-/// rustup only adds the GNU toolchain; the player's default toolchain stays as it is.
-pub fn install_commands(key: &str) -> Vec<Vec<&'static str>> {
-    let gnu = vec!["rustup", "toolchain", "install", "stable-x86_64-pc-windows-gnu", "--profile", "minimal"];
-    match key {
-        "git" => vec![vec!["winget", "install", "--id", "Git.Git", "-e"]],
-        "rust" => vec![vec!["winget", "install", "--id", "Rustlang.Rustup", "-e"], gnu],
-        "rust-gnu" => vec![gnu],
-        "gcc" => vec![vec!["winget", "install", "--id", "BrechtSanders.WinLibs.POSIX.UCRT", "-e"]],
-        _ => vec![],
-    }
-}
-
-/// Linux: how to install a missing tool (shown as text; nothing is installed for the player).
-pub fn install_hint(key: &str) -> &'static str {
-    match key {
-        "git" => "git: sudo apt install git (Fedora: sudo dnf install git)",
-        "gcc" => "gcc: sudo apt install gcc (Fedora: sudo dnf install gcc)",
-        _ => "Rust: install rustup from https://rustup.rs (or your distribution's rustup package)",
-    }
-}
-
-/// PATH for the tools: the launcher's own, plus where a fresh Rust or Git install puts its programs
-/// (a program started before the install does not see the new PATH).
-pub fn tool_path() -> std::ffi::OsString {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
-    let home = var(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    let extra = [home.map(|h| h.join(".cargo").join("bin")), if cfg!(windows) { var("ProgramFiles").map(|p| p.join("Git").join("cmd")) } else { None }];
-    for d in extra.into_iter().flatten() {
-        if d.is_dir() && !dirs.contains(&d) {
-            dirs.push(d);
-        }
-    }
-    std::env::join_paths(dirs).unwrap_or_default()
 }
 
 // ── io ──
@@ -1180,11 +1143,11 @@ mod tests {
 
     #[test]
     fn prepare_lines() {
-        assert_eq!(parse_prep_line("step 4/5 recompiling the game's code (20 to 30 minutes)"), Some(PrepLine::Step("Step 4/5: recompiling the game's code (20 to 30 minutes)".into())));
-        assert_eq!(parse_prep_line("skip 3/5 building the recompiler: already built"), Some(PrepLine::Step("Step 3/5: building the recompiler: already built".into())));
-        assert_eq!(parse_prep_line("progress 4/5 50% total 45%"), Some(PrepLine::Progress(0.45)));
-        assert_eq!(parse_prep_line("done D:/x/target/release/smt4.exe\r"), Some(PrepLine::Done("D:/x/target/release/smt4.exe".into())));
-        assert_eq!(parse_prep_line("missing rust-gnu"), Some(PrepLine::Missing("rust-gnu".into())));
+        assert_eq!(parse_prep_line("step 3/3 compiling the game's code"), Some(PrepLine::Step("Step 3/3: compiling the game's code".into())));
+        assert_eq!(parse_prep_line("skip 2/3 writing the game's code: already done"), Some(PrepLine::Step("Step 2/3: writing the game's code: already done".into())));
+        assert_eq!(parse_prep_line("progress 3/3 50% total 78%"), Some(PrepLine::Progress(0.78)));
+        assert_eq!(parse_prep_line("done D:/x/native/smt4.dll\r"), Some(PrepLine::Done("D:/x/native/smt4.dll".into())));
+        assert_eq!(parse_prep_line("missing rust-gnu"), None); // the tools check of older versions: nothing to install now
         assert_eq!(parse_prep_line("error: not enough free space"), Some(PrepLine::Error("not enough free space".into())));
         assert_eq!(parse_prep_line("    Compiling zakuro v0.1.0"), None); // a tool's own line
         assert_eq!(parse_prep_line("progress garbage"), None);
@@ -1193,18 +1156,22 @@ mod tests {
 
     #[test]
     fn ctr_commands() {
-        let a = ctr_game_args("g.3ds", std::path::Path::new("D"), true, 3);
-        assert_eq!(a, ["g.3ds", "--data", "D", "--mute", "--scale", "3"]);
-        assert_eq!(ctr_game_args("g.3ds", std::path::Path::new("D"), false, 0), ["g.3ds", "--data", "D"]);
+        let a = ctr_game_args("g.3ds", "L.dll", std::path::Path::new("D"), true, 3);
+        assert_eq!(a, ["g.3ds", "--recompiled", "L.dll", "--data", "D", "--mute", "--scale", "3"]);
+        assert_eq!(ctr_game_args("g.3ds", "L.dll", std::path::Path::new("D"), false, 0), ["g.3ds", "--recompiled", "L.dll", "--data", "D"]);
         assert_eq!(prepare_args("g.3ds", std::path::Path::new("O")), ["prepare", "g.3ds", "--out", "O", "--low-priority"]);
-        // every key prepare prints has a label and an install command; rustup never sets a default toolchain
-        for k in ["git", "rust", "rust-gnu", "gcc"] {
-            assert_ne!(tool_label(k), k);
-            let cmds = install_commands(k);
-            assert!(!cmds.is_empty() && cmds.iter().all(|c| !c.contains(&"default")), "{k}");
-        }
-        assert_eq!(install_commands("rust").last().unwrap()[..4], ["rustup", "toolchain", "install", "stable-x86_64-pc-windows-gnu"]);
-        assert!(install_commands("other").is_empty());
+    }
+
+    #[test]
+    fn old_build_folder_goes() {
+        let t = std::env::temp_dir().join(format!("prm_old_build_{}", std::process::id()));
+        std::fs::create_dir_all(t.join("build").join("target")).unwrap();
+        std::fs::create_dir_all(t.join("data")).unwrap();
+        std::fs::write(t.join("build").join("target").join("smt4.exe"), "x").unwrap();
+        assert!(remove_old_build(&t).unwrap().starts_with("removed "));
+        assert!(!t.join("build").exists() && t.join("data").is_dir()); // only that folder: saves stay
+        assert_eq!(remove_old_build(&t), None);
+        std::fs::remove_dir_all(&t).unwrap();
     }
 
     #[test]

@@ -1,6 +1,6 @@
-# Shin Megami Tensei IV (USA) as a native program: the game's code, recompiled on the player's PC by
-# 3dsrecomp, linked with the Zakuro runtime. Built by `personarm_ctr prepare` (docs/CTR_ROADMAP.md),
-# which copies this folder into its output folder; nothing derived from the game is in here.
+# Shin Megami Tensei IV (USA)'s program: the Zakuro runtime, which loads the game's code that
+# `personarm_ctr prepare` compiles on the player's PC (--recompiled). Built by the release workflow and
+# shipped prebuilt (docs/CTR_RUNTIME.md, milestone 0); nothing derived from the game is in here.
 # Adapted from smt4-recomp (MIT, see THIRD_PARTY_NOTICES.md).
 
 [package]
@@ -11,8 +11,8 @@ license = "GPL-3.0-or-later"
 publish = false
 
 # The pinned versions, all in this file: Zakuro below (and every other crate in Cargo.lock), the
-# 3dsrecomp tool here (personarm_ctr prepare reads this line). The runtime crate of 3dsrecomp that Zakuro
-# links is pinned by Zakuro itself, in Cargo.lock.
+# 3dsrecomp tool here (the release workflow builds it at this commit; personarm_ctr has it built in for its
+# cache key). The runtime crate of 3dsrecomp that Zakuro links is pinned by Zakuro itself, in Cargo.lock.
 [package.metadata.personarm]
 recompiler = "https://github.com/fearkov/3dsrecomp"
 recompiler-commit = "c3f21f94ba50d688025febc8974ff348d471b587"

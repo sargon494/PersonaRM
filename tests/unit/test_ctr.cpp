@@ -1,6 +1,7 @@
 // Tests for src/ctr: a synthetic 3DS cartridge (NCSD + NCCH + exheader + ExeFS + RomFS) built here,
 // with a .code compressed by the encoder below. No game data.
 #undef NDEBUG
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +14,13 @@
 
 #include "ctr/cartridge.h"
 #include "ctr/prepare.h"
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 using namespace personarm::ctr;
 namespace fs = std::filesystem;
@@ -317,26 +325,22 @@ static void TestPrepare() {
     }
     fs::remove("ctr_test_prep.cci");
     fs::remove("ctr_test_prep_bad.cci");
-    const std::string toml = "[package]\nname = \"smt4\"\n[package.metadata.personarm]\n"
-                             "recompiler = \"https://example.org/r\"\n  recompiler-commit=\"abc123\"\n";
-    CHECK(TomlString(toml, "recompiler") == "https://example.org/r");
-    CHECK(TomlString(toml, "recompiler-commit") == "abc123");
-    CHECK(TomlString(toml, "missing").empty() && TomlString("recompiler = 3", "recompiler").empty());
-    {   // the pins in the repository's game crate
-        std::ifstream f(fs::u8path(PERSONARM_SOURCE_DIR) / "games" / "smt4" / "Cargo.toml");
-        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        const std::string pin = TomlString(text, "recompiler-commit");
-        CHECK(pin.size() == 40 && pin.find_first_not_of("0123456789abcdef") == std::string::npos);
-        CHECK(text.find("rev = \"") != std::string::npos);
-    }
-    CHECK(TotalPercent(1, 0) == 0 && TotalPercent(5, 100) == 100);
-    CHECK(TotalPercent(4, 0) == 10 && TotalPercent(4, 50) == 45 && TotalPercent(4, 100) == 80);
+    CHECK(TotalPercent(1, 0) == 0 && TotalPercent(3, 100) == 100);
+    CHECK(TotalPercent(2, 0) == 2 && TotalPercent(2, 100) == 57 && TotalPercent(3, 50) == 78);
     CHECK(TotalPercent(9, 200) == 100 && TotalPercent(0, -5) == 0);
-    int d = 0, t = 0;
-    CHECK(ParseCompiled("compiled 52 of 173", &d, &t) && d == 52 && t == 173);
-    CHECK(ParseCompiled("compiled 173 of 173 ", &d, &t));
-    CHECK(!ParseCompiled("compiled 1 of 0", &d, &t) && !ParseCompiled("compiling code030.c", &d, &t));
-    CHECK(!ParseCompiled("compiled 1 of 2 files", &d, &t));
+    {   // the cache key: the same inputs, the same key; any input changed, another key
+        const std::vector<std::pair<std::string, std::string>> ov = {{"a.c", "int a;"}};
+        const std::string k = CacheKey(kSmt4TitleId, "ab12", ov);
+        CHECK(k.size() == 64 && k == CacheKey(kSmt4TitleId, "ab12", ov));
+        CHECK(k != CacheKey(kSmt4TitleId, "ab13", ov) && k != CacheKey(kSmt4TitleId + 1, "ab12", ov));
+        CHECK(k != CacheKey(kSmt4TitleId, "ab12", {{"a.c", "int b;"}}) && k != CacheKey(kSmt4TitleId, "ab12", {{"b.c", "int a;"}}));
+        CHECK(k != CacheKey(kSmt4TitleId, "ab12", {}));
+    }
+    {   // what is built in: the recompiler's pin and our header
+        const std::string pin = kRecompilerCommit, header = reinterpret_cast<const char*>(kRecompHeader);
+        CHECK(pin.size() == 40 && pin.find_first_not_of("0123456789abcdef") == std::string::npos);
+        CHECK(header.find("#define RECOMP_ABI 4") != std::string::npos && header.find("prm_bswap32") != std::string::npos);
+    }
     CHECK(IsInside("a/b/c", "a/b") && IsInside("a/b", "a/b/") && IsInside("a/b/../b/c", "a/b"));
     CHECK(!IsInside("a/bc", "a/b") && !IsInside("a", "a/b"));
 #ifdef _WIN32
@@ -367,6 +371,125 @@ static void TestCodePatches() {
     for (const CodePatch& p : kCodePatches) CHECK(std::string(p.new_text).find("smt4_") != std::string::npos);
 }
 
+// Our recomp.h and libtcc on a synthetic piece of generated code (no game data): the compiled library loads,
+// exports the tables, and its function does guest loads and stores through the page table and the host,
+// bswap, clz, sqrtf / sqrt like the C library, a code patch with its hook in an override, a big frame (__chkstk
+// on Win64) and a struct copy (memcpy).
+// recomp.h's layout, as a host sees it (src/ctr/recomp.h)
+struct Context;
+struct Host {
+    uint8_t (*read8)(Context*, uint32_t);
+    uint16_t (*read16)(Context*, uint32_t);
+    uint32_t (*read32)(Context*, uint32_t);
+    void (*write8)(Context*, uint32_t, uint8_t);
+    void (*write16)(Context*, uint32_t, uint16_t);
+    void (*write32)(Context*, uint32_t, uint32_t);
+    void (*interpret)(Context*, uint32_t, uint32_t);
+    void (*(*lookup)(Context*, uint32_t))(Context*);
+};
+struct Context {
+    uint32_t r[16];
+    uint8_t n, z, c, v, q, thumb, ge, exclusive;
+    int32_t budget;
+    uint32_t exit, svc, depth, exclusive_address, tls;
+    uint8_t* const* read_pages;
+    uint8_t* const* write_pages;
+    uint32_t* vfp;
+    uint32_t* fpscr;
+    const Host* host;
+    void* user;
+};
+struct Entry { uint32_t address; void (*code)(Context*); };
+static uint32_t TestRead32(Context*, uint32_t a) { return a == 0x5000 ? 0xCAFEF00Du : 0; }
+static void TestCompile() {
+    const fs::path dir = fs::temp_directory_path() / "prm_ctr_compile_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir / "hand");
+    auto put = [&](const fs::path& p, const std::string& text) { std::ofstream(dir / p, std::ios::binary) << text; };
+    put("recomp.h", "#error the generated header must be replaced by ours\n");
+    put("functions.h", "void f_00100000(Context *ctx);\n");
+    put("overrides.h", "#include \"recomp.h\"\n#include \"functions.h\"\n");
+    put("code000.c",
+        "#include \"recomp.h\"\n#include \"functions.h\"\n\n"
+        "void f_00100000(Context *ctx) {\n    uint32_t reg0_ = ctx->r[0];\n"
+        "/* 0018CF84 E0817000 */\n    uint32_t m = reg0_;\n    ctx->r[6] = m;\n"
+        "    ctx->r[0] = __builtin_bswap32(mem_read32(ctx, 0x1000));\n    ctx->r[1] = __builtin_clz(ctx->r[2]);\n"
+        "    ctx->r[3] = mem_read32(ctx, 0x5000);\n    mem_write16(ctx, 0x1006, 0xBEEF);\n"
+        "    ctx->vfp[1] = vfp_to_s(ctx, sqrtf(vfp_from_s(ctx->vfp[0])));\n    VFP_SET_D(ctx->vfp[2], ctx->vfp[3], sqrt(2.0));\n"
+        "    volatile uint8_t big[8192];\n    big[100] = 7;\n    Context copy = *ctx;\n    ctx->r[4] = big[100] + copy.r[2];\n}\n");
+    put("entries.c",
+        "#include \"recomp.h\"\n#include \"functions.h\"\n"
+        "RECOMP_EXPORT const uint32_t recomp_abi = RECOMP_ABI;\nRECOMP_EXPORT const uint32_t recomp_entry_count = 1;\n"
+        "RECOMP_EXPORT const Entry recomp_entries[] = {{0x00100000u, f_00100000}};\n");
+    put("hand/boost.c", "#include <stdint.h>\n#include <string.h>\n#include <time.h>\n#include \"overrides.h\"\n"
+                        // the steady clock as games/smt4/overrides read it
+                        "#ifdef _WIN32\nunsigned long long __stdcall GetTickCount64(void);\n"
+                        "static uint64_t now_ms(void) { return GetTickCount64(); }\n#else\n"
+                        "static uint64_t now_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);\n"
+                        "  return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u; }\n#endif\n"
+                        "uint32_t smt4_boost_exp(Context *ctx, uint32_t gain) { (void)ctx; return gain * 3 + (now_ms() ? 0 : 1000); }\n");
+#ifdef _WIN32
+    const fs::path lib = dir / "test.dll";
+#else
+    const fs::path lib = dir / "test.so";
+#endif
+    int patched = -1, last = -1;
+    std::string err;
+    const bool ok = CompileGameCode(dir, lib, &patched, [&](int p) { last = p; }, &err);
+    if (!ok && err.find("has no compiler") != std::string::npos) {
+        std::cout << "(no libtcc in this build: compile test skipped)\n";
+        fs::remove_all(dir, ec);
+        return;
+    }
+    if (!ok) std::fprintf(stderr, "%s\n", err.c_str());
+    CHECK(ok && patched == 1 && last == 100 && fs::is_regular_file(lib));
+#ifdef _WIN32
+    HMODULE h = LoadLibraryW(lib.wstring().c_str());
+    auto sym = [&](const char* n) { return h ? reinterpret_cast<void*>(GetProcAddress(h, n)) : nullptr; };
+#else
+    void* h = dlopen(lib.c_str(), RTLD_NOW);
+    auto sym = [&](const char* n) { return h ? dlsym(h, n) : nullptr; };
+#endif
+    CHECK(h != nullptr);
+    const auto* abi = static_cast<const uint32_t*>(sym("recomp_abi"));
+    const auto* entries = static_cast<const Entry*>(sym("recomp_entries"));
+    CHECK(abi && *abi == 4 && entries && entries[0].address == 0x00100000u);
+    if (entries) {
+        static uint8_t page[4096];
+        static uint8_t* pages[1u << 20];
+        pages[1] = page;
+        page[0] = 0x44; page[1] = 0x33; page[2] = 0x22; page[3] = 0x11;
+        Host host{};
+        host.read32 = TestRead32;
+        uint32_t vfp[32] = {}, fpscr = 0;
+        float two = 2.0f;
+        std::memcpy(&vfp[0], &two, 4);
+        Context ctx{};
+        ctx.r[0] = 5;
+        ctx.r[2] = 0x00010000u;
+        ctx.read_pages = ctx.write_pages = pages;
+        ctx.vfp = vfp;
+        ctx.fpscr = &fpscr;
+        ctx.host = &host;
+        entries[0].code(&ctx);
+        CHECK(ctx.r[6] == 15 && ctx.r[0] == 0x44332211u && ctx.r[1] == 15 && ctx.r[3] == 0xCAFEF00Du);
+        CHECK(page[6] == 0xEF && page[7] == 0xBE && ctx.r[4] == 7 + 0x00010000u);
+        float f;
+        std::memcpy(&f, &vfp[1], 4);
+        double d;
+        const uint64_t bits = vfp[2] | uint64_t(vfp[3]) << 32;
+        std::memcpy(&d, &bits, 8);
+        CHECK(f == std::sqrt(2.0f) && d == std::sqrt(2.0));
+    }
+#ifdef _WIN32
+    if (h) FreeLibrary(h);
+#else
+    if (h) dlclose(h);
+#endif
+    fs::remove_all(dir, ec);
+}
+
 int main() {
     TestSha256();
     TestCompression();
@@ -374,6 +497,7 @@ int main() {
     TestBadImages();
     TestPrepare();
     TestCodePatches();
+    TestCompile();
     std::cout << "ctr tests passed (" << g_checks << " checks)\n";
     return 0;
 }

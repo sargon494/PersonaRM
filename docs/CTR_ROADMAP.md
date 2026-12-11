@@ -23,8 +23,10 @@ Shin Megami Tensei IV, USA (title `00040000000E5C00`, product `CTR-P-AMXE`) firs
 ## Architecture
 
 Steps 0-3 below. Since then the owner decided to keep 3dsrecomp and replace Zakuro with our own runtime (step 4,
-docs/CTR_RUNTIME.md). Until that is done, the runtime builds on two projects by fearkov, fetched at pinned commits at build
-time on the player's PC, never vendored, with their MIT notices in `THIRD_PARTY_NOTICES.md`:
+docs/CTR_RUNTIME.md). Until that is done, the runtime builds on two projects by fearkov, pinned in
+`games/smt4/Cargo.toml`, never vendored, with their MIT notices in `THIRD_PARTY_NOTICES.md`. Since milestone 0 of
+step 4 the release workflow builds both and the release ships them as programs; before it, steps 1-3 below fetched
+and built them on the player's PC (as described there, kept as the history of how it got here):
 
 | Piece | Role | Licence |
 |---|---|---|
@@ -235,6 +237,12 @@ Decided by the owner: keep 3dsrecomp, replace Zakuro with a C++ runtime in `src/
 The measured study and the plan are in **docs/CTR_RUNTIME.md**: TinyCC compiles SMT IV's generated C in 2-6 s
 instead of gcc's 8 minutes (image to DLL in 9.6 s in all), 3dsrecomp ships prebuilt, so players need no Rust or gcc; then the runtime replaces Zakuro
 piece by piece, each compared with it (svc/service traces, frames), first milestone of the runtime = the title screen.
+
+**Milestone 0 is done** (docs/CTR_RUNTIME.md, "Milestone 0: done"): the release ships the recompiler and a prebuilt
+runtime program, `personarm_ctr prepare` writes the C with the first and compiles it in-process with libtcc into a
+library the second loads (`--recompiled`), and the launcher has nothing to install. First PLAY 14-15.5 s on the owner's
+PC (was about 13 minutes), later PLAYs 0.1 s, 151 MB on disk (was 1.8 GB), the same frames. Steps 1 and 2 above
+describe the pipeline before it.
 
 Done when: SMT IV USA plays from the launcher on our runtime, with a first PLAY under a minute and no Rust project in
 the release.

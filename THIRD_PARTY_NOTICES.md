@@ -7,22 +7,26 @@ PersonaRM itself is GPL-3.0-or-later (see [LICENSE](LICENSE)). It ships or embed
   embedded in `personarm_sdl`. Files and license: [third_party/kenney-input-prompts/](third_party/kenney-input-prompts/).
   Not required by the license, given gladly: thank you, Kenney!
 - **SDL3** (zlib license): window, input and audio of `personarm_sdl`.
-- **TinyCC** (LGPL-2.1): the compiler `personarm_native` uses on your PC; its license and source location are in
-  `licenses/` of the release archive.
+- **TinyCC** (LGPL-2.1): the compiler `personarm_native` and `personarm_ctr` use on your PC; its license and source
+  location are in `licenses/` of the release archive.
 
-## 3DS (Shin Megami Tensei IV, docs/CTR_ROADMAP.md)
+## 3DS (Shin Megami Tensei IV, docs/CTR_RUNTIME.md)
 
-Not shipped: `personarm_ctr prepare` fetches these at the commits pinned in `games/smt4/Cargo.toml` and builds them
-on your PC, into the game program it makes from your own copy of the game. Each is under the MIT License below.
+Shipped as programs built by our release workflow at the commits pinned in `games/smt4/Cargo.toml`: `3dsrecomp(.exe)`,
+which `personarm_ctr prepare` runs on your PC to turn your own copy of the game's code into C, and `smt4(.exe)`, the
+3DS runtime that runs the code compiled from it. Each is under the MIT License below. The Rust crates inside both
+programs (MIT, Apache-2.0 and similar) have their names, licences and notices in `licenses/Rust-crates.txt` of the
+release archive.
 
-- **3dsrecomp** (github.com/fearkov/3dsrecomp), Copyright (c) 2026 fearkov: the recompiler, and its runtime crate
-  linked into the program. MIT as declared in its Cargo.toml (the repository has no LICENSE file).
-- **Zakuro** (github.com/fearkov/zakuro), Copyright (c) 2026 fearkov: the 3DS runtime the program is built on.
-- **smt4-recomp** (github.com/Invictus-potens/smt4-recomp), Copyright (c) 2026 felip: `games/smt4` (the game crate,
-  its `build.rs` and `Cargo.lock`), the order of the steps and the tool detection in `src/ctr/prepare.cpp`, the
-  enhancements in `games/smt4/overrides` (widescreen, EXP and Macca multipliers, easy recruit), their code patches
-  (`kCodePatches` in `src/ctr/prepare.cpp`) and their cheat codes (`smt4_cheats` in `launcher/src/model.rs`) are
-  adapted from it.
+- **3dsrecomp** (github.com/fearkov/3dsrecomp), Copyright (c) 2026 fearkov: the recompiler (`3dsrecomp(.exe)`), and
+  its runtime crate inside `smt4(.exe)`. MIT as declared in its Cargo.toml (the repository has no LICENSE file).
+  `src/ctr/recomp.h`, the interface header `personarm_ctr` compiles the game's code with, is adapted from its
+  `abi/recomp.h`.
+- **Zakuro** (github.com/fearkov/zakuro), Copyright (c) 2026 fearkov: the 3DS runtime `smt4(.exe)` is built on.
+- **smt4-recomp** (github.com/Invictus-potens/smt4-recomp), Copyright (c) 2026 felip: `games/smt4` (the program's
+  crate and its `Cargo.lock`), the enhancements in `games/smt4/overrides` (widescreen, EXP and Macca multipliers,
+  easy recruit), their code patches (`kCodePatches` in `src/ctr/prepare.cpp`) and their cheat codes (`smt4_cheats`
+  in `launcher/src/model.rs`) are adapted from it.
 
 ```
 MIT License
