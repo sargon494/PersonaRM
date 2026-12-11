@@ -7,10 +7,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include "ctr/cartridge.h"
+#include "ctr/prepare.h"
 
 using namespace personarm::ctr;
 namespace fs = std::filesystem;
@@ -299,11 +301,55 @@ static void TestBadImages() {
         fs::remove(f);
 }
 
+// The pure parts of personarm_ctr prepare (src/ctr/prepare.h); the build itself needs the game and is not run here.
+static void TestPrepare() {
+    std::string err;
+    {   // image check: the right title with good hashes, then a wrong title, then a damaged .code
+        Image img = MakeImage(false);
+        Cartridge c;
+        CHECK(c.Open(Write(img.bytes, "ctr_test_prep.cci"), &err));
+        CHECK(CheckImage(c, 0x0004000000ABCD00ull, &err));
+        CHECK(!CheckImage(c, kSmt4TitleId, &err) && err.find("00040000000E5C00") != std::string::npos && err.find("TESTAPP") != std::string::npos);
+        img.bytes[img.code_at + 5] ^= 0xFF;
+        Cartridge bad;
+        CHECK(bad.Open(Write(img.bytes, "ctr_test_prep_bad.cci"), &err));
+        CHECK(!CheckImage(bad, 0x0004000000ABCD00ull, &err) && err.find("SHA-256") != std::string::npos);
+    }
+    fs::remove("ctr_test_prep.cci");
+    fs::remove("ctr_test_prep_bad.cci");
+    const std::string toml = "[package]\nname = \"smt4\"\n[package.metadata.personarm]\n"
+                             "recompiler = \"https://example.org/r\"\n  recompiler-commit=\"abc123\"\n";
+    CHECK(TomlString(toml, "recompiler") == "https://example.org/r");
+    CHECK(TomlString(toml, "recompiler-commit") == "abc123");
+    CHECK(TomlString(toml, "missing").empty() && TomlString("recompiler = 3", "recompiler").empty());
+    {   // the pins in the repository's game crate
+        std::ifstream f(fs::u8path(PERSONARM_SOURCE_DIR) / "games" / "smt4" / "Cargo.toml");
+        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        const std::string pin = TomlString(text, "recompiler-commit");
+        CHECK(pin.size() == 40 && pin.find_first_not_of("0123456789abcdef") == std::string::npos);
+        CHECK(text.find("rev = \"") != std::string::npos);
+    }
+    CHECK(TotalPercent(1, 0) == 0 && TotalPercent(5, 100) == 100);
+    CHECK(TotalPercent(4, 0) == 10 && TotalPercent(4, 50) == 45 && TotalPercent(4, 100) == 80);
+    CHECK(TotalPercent(9, 200) == 100 && TotalPercent(0, -5) == 0);
+    int d = 0, t = 0;
+    CHECK(ParseCompiled("compiled 52 of 173", &d, &t) && d == 52 && t == 173);
+    CHECK(ParseCompiled("compiled 173 of 173 ", &d, &t));
+    CHECK(!ParseCompiled("compiled 1 of 0", &d, &t) && !ParseCompiled("compiling code030.c", &d, &t));
+    CHECK(!ParseCompiled("compiled 1 of 2 files", &d, &t));
+    CHECK(IsInside("a/b/c", "a/b") && IsInside("a/b", "a/b/") && IsInside("a/b/../b/c", "a/b"));
+    CHECK(!IsInside("a/bc", "a/b") && !IsInside("a", "a/b"));
+#ifdef _WIN32
+    CHECK(IsInside("C:/Games/SMT/out", "c:/games/smt") && IsInside("D:/x", "D:/"));
+#endif
+}
+
 int main() {
     TestSha256();
     TestCompression();
     TestImage();
     TestBadImages();
+    TestPrepare();
     std::cout << "ctr tests passed (" << g_checks << " checks)\n";
     return 0;
 }

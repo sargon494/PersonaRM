@@ -290,5 +290,6 @@ set_tests_properties(cli_poke_at_ok PROPERTIES LABELS "unit" TIMEOUT 30 PASS_REG
 
 add_executable(unit_test_ctr test_ctr.cpp)
 target_link_libraries(unit_test_ctr PRIVATE personarm_ctr_lib)
+target_compile_definitions(unit_test_ctr PRIVATE PERSONARM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME unit_test_ctr COMMAND unit_test_ctr)
 set_tests_properties(unit_test_ctr PROPERTIES LABELS "unit" TIMEOUT 120)

@@ -171,7 +171,7 @@ else()
 endif()
 
 # 3DS (CTR) cartridge reader: docs/CTR_ROADMAP.md. Separate from personarm_core; nothing PS1 uses it.
-add_library(personarm_ctr_lib STATIC ctr/cartridge.cpp ctr/cartridge.h)
+add_library(personarm_ctr_lib STATIC ctr/cartridge.cpp ctr/cartridge.h ctr/prepare.cpp ctr/prepare.h)
 target_include_directories(personarm_ctr_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(personarm_ctr_lib PUBLIC cxx_std_17)
 if(MSVC)
