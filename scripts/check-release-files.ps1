@@ -1,13 +1,14 @@
 # Fails unless a release folder (or zip) holds exactly the expected program files: never recompiled
-# game code (modules.dll/.so, generated .c, manifest.json from a native cache), game data or BIOS.
+# game code (modules.dll/.so, smt4.dll, generated .c, manifest.json from a native cache), game data or BIOS.
+# The only Rust programs are the prebuilt 3DS ones, 3dsrecomp.exe and smt4.exe; no Rust project ships.
 # Used by package-release.ps1 on the staged folder and by release.yml on the final zip.
 param([string]$Dir, [string]$Zip)
 $ErrorActionPreference = 'Stop'
 $expected = @(
     'PersonaRM.exe', 'launcher.exe', 'personarm_sdl.exe', 'SDL3.dll', 'personarm_native.exe', 'libtcc.dll',
     'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/LAUNCHER.md', 'docs/SETTINGS.md', 'docs/NATIVE_CODE.md',
-    'licenses/TinyCC-LICENSE.txt', 'licenses/TinyCC-SOURCE.txt', 'licenses/Kenney-Input-Prompts-License.txt',
-    'personarm_ctr.exe', 'games/smt4/Cargo.toml', 'games/smt4/Cargo.lock', 'games/smt4/build.rs', 'games/smt4/src/main.rs',
+    'licenses/TinyCC-LICENSE.txt', 'licenses/TinyCC-SOURCE.txt', 'licenses/Kenney-Input-Prompts-License.txt', 'licenses/Rust-crates.txt',
+    'personarm_ctr.exe', '3dsrecomp.exe', 'smt4.exe',
     'games/smt4/overrides/multipliers.c', 'games/smt4/overrides/recruit.c', 'games/smt4/overrides/widescreen.c') | Sort-Object
 if ($Zip) {
     $files = @(tar -t -f $Zip | Where-Object { $_ -and -not $_.EndsWith('/') } | ForEach-Object { $_ -replace '^\./', '' })
@@ -18,8 +19,9 @@ if ($Zip) {
 }
 $files = $files | Sort-Object
 # Named first, so the message says why: a prepared 3DS folder (recompiled code, build output) or a game image.
-# The only .c files allowed are the listed hand-written enhancements of games/smt4/overrides.
-$bad = @($files | Where-Object { $_ -match '(^|/)(code|port|target|3dsrecomp)/|\.(3ds|cci|cxi|a|lib|o|c)$|librecomp' -and $expected -cnotcontains $_ })
+# The only .c files allowed are the listed hand-written enhancements of games/smt4/overrides, the only
+# libraries SDL3.dll and libtcc.dll.
+$bad = @($files | Where-Object { $_ -match '(^|/)(code|port|target|3dsrecomp|native|c|src)/|\.(3ds|cci|cxi|a|lib|o|c|h|dll|so|hints|key|rs|toml|lock)$|librecomp' -and $expected -cnotcontains $_ })
 if ($bad) { throw "recompiled code, build output or game data must never ship: $($bad -join ', ')" }
 # Case-sensitive: Windows file names are not, so a personarm.exe once silently replaced PersonaRM.exe.
 $extra = @($files | Where-Object { $expected -cnotcontains $_ })

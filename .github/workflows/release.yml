@@ -4,7 +4,10 @@ name: Release
 # (each with its .sha256) on GitHub Releases. The launcher's self-updater reads that release. No game
 # data, BIOS or recompiled game code is ever built or shipped (PRM_RECOMP_GENERATED_DIR is deliberately
 # not set): players build the native code from their own disc with personarm_native + libtcc, which the
-# archives carry instead. Both builds upload their archive; the publish job creates the release once.
+# archives carry instead. For SMT IV the archives carry two prebuilt Rust programs, the recompiler (3dsrecomp,
+# at the commit pinned in games/smt4/Cargo.toml) and the runtime program smt4 (games/smt4, Zakuro); the
+# game's code is compiled on the player's PC by personarm_ctr + libtcc (docs/CTR_RUNTIME.md). Both builds
+# upload their archive; the publish job creates the release once.
 
 on:
   push:
@@ -38,6 +41,27 @@ jobs:
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DPRM_WITH_SDL3=ON
           cmake --build build --config Release --target personarm personarm_sdl personarm_native personarm_ctr
+
+      # Static CRT: the programs need only Windows' own DLLs. Stripped.
+      - name: Build the 3DS programs (recompiler at its pin, SMT IV runtime) and their crates' notices
+        shell: pwsh
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: 'true'
+          RUSTFLAGS: '-C target-feature=+crt-static'
+        run: |
+          $pin = (Select-String -Path games/smt4/Cargo.toml -Pattern '^recompiler-commit = "([0-9a-f]+)"').Matches[0].Groups[1].Value
+          $url = (Select-String -Path games/smt4/Cargo.toml -Pattern '^recompiler = "([^"]+)"').Matches[0].Groups[1].Value
+          git clone --quiet $url build/3dsrecomp-src
+          git -C build/3dsrecomp-src checkout --quiet $pin
+          if ($LASTEXITCODE) { throw "cannot check out the recompiler at $pin" }
+          cargo build --release --locked --manifest-path build/3dsrecomp-src/Cargo.toml --target-dir build/rust
+          if ($LASTEXITCODE) { throw "the recompiler did not build" }
+          cargo build --release --locked --manifest-path games/smt4/Cargo.toml --target-dir build/rust
+          if ($LASTEXITCODE) { throw "smt4 did not build" }
+          $bin = Split-Path (Get-ChildItem build -Recurse -Filter personarm_sdl.exe | Select-Object -First 1).FullName
+          Copy-Item build/rust/release/3dsrecomp.exe, build/rust/release/smt4.exe $bin
+          python scripts/rust-licenses.py "$bin/Rust-crates.txt" games/smt4/Cargo.toml build/3dsrecomp-src/Cargo.toml
+          if ($LASTEXITCODE) { throw "rust-licenses.py failed" }
 
       - name: Test launcher
         shell: pwsh
@@ -88,12 +112,26 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libgtk-3-dev libasound2-dev libpulse-dev libpipewire-0.3-dev             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev             libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev             libibus-1.0-dev libudev-dev libwayland-dev wayland-protocols libdecor-0-dev glslang-tools
+          sudo apt-get install -y ninja-build libgtk-3-dev libasound2-dev libpulse-dev libpipewire-0.3-dev             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev             libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev             libibus-1.0-dev libudev-dev libwayland-dev wayland-protocols libdecor-0-dev glslang-tools libclang-dev
 
       - name: Build game (SDL3 host, personarm_native + TinyCC, personarm_ctr, no recompiled code)
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPRM_WITH_SDL3=ON
           cmake --build build --target personarm_sdl personarm_native personarm_ctr
+
+      # libclang-dev (above): the runtime's camera crate makes its bindings with bindgen. Stripped.
+      - name: Build the 3DS programs (recompiler at its pin, SMT IV runtime) and their crates' notices
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: 'true'
+        run: |
+          pin=$(sed -n 's/^recompiler-commit = "\([0-9a-f]*\)"$/\1/p' games/smt4/Cargo.toml)
+          url=$(sed -n 's/^recompiler = "\([^"]*\)"$/\1/p' games/smt4/Cargo.toml)
+          git clone --quiet "$url" build/3dsrecomp-src
+          git -C build/3dsrecomp-src checkout --quiet "$pin"
+          cargo build --release --locked --manifest-path build/3dsrecomp-src/Cargo.toml --target-dir build/rust
+          cargo build --release --locked --manifest-path games/smt4/Cargo.toml --target-dir build/rust
+          cp build/rust/release/3dsrecomp build/rust/release/smt4 build/Release/
+          python3 scripts/rust-licenses.py build/Release/Rust-crates.txt games/smt4/Cargo.toml build/3dsrecomp-src/Cargo.toml
 
       - name: Test launcher
         working-directory: launcher

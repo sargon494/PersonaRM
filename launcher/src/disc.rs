@@ -91,6 +91,11 @@ pub fn ctr_tool() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(name))).unwrap_or_else(|| name.into())
 }
 
+/// The prebuilt SMT IV program (the runtime that runs the code prepare compiles), next to `personarm_ctr`.
+pub fn ctr_program() -> PathBuf {
+    ctr_tool().with_file_name(if cfg!(windows) { "smt4.exe" } else { "smt4" })
+}
+
 /// What `personarm_ctr info --json` says about an image: its title id, and a problem when a checksum fails.
 pub fn ctr_from_info(json: &str) -> Result<Disc, String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "Not a 3DS cartridge image".to_string())?;

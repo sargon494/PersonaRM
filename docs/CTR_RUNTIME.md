@@ -20,7 +20,8 @@ Step 4 of docs/CTR_ROADMAP.md.
   than the console.
 - `3dsrecomp.exe` is 1.5 MB stripped, imports only Windows' own DLLs, and is MIT: our release can ship it. Players then
   need no git, Rust or gcc.
-- **First PLAY target: about 10-15 s** (as Persona 2), every later PLAY instant. No interpreter phase is needed to get
+- **First PLAY target: about 10-15 s** (as Persona 2), every later PLAY instant. **Milestone 0 reached it: 14-15.5 s
+  the first time, 0.1 s after, nothing to install** (below). No interpreter phase is needed to get
   there; the interpreter is still needed for the code 3dsrecomp could not see.
 - To the title screen SMT IV opens **11 services, uses 20 svcs and 47 service commands**: the first milestone of our
   runtime is much smaller than the 30 services of the exheader suggest.
@@ -213,6 +214,57 @@ How:
    game with no DLL (`--interpreter`, like Persona 2's `--no-recomp`); at 4x the console's speed on the title screen
    it could even start the game during the compile, if a slower PC ever needs that.
 
+## Milestone 0: done
+
+What the release and the player's PC do now, still on Zakuro:
+
+- **The release ships** `3dsrecomp(.exe)` (built by `.github/workflows/release.yml` at the commit pinned in
+  `games/smt4/Cargo.toml`) and `smt4(.exe)`, the runtime program built from `games/smt4` (Zakuro; the game's code
+  is not linked in, `src/main.rs` is `zakuro::run(None)`), both stripped, Windows with a static C runtime. No Rust
+  project ships: `check-release-files` allows exactly these two programs, `licenses/Rust-crates.txt` (the notices of
+  every crate in them, `scripts/rust-licenses.py`) and the three override `.c` files of the enhancements, and still
+  refuses any generated C, library of game code (`.dll`/`.so` other than SDL3 and libtcc), `.hints`, image or
+  `code/`, `c/`, `native/` folder (`scripts/check-release-files.test.*`, a ctest).
+- **`personarm_ctr prepare <image> --out <dir>`**, three steps: (1) checks the image; (2) runs the shipped
+  recompiler, `3dsrecomp build <image> <dir>/c --overrides games/smt4/overrides`, with `CC` = `personarm_ctr` itself
+  and `PRM_CTR_NO_CC=1`: 3dsrecomp has no write-the-C-only mode, so its compiler answers `--version` and compiles
+  nothing (`NoCompiler`), and 3dsrecomp only writes the C; (3) compiles that C in-process with libtcc
+  (`CompileGameCode`, one `TCCState`, `-nostdlib`, TinyCC serialises compiles within a process anyway) into
+  `<dir>/smt4.dll` (`.so`), with our own `src/ctr/recomp.h` written over the generated one (same layout and
+  `RECOMP_ABI 4`, no libc headers: `stdint.h`, `string.h`, `math.h`, `time.h` are it too; plain loads and stores;
+  the `__builtin_bswap32` / `__builtin_clz` shim; `sqrtf`/`sqrt` as `sqrtss`/`sqrtsd`), the five `kCodePatches`
+  applied in memory, and a little support code (`memcpy`/`memset`/`memmove`, `__chkstk` and the DLL entry on Win64;
+  the overrides' `GetTickCount64` is imported from kernel32, `clock_gettime` resolves from the runtime's C library on
+  Linux). The C (194 MiB) is deleted afterwards unless `--keep-c`. The key in `<dir>/smt4.key` is a SHA-256 of the
+  title and its `.code` hash, the recompiler's commit, our `recomp.h`, TinyCC's commit, the code patches and the
+  overrides: when it matches, steps 2 and 3 are skipped. Progress lines are the same format as before (`step n/3`).
+- **The launcher** has no tools check or Install buttons any more. PLAY runs prepare into `<data>/ctr/<title>/native`,
+  then the watcher starts `smt4 <image> --recompiled <native/smt4.dll> --data ...` with the same settings, cheats and
+  report. The first PLAY of this version deletes the old `<data>/ctr/<title>/build` (1.8 GB) and says so in
+  `logs/prepare.log`.
+
+Measured on the owner's PC (USA image) with a release folder from `scripts/package-release.ps1`, `APPDATA` and
+`LOCALAPPDATA` moved to a scratch folder and a `PATH` of only `C:\Windows\System32`, `C:\Windows` and PowerShell (no
+git, cargo, rustc or gcc), the exact command the launcher builds (`--low-priority`):
+
+| | |
+|---|---|
+| first PLAY's preparation | **13.9 s and 15.5 s** (two runs): image check 0.1 s, writing the C 7.3-8.2 s, compiling and linking 6.5-7.1 s |
+| second PLAY's preparation | **0.1 s** (both steps skipped) |
+| `native/` afterwards | 151 MB (`smt4.dll` 151.0 MB + the key), against 1.8 GB for the old build folder |
+| the game through the watcher, `--mute --headless 3600` | 3600 frames in 4.47-5.09 s (5.5-5.7 s with start-up), 3,170-3,610 MIPS, 0.07% interpreted, 111,097 draws, 5,145 transfers, 6,860 fills (the same as the gcc build) |
+| widescreen 16:9 + EXP x3 | `settings.toml`: `layout = "top_only"`, `top_shape = "wide16x9"`, `resolution = 3`; the cheat file has Widescreen 16:9, Hero EXP x3, Demon EXP x3, "3 cheats, 3 of them on" in the log |
+| release zip (Windows) | 17.8 MB, from 8.4 MB (`smt4.exe` 22.0 MB, `3dsrecomp.exe` 1.1 MB, `Rust-crates.txt` 2.5 MB, uncompressed) |
+
+Linux, in WSL (Ubuntu, glibc 2.43): `personarm_ctr` and the unit tests build and pass (the compile test loads a
+library TinyCC made); prepare on the same image, output on `/mnt/d`: 18.7 s the first time, 0.07 s the second; the
+library loads (`dlopen`: ABI 4, 114,697 entries, a non-executable stack, `clock_gettime` its only import). The game
+program was not run there: building the runtime needs libclang (its camera crate's bindings), which that WSL does not
+have; the release workflow installs `libclang-dev`.
+
+Not done in milestone 0: the reference svc/IPC traces of the migration plan (below) were not saved again; they come
+with milestone 1, where they are compared.
+
 ## Runtime layout (`src/ctr/`)
 
 Reuses the PS1 host layer: `src/host` (SDL window, settings, the main loop), `src/rendering` (the SDL_gpu device,
@@ -265,7 +317,7 @@ The launcher keeps running SMT IV on Zakuro until milestone 5. Our runtime is a 
 
 | # | Milestone | Done when | Rough size |
 |---|---|---|---|
-| 0 | **First PLAY without Rust, git or gcc**, still on Zakuro: prepare runs the prebuilt 3dsrecomp, compiles with libtcc into a DLL, and the release ships a prebuilt Zakuro program that loads it (`--recompiled`). Save the reference traces. | the launcher's first PLAY takes under a minute on the owner's PC; the release has no Rust project | `prepare.cpp`, release workflow; days |
+| 0 | **First PLAY without Rust, git or gcc**, still on Zakuro: prepare runs the prebuilt 3dsrecomp, compiles with libtcc into a DLL, and the release ships a prebuilt Zakuro program that loads it (`--recompiled`). Save the reference traces. | the launcher's first PLAY takes under a minute on the owner's PC; the release has no Rust project. **Done** (14-15.5 s, above; traces left to milestone 1) | `prepare.cpp`, release workflow; days |
 | 1 | **Title screen on our runtime:** `code`, `memory`, `loader`, the kernel for the 20 svcs, `srv:` + IPC, the 11 services (`dsp::DSP` silent, the small ones answering what Zakuro answers), `gsp::Gpu` and the PICA200 path the title screen draws with, presented through `src/rendering` | the title screen on screen; svc/IPC traces match Zakuro's for 600 frames | 8-12k lines C++, the largest milestone |
 | 2 | ARM interpreter (fallback, stale functions, `--interpreter`), checked instruction by instruction against the generated code, as 3dsrecomp's `verify` does against Zakuro's | the title screen in both modes, same frames | 4-5k lines |
 | 3 | GPU for play: all TEV modes, fog, fragment lighting, texture formats (ETC1, A4, L4...), depth/stencil, the screen layouts, internal resolution, widescreen | new game to the first battle, frames close to Zakuro's | 8-12k lines |

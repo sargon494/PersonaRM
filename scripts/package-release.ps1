@@ -1,11 +1,13 @@
 # Builds the release zip + .sha256 from already-built binaries. Used by .github/workflows/release.yml
 # and runnable locally. Only program files and docs go in: no game data, BIOS or recompiled code.
-# The native code is built on the player's PC from their own disc (personarm_native + libtcc.dll);
-# the zip is checked against an exact list of files, so a generated module can never slip in.
+# The native code is built on the player's PC from their own disc or cartridge (personarm_native,
+# personarm_ctr + 3dsrecomp.exe, with libtcc.dll); the zip is checked against an exact list of files,
+# so a generated module can never slip in.
 param(
     [Parameter(Mandatory)][string]$Tag,        # e.g. v0.2.0
-    [Parameter(Mandatory)][string]$BinDir,     # folder with personarm_sdl.exe, SDL3.dll,
-                                               # personarm_native.exe, libtcc.dll, personarm_ctr.exe, TinyCC-*.txt
+    [Parameter(Mandatory)][string]$BinDir,     # folder with personarm_sdl.exe, SDL3.dll, personarm_native.exe,
+                                               # libtcc.dll, personarm_ctr.exe, TinyCC-*.txt, and the prebuilt 3DS
+                                               # programs 3dsrecomp.exe, smt4.exe with Rust-crates.txt (release.yml)
     [Parameter(Mandatory)][string]$Launcher,   # PersonaRM.exe (also shipped as launcher.exe, see docs/LAUNCHER.md)
     [string]$Out = "dist"
 )
@@ -17,11 +19,11 @@ New-Item -ItemType Directory -Force "$stage/docs", "$stage/licenses" | Out-Null
 Copy-Item $Launcher "$stage/PersonaRM.exe"
 Copy-Item $Launcher "$stage/launcher.exe"
 # personarm.exe (the developer harness) is not shipped: on Windows it is the same file name as PersonaRM.exe.
-foreach ($f in 'personarm_sdl.exe', 'SDL3.dll', 'personarm_native.exe', 'libtcc.dll', 'personarm_ctr.exe') { Copy-Item (Join-Path $BinDir $f) $stage }
-# The 3DS game recipe: personarm_ctr prepare builds it on the player's PC (docs/CTR_ROADMAP.md). Source only.
-New-Item -ItemType Directory -Force "$stage/games/smt4/src", "$stage/games/smt4/overrides" | Out-Null
-foreach ($f in 'Cargo.toml', 'Cargo.lock', 'build.rs', 'src/main.rs', 'overrides/multipliers.c', 'overrides/recruit.c', 'overrides/widescreen.c') { Copy-Item "games/smt4/$f" "$stage/games/smt4/$f" }
-foreach ($f in 'TinyCC-LICENSE.txt', 'TinyCC-SOURCE.txt') { Copy-Item (Join-Path $BinDir $f) "$stage/licenses" }
+foreach ($f in 'personarm_sdl.exe', 'SDL3.dll', 'personarm_native.exe', 'libtcc.dll', 'personarm_ctr.exe', '3dsrecomp.exe', 'smt4.exe') { Copy-Item (Join-Path $BinDir $f) $stage }
+# SMT IV's enhancements: personarm_ctr prepare compiles them with the game's code on the player's PC (docs/CTR_RUNTIME.md).
+New-Item -ItemType Directory -Force "$stage/games/smt4/overrides" | Out-Null
+foreach ($f in 'multipliers.c', 'recruit.c', 'widescreen.c') { Copy-Item "games/smt4/overrides/$f" "$stage/games/smt4/overrides/$f" }
+foreach ($f in 'TinyCC-LICENSE.txt', 'TinyCC-SOURCE.txt', 'Rust-crates.txt') { Copy-Item (Join-Path $BinDir $f) "$stage/licenses" }
 Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md $stage
 Copy-Item third_party/kenney-input-prompts/License.txt "$stage/licenses/Kenney-Input-Prompts-License.txt"  # glyphs: embedded in personarm_sdl
 Copy-Item docs/LAUNCHER.md, docs/SETTINGS.md, docs/NATIVE_CODE.md "$stage/docs"

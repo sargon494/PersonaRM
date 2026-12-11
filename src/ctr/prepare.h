@@ -1,47 +1,52 @@
 #pragma once
 
-// Step 1 of docs/CTR_ROADMAP.md: turns the player's own decrypted Shin Megami Tensei IV (USA) image into a
-// native program on their PC. `personarm_ctr prepare <image> --out <dir>` checks the image (cartridge.h),
-// checks the tools (git, Rust's GNU toolchain on Windows, a 64-bit gcc) and the free space, builds 3dsrecomp
-// at the commit pinned in games/smt4/Cargo.toml, recompiles the game's code with it and builds the game
-// crate (games/smt4) against Zakuro. Everything goes under <dir>; finished steps are skipped on a re-run.
-// The enhancements (games/smt4/overrides, kCodePatches) are compiled in always and stay off until the
-// launcher turns them on with a cheat (docs/CTR_ROADMAP.md, step 3).
+// Milestone 0 of docs/CTR_RUNTIME.md: turns the player's own decrypted Shin Megami Tensei IV (USA) image into
+// a library of native code on their PC, in seconds and with nothing to install. `personarm_ctr prepare <image>
+// --out <dir>` checks the image (cartridge.h), has the recompiler shipped next to personarm_ctr write the game's
+// code as C, and compiles that C in-process with libtcc (the TinyCC Persona 2 uses) into <dir>/smt4.dll (.so),
+// with our own recomp.h (src/ctr/recomp.h). The game program shipped next to it runs that library with
+// `--recompiled <library>`. The enhancements (games/smt4/overrides, kCodePatches) are compiled in always and
+// stay off until the launcher turns them on with a cheat (docs/CTR_ROADMAP.md, step 3). A second run with the
+// same image, recompiler, header, compiler and enhancements skips everything (CacheKey).
 //
 // Output lines a UI can parse, one per line on stdout:
 //   step <n>/<m> <what>              a step starts
 //   skip <n>/<m> <what>              a step was already done
 //   progress <n>/<m> <pct>% total <pct>%
-//   done <path of the program>
-//   missing <git|rust|rust-gnu|gcc>  a tool step 2 needs is not installed (one line each, before the error)
-// Errors: "error: <message>" on stderr, exit code 1. The tools' own output is passed on indented by two spaces.
+//   done <path of the library>
+// Errors: "error: <message>" on stderr, exit code 1. The recompiler's own output is passed on indented by two spaces.
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace personarm::ctr {
 
 class Cartridge;
 
 constexpr uint64_t kSmt4TitleId = 0x00040000000E5C00ull;
-constexpr int kPrepareSteps = 5;
-constexpr uint64_t kPrepareFreeBytes = 8ull << 30;  // refused below this
+constexpr int kPrepareSteps = 3;
+constexpr uint64_t kPrepareFreeBytes = 1ull << 30;  // the C (194 MiB) and the library (150 MB), with room
+
+/// src/ctr/recomp.h (NUL-terminated) and the recompiler's commit from games/smt4/Cargo.toml, both built in.
+extern const unsigned char kRecompHeader[];
+extern const char kRecompilerCommit[];
 
 /// Checks the opened image is the given title with every hash ok (exheader, ExeFS files, .code).
 bool CheckImage(Cartridge& c, uint64_t title_id, std::string* err);
 
-/// The value of `key = "value"` in a TOML file's text (the first such line), or "".
-std::string TomlString(const std::string& text, const std::string& key);
-
 /// Overall percent of the preparation, from the step (1-based) and that step's own percent.
 int TotalPercent(int step, int step_percent);
 
-/// Reads "compiled <n> of <m>" (3dsrecomp's progress line). False for any other line.
-bool ParseCompiled(const std::string& line, int* done, int* total);
-
 /// Whether `path` is `dir` or inside it (lexically, after making both absolute and normal).
 bool IsInside(const std::filesystem::path& path, const std::filesystem::path& dir);
+
+/// What the library depends on, as a hex SHA-256: the title and its .code hash, the recompiler's commit, our
+/// recomp.h, the compiler, the code patches and the overrides (file name, text).
+std::string CacheKey(uint64_t title_id, const std::string& code_hash, const std::vector<std::pair<std::string, std::string>>& overrides);
 
 /// A change to the recompiled C at an instruction that is not a function entry, which an override cannot
 /// reach: it routes a value through a hook of games/smt4/overrides. Anchored on the "/* ADDRESS OPCODE */"
@@ -59,14 +64,26 @@ extern const CodePatch kCodePatches[kCodePatchCount];
 /// a message when the anchor or the code after it is not as expected (another recompiler version).
 bool ApplyCodePatch(std::string* text, const CodePatch& p, std::string* err);
 
+/// Compiles the generated C in `dir` (*.c, then hand/*.c) with libtcc into `library`, a DLL / .so: writes
+/// our recomp.h (and the C library headers it stands for) into `dir` first, applies kCodePatches in memory
+/// (how many it applied in `patched`), reports percent done. False with a message on any error, or when this
+/// build has no libtcc.
+bool CompileGameCode(const std::filesystem::path& dir, const std::filesystem::path& library, int* patched,
+                     const std::function<void(int)>& progress, std::string* err);
+
 struct PrepareOptions {
     std::string image;
     std::string out;
     bool low_priority = false;
-    std::string self;  // argv[0], to find games/smt4 from where the tool is
+    bool keep_c = false;  // keep <out>/c, the generated C (194 MiB), after a successful compile
+    std::string self;     // argv[0]: the recompiler and games/smt4/overrides are found from where the tool is
 };
 
-/// Runs the whole preparation. 0 when the program is ready, 1 on error.
+/// Runs the whole preparation. 0 when the library is ready, 1 on error.
 int Prepare(const PrepareOptions& options);
+
+/// personarm_ctr as the recompiler's C compiler (PRM_CTR_NO_CC set): answers --version and compiles nothing,
+/// so the recompiler only writes the C; CompileGameCode compiles it. Exit code.
+int NoCompiler(int argc, char** argv);
 
 } // namespace personarm::ctr

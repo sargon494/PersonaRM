@@ -2,10 +2,11 @@
 //   personarm_ctr info <image> [--json]
 //   personarm_ctr extract <image> <outdir> [--code] [--romfs]
 //   personarm_ctr ls <image> [path]
-//   personarm_ctr prepare <image> --out <dir> [--low-priority]   (step 1: builds the game program, src/ctr/prepare.h)
+//   personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]   (the game's code as a library, src/ctr/prepare.h)
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -140,11 +141,12 @@ static int Extract(Cartridge& c, const fs::path& out, bool code, bool romfs) {
 }
 
 int main(int argc, char** argv) {
+    if (std::getenv("PRM_CTR_NO_CC")) return NoCompiler(argc, argv);  // run by the recompiler as its C compiler (prepare.h)
     if (argc < 3) {
         std::cerr << "usage: personarm_ctr info <image> [--json]\n"
                      "       personarm_ctr extract <image> <outdir> [--code] [--romfs]\n"
                      "       personarm_ctr ls <image> [path]\n"
-                     "       personarm_ctr prepare <image> --out <dir> [--low-priority]\n";
+                     "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n";
         return 2;
     }
     const std::string cmd = argv[1];
@@ -155,6 +157,7 @@ int main(int argc, char** argv) {
         for (int i = 3; i < argc; ++i) {
             if (!std::strcmp(argv[i], "--out") && i + 1 < argc) o.out = argv[++i];
             else if (!std::strcmp(argv[i], "--low-priority")) o.low_priority = true;
+            else if (!std::strcmp(argv[i], "--keep-c")) o.keep_c = true;
             else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
         }
         if (o.out.empty()) { std::cerr << "prepare needs --out <dir>\n"; return 2; }

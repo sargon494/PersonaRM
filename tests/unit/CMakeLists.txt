@@ -289,7 +289,15 @@ set_tests_properties(cli_poke_at_ok PROPERTIES LABELS "unit" TIMEOUT 30 PASS_REG
                      FAIL_REGULAR_EXPRESSION "needs")
 
 add_executable(unit_test_ctr test_ctr.cpp)
-target_link_libraries(unit_test_ctr PRIVATE personarm_ctr_lib)
+target_link_libraries(unit_test_ctr PRIVATE personarm_ctr_lib ${CMAKE_DL_LIBS})
 target_compile_definitions(unit_test_ctr PRIVATE PERSONARM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME unit_test_ctr COMMAND unit_test_ctr)
 set_tests_properties(unit_test_ctr PROPERTIES LABELS "unit" TIMEOUT 120)
+
+# The release's file rules (scripts/check-release-files.*): synthetic files, no game data.
+if(WIN32)
+    add_test(NAME unit_test_release_files COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${PROJECT_SOURCE_DIR}/scripts/check-release-files.test.ps1)
+else()
+    add_test(NAME unit_test_release_files COMMAND bash ${PROJECT_SOURCE_DIR}/scripts/check-release-files.test.sh)
+endif()
+set_tests_properties(unit_test_release_files PROPERTIES LABELS "unit" TIMEOUT 120)

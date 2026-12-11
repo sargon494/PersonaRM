@@ -64,9 +64,7 @@ multiplied), **Easy recruit** (every negotiation check goes the player's way). T
 the program by every preparation (`games/smt4/overrides`, and `kCodePatches` in `src/ctr/prepare.cpp` for places
 that are not function entries) and does nothing until its control byte is written; the launcher turns them on as
 cheats in `<data>/ctr/<title>/data/cheats/<title>.txt` (`smt4_cheats`, `cheats_merge`): its own named entries are
-replaced at each PLAY, the player's other cheats are kept. So toggling one never re-prepares the game. A build
-prepared before these existed is re-prepared once (steps 4 and 5) by the next PLAY, because the overrides are part
-of step 4's key.
+replaced at each PLAY, the player's other cheats are kept. So toggling one never re-prepares the game; the overrides and patches are part of the preparation's key.
 
 **Report a problem** (under PROBLEMS) writes `logs/problem-report-<game>-<time>.zip` and shows it in the file
 manager: `about.txt` (launcher version, OS, the options above), the runtime's log and the previous one, the game's
@@ -74,25 +72,23 @@ output (`logs/personarm_sdl.log`), `logs/prepare.log`, `settings.toml` and the c
 image or anything built from it (`ctr_report`, tested). There is no in-game F5 report: the runtime gives the game
 program no key or screenshot hook, and F5 is its save state.
 
-**PLAY**, the first time, prepares the game on this PC (docs/CTR_ROADMAP.md, about 13 minutes):
-`personarm_ctr prepare <image> --out <data>/ctr/<title>/build --low-priority` on a background thread, shown as a
-bar with the step name and the total percent, with **Cancel** (ends the whole process tree; the next PLAY goes on
-from the last finished step). Every line goes to `logs/prepare.log`; an `error:` line is shown in red with the log's
-path. A finished preparation is reused (all five steps skip in a moment); a launcher with new pins redoes only
-the steps they change.
+**PLAY**, the first time, prepares the game on this PC (docs/CTR_RUNTIME.md, milestone 0; about 15 s, nothing to
+install): `personarm_ctr prepare <image> --out <data>/ctr/<title>/native --low-priority` on a background thread,
+shown as a bar with the step name and the total percent, with **Cancel** (ends the whole process tree). The
+recompiler shipped next to the launcher writes the game's code as C, and `personarm_ctr` compiles it with libtcc into
+`native/smt4.dll` (`.so` on Linux); the C is deleted after. Every line goes to `logs/prepare.log`; an `error:` line
+is shown in red with the log's path. A finished preparation is reused (the next PLAY skips both steps in 0.1 s) until
+the image, the recompiler, our `recomp.h`, the compiler or the enhancements change.
 
-Missing tools (`missing git|rust|rust-gnu|gcc` from prepare) are named, and on Windows each has an **Install**
-button that runs, only when clicked and in a console window of its own: `winget install --id Git.Git -e`,
-`winget install --id Rustlang.Rustup -e` then `rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal`
-(the default toolchain is never changed), `winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e`. The tools
-are started with `%USERPROFILE%\.cargo\bin` and `%ProgramFiles%\Git\cmd` added to PATH, so a fresh install works
-without restarting the launcher. On Linux the same is shown as package-manager hints; nothing is installed.
+The first PLAY after updating from a version that built the game with git, Rust and gcc deletes that version's
+`<data>/ctr/<title>/build` folder (1.8 GB, `remove_old_build`; only that folder, never `data`) and says so at the top
+of `logs/prepare.log`.
 
-Then the game runs through the watcher like Persona 2:
-`<build>/target/release/smt4 <image> --data <data>/ctr/<title>/data [--mute] [--scale n] [the entry's args]`, with its working folder
-and `APPDATA` (Linux: `XDG_CONFIG_HOME`) set to `<data>/ctr/<title>`, because the runtime keeps its
-`zakuro/settings.toml` there whatever `--data` says. Saves, cheats and states are under `data`. The watcher writes
-the options above into those files just before it starts the game (`ctr_apply`); if that fails it says so in
+Then the game runs through the watcher like Persona 2: the prebuilt program next to the launcher,
+`smt4 <image> --recompiled <native/smt4.dll> --data <data>/ctr/<title>/data [--mute] [--scale n] [the entry's args]`,
+with its working folder and `APPDATA` (Linux: `XDG_CONFIG_HOME`) set to `<data>/ctr/<title>`, because the runtime
+keeps its `zakuro/settings.toml` there whatever `--data` says. Saves, cheats and states are under `data`. The watcher
+writes the options above into those files just before it starts the game (`ctr_apply`); if that fails it says so in
 `logs/personarm_sdl.log` and starts the game anyway.
 
 ## Playtime
