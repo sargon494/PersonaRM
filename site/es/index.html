@@ -68,13 +68,13 @@
                 <p class="eyebrow">Runtime nativo para PC · Persona 2: Eternal Punishment</p>
                 <h1><span class="l1">Ejecuta el juego de forma nativa.</span> <span class="l2">Trae tu propia copia.</span></h1>
                 <p class="lead">
-                    Un lanzador y runtime de código abierto para Persona 2: Eternal Punishment, con soporte inicial para Persona 2: Innocent Sin, en PC. Muy
+                    Un lanzador y runtime de código abierto para Persona 2: Eternal Punishment y Persona 2: Innocent Sin, en PC. Muy
                     experimental: la intro, las escenas de la historia, el movimiento libre y los primeros combates ya
                     funcionan.
                 </p>
                 <div class="actions">
                     <div class="dl">
-                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Descargar v0.3.6</a>
+                        <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Descargar v0.3.7</a>
     <small>Windows y Linux · trae tu propio disco · experimental</small>
                     </div>
                     <a class="btn" href="https://github.com/sargon494/PersonaRM">Ver código</a>
@@ -101,7 +101,7 @@
                 <article class="card reveal">
                     <h3>Tu disco, tus archivos</h3>
                     <p>Indícale una imagen de disco de una copia que poseas. Compatibles: la versión japonesa (disco 1,
-                        el objetivo principal), la versión inglesa de EE. UU. y Persona 2: Innocent Sin (Japón, soporte inicial). El disco 2 japonés, un disco
+                        el objetivo principal), la versión inglesa de EE. UU. y Persona 2: Innocent Sin (Japón). El disco 2 japonés, un disco
                         promocional, también arranca. Las imágenes pueden ser .cue/.bin, .iso o .chd.</p>
                 </article>
                 <article class="card reveal">
@@ -121,7 +121,7 @@
             <ul class="today reveal">
                 <li>Intro, pantalla de título, nueva partida, escenas de la historia, movimiento libre y los primeros
                     combates.</li>
-                <li>Persona 2: Innocent Sin: soporte inicial, desde el encendido hasta el primer movimiento libre.</li>
+                <li>Persona 2: Innocent Sin: jugable, con su primera mazmorra y su jefe jugados y todas las zonas, combates de evento y mazmorras comprobados.</li>
                 <li>Guardar y cargar tarjetas de memoria, y estados guardados.</li>
                 <li>Linux x64 desde v0.2.6: probado en Ubuntu. Desde v0.2.7, el renderizador GPU también funciona en Linux con Vulkan; por ahora solo está probado con un controlador Vulkan por software.</li>
                 <li>Código nativo (recompilado, Windows y Linux): unas 2 veces más rápido que el intérprete, con resultados idénticos en el disco 1 japonés.</li>
@@ -139,8 +139,8 @@
                 <li><span class="chip works">Funciona</span>
                     <p><strong>Eternal Punishment</strong> Esta fase está completa. Las comprobaciones automáticas visitan cada zona de campo (0-323) de los discos japonés y de EE. UU. en 4:3, 16:9 y GPU 4x a 120 Hz, y los 63 combates de evento y los menús principales, comparando el código nativo con el intérprete y la GPU con el renderizador de software. Corregido a partir de esas comprobaciones: un destello de un fotograma en el suelo de los combates a 120 Hz, y un objeto fijo que saltaba a 120 Hz. Los informes de los jugadores siguen siendo bienvenidos.</p>
                 </li>
-                <li><span class="chip progress">Soporte inicial</span>
-                    <p><strong>Persona 2: Innocent Sin</strong> (Japón, SLPS-02100) arranca desde el encendido, pasando por la intro, el título, la nueva partida y la introducción del nombre, hasta el primer movimiento libre, con sonido y código nativo. Probado con el disco japonés original (Rev 1) y con una imagen de disco con traducción de fans. Aparece en el lanzador junto a Eternal Punishment. Desde v0.3.1, las comprobaciones automáticas también cambian de mapa e inician combates en las 397 zonas y los 60 combates de evento, tanto en el Rev 1 original como en una imagen con traducción de fans, con código nativo igual al del intérprete. Guardar y cargar en la tarjeta de memoria funciona. La historia se jugó con un script de entradas sobre la imagen con traducción de fans, con código nativo igual al del intérprete, desde la prisión de Sumaru, las tiendas de Hirasaka, el primer rumor y la Velvet Room hasta la primera mazmorra (Seven Sisters High) y su primer combate aleatorio, unos 53 minutos de juego; guardar allí y continuar desde la tarjeta funciona. Su jefe y el resto de esa mazmorra aún no están probados; el Rev 1 original se ha jugado hasta el segundo piso de la escuela. Desde v0.3.3, en 16:9, los personajes ya no se deslizan hacia el centro durante las invocaciones de Persona en combate; el arranque se compara con el emulador de referencia PCSX-Redux (Rev 1), igual que en Eternal Punishment. Desde v0.3.2, Innocent Sin tiene las mismas opciones de juego que Eternal Punishment (velocidad del texto, tasa de encuentros, saltar las películas de la historia con Start, y velocidad de combate de hasta x3, limitada por la velocidad del PC), en los ajustes, con F1-F4 y en la página de Innocent Sin del lanzador. Su pantalla panorámica 16:9 también está corregida: la brújula de las mazmorras queda centrada en su anillo, y los cuadros de diálogo de combate y los retratos de las páginas posteriores ya no se estiran a todo el ancho.</p>
+                <li><span class="chip works">Funciona</span>
+                    <p><strong>Persona 2: Innocent Sin</strong> (Japón, SLPS-02100) arranca desde el encendido, pasando por la intro, el título, la nueva partida y la introducción del nombre, hasta el primer movimiento libre, con sonido y código nativo. Probado con el disco japonés original (Rev 1) y con una imagen de disco con traducción de fans. Aparece en el lanzador junto a Eternal Punishment. Desde v0.3.1, las comprobaciones automáticas también cambian de mapa e inician combates en las 397 zonas y los 60 combates de evento, tanto en el Rev 1 original como en una imagen con traducción de fans, con código nativo igual al del intérprete. Guardar y cargar en la tarjeta de memoria funciona. La historia se jugó con un script de entradas sobre la imagen con traducción de fans, con código nativo igual al del intérprete, desde la prisión de Sumaru, las tiendas de Hirasaka, el primer rumor y la Velvet Room hasta la primera mazmorra (Seven Sisters High) y su primer combate aleatorio, unos 53 minutos de juego; guardar allí y continuar desde la tarjeta funciona. En v0.3.7, su primera mazmorra y su jefe se jugaron hasta el mapa abierto de la ciudad sin ningún cuelgue, y el barrido completo en 16:9 terminó sin cuelgues ni bloqueos; el Rev 1 original se ha jugado hasta el segundo piso de la escuela. Desde v0.3.3, en 16:9, los personajes ya no se deslizan hacia el centro durante las invocaciones de Persona en combate; el arranque se compara con el emulador de referencia PCSX-Redux (Rev 1), igual que en Eternal Punishment. Desde v0.3.2, Innocent Sin tiene las mismas opciones de juego que Eternal Punishment (velocidad del texto, tasa de encuentros, saltar las películas de la historia con Start, y velocidad de combate de hasta x3, limitada por la velocidad del PC), en los ajustes, con F1-F4 y en la página de Innocent Sin del lanzador. Su pantalla panorámica 16:9 también está corregida: la brújula de las mazmorras queda centrada en su anillo, y los cuadros de diálogo de combate y los retratos de las páginas posteriores ya no se estiran a todo el ancho. Desde v0.3.7, los arreglos de 16:9 en combate: los personajes ya no saltan durante las invocaciones de Persona, el cursor del menú de combate se queda en su menú, y la línea de ayuda y los avisos ya no se estiran.</p>
                 </li>
                 <li><span class="chip works">Funciona</span>
                     <p><strong>Guardado</strong> Tarjetas de memoria y estados guardados. Desde v0.3.1, las tarjetas de memoria se guardan por imagen de disco (la tarjeta compartida anterior se copia una vez y nunca se borra), y los estados guardados ahora registran la imagen de disco en la que se creó; uno de otra imagen del mismo juego se rechaza. Los estados antiguos siguen cargando.</p>
@@ -156,7 +156,7 @@
                         japonés (promocional) arranca.</p>
                 </li>
                 <li><span class="chip experimental">Experimental</span>
-                    <p><strong>Pantalla panorámica</strong> Disponible, pero tosca: los personajes ya no se separan (los que van juntos ya no se rompen ni se salen de sus sombras), los fundidos, tintes y sombras cubren toda la imagen panorámica, y las escenas que no puede manejar con seguridad vuelven automáticamente a 4:3. 4:3 es el modo recomendado. Desde v0.3.4, las películas pueden llenar una ventana panorámica: <code>--fmv-fill zoom</code> (recorta arriba y abajo, mantiene los subtítulos cuando caben) o <code>stretch</code>, o el ajuste "Movies" de la página de Video del lanzador; por defecto se mantienen en 4:3 con franjas laterales. Desde v0.3.5, el texto ya no tiembla y conserva todos sus trazos a 1x (algo más suave a 1x y nítido a GPU 2x o más), y la «W» de la brújula de las mazmorras ya no sale volando. Desde v0.3.6, <code>video.widescreen_edges</code> (<code>--widescreen-edges</code>, «Room edges» en la página de Video del lanzador) en <code>glow</code> difumina una versión tenue de la sala sobre el negro de los laterales (por defecto, <code>off</code>).</p>
+                    <p><strong>Pantalla panorámica</strong> Disponible, pero tosca: los personajes ya no se separan (los que van juntos ya no se rompen ni se salen de sus sombras), los fundidos, tintes y sombras cubren toda la imagen panorámica, y las escenas que no puede manejar con seguridad vuelven automáticamente a 4:3. 4:3 es el modo recomendado. Desde v0.3.4, las películas pueden llenar una ventana panorámica: <code>--fmv-fill zoom</code> (recorta arriba y abajo, mantiene los subtítulos cuando caben) o <code>stretch</code>, o el ajuste "Movies" de la página de Video del lanzador; por defecto se mantienen en 4:3 con franjas laterales. Desde v0.3.5, el texto ya no tiembla y conserva todos sus trazos a 1x (algo más suave a 1x y nítido a GPU 2x o más), y la «W» de la brújula de las mazmorras ya no sale volando. Desde v0.3.6, <code>video.widescreen_edges</code> (<code>--widescreen-edges</code>, «Room edges» en la página de Video del lanzador) en <code>glow</code> difumina una versión tenue de la sala sobre el negro de los laterales (por defecto, <code>off</code>). Desde v0.3.7, en 16:9 los personajes ya no saltan durante las invocaciones de Persona en combate (en Eternal Punishment, durante los ataques), el cursor del menú de combate se queda en su menú, y la línea de ayuda y los avisos ya no se estiran (en ambos juegos).</p>
                 </li>
                 <li><span class="chip experimental">Experimental</span>
                     <p><strong>Linux</strong> Build x64 desde v0.2.6, probado en Ubuntu (necesita glibc 2.35 o superior). El renderizador de software funciona allí. Desde v0.2.7, el GPU también funciona allí con Vulkan; por ahora solo está probado con un controlador Vulkan por software (Mesa lavapipe). Se agradecen los informes de controladores Vulkan de hardware. Sin controlador Vulkan, el juego usa el renderizador de software.</p>
@@ -180,7 +180,7 @@
                 <li class="reveal">
                     <h3>Descarga PersonaRM</h3>
                     <p>Descarga el zip para Windows (o el tar.gz para Linux x64) de la <a href="https://github.com/sargon494/PersonaRM/releases/latest">última
-                            versión</a> (v0.3.6), descomprímelo y ejecuta <code>PersonaRM.exe</code>. En Linux, descomprime el tar.gz con <code>tar xzf</code> y ejecuta <code>./PersonaRM</code>.</p>
+                            versión</a> (v0.3.7), descomprímelo y ejecuta <code>PersonaRM.exe</code>. En Linux, descomprime el tar.gz con <code>tar xzf</code> y ejecuta <code>./PersonaRM</code>.</p>
                 </li>
                 <li class="reveal">
                     <h3>Elige tu disco y pulsa PLAY</h3>
@@ -295,7 +295,7 @@ personarm_sdl "/ruta/a/disco1.cue" --recomp --memcard1 "/ruta/a/tarjeta1.mcd"</c
             <h2>¿Listo para <em>descender</em>?</h2>
             <p>Descarga el lanzador, indícale tu propio disco y pulsa PLAY.</p>
             <div class="dl">
-                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Descargar v0.3.6</a>
+                <a class="btn btn-primary" href="https://github.com/sargon494/PersonaRM/releases/latest">Descargar v0.3.7</a>
                 <small>Windows y Linux · trae tu propio disco · experimental</small>
             </div>
             <p class="dev-note">¿Desarrollas? <a href="https://github.com/sargon494/PersonaRM">Clona y compila desde el código</a>.</p>
