@@ -287,3 +287,8 @@ set_tests_properties(cli_poke_at_bad PROPERTIES LABELS "unit" TIMEOUT 30 PASS_RE
 add_test(NAME cli_poke_at_ok COMMAND personarm --boot no_such_disc.cue --poke-at 10 8007E340=9D:2)
 set_tests_properties(cli_poke_at_ok PROPERTIES LABELS "unit" TIMEOUT 30 PASS_REGULAR_EXPRESSION "cannot boot"
                      FAIL_REGULAR_EXPRESSION "needs")
+
+add_executable(unit_test_ctr test_ctr.cpp)
+target_link_libraries(unit_test_ctr PRIVATE personarm_ctr_lib)
+add_test(NAME unit_test_ctr COMMAND unit_test_ctr)
+set_tests_properties(unit_test_ctr PROPERTIES LABELS "unit" TIMEOUT 120)

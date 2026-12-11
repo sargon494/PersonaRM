@@ -21,6 +21,9 @@ target_compile_features(p2text_lib PUBLIC cxx_std_17)
 add_executable(p2text p2text/main.cpp)
 target_link_libraries(p2text PRIVATE p2text_lib)
 
+add_executable(personarm_ctr personarm_ctr/main.cpp)
+target_link_libraries(personarm_ctr PRIVATE personarm_ctr_lib)
+
 add_executable(trace_compare trace_compare/main.cpp)
 target_link_libraries(trace_compare PRIVATE personarm_core)
 target_compile_features(trace_compare PRIVATE cxx_std_17)
