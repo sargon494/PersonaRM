@@ -67,7 +67,7 @@
                 <p class="eyebrow">Native PC runtime · Persona 2: Eternal Punishment</p>
                 <h1><span class="l1">Run the game natively.</span> <span class="l2">Bring your own copy.</span></h1>
                 <p class="lead">
-                    An open-source launcher and runtime for Persona 2: Eternal Punishment, with early support for Persona 2: Innocent Sin, on PC. Very experimental:
+                    An open-source launcher and runtime for Persona 2: Eternal Punishment and Persona 2: Innocent Sin, on PC. Very experimental:
                     the intro, story scenes, free movement and the first battles already run.
                 </p>
                 <div class="actions">
@@ -99,7 +99,7 @@
                 <article class="card reveal">
                     <h3>Your disc, your files</h3>
                     <p>Point it at a disc image from a copy you own. Supported: the Japanese release (disc 1, the main
-                        target), the US English release and Persona 2: Innocent Sin (Japan, early support). The Japanese disc 2, a promo disc, also boots. Disc images can be .cue/.bin, .iso or .chd.</p>
+                        target), the US English release and Persona 2: Innocent Sin (Japan). The Japanese disc 2, a promo disc, also boots. Disc images can be .cue/.bin, .iso or .chd.</p>
                 </article>
                 <article class="card reveal">
                     <h3>The launcher is the product</h3>
@@ -117,7 +117,7 @@
             <p class="intro reveal">Very experimental, and not fully playable yet. What works today:</p>
             <ul class="today reveal">
                 <li>Intro, title screen, new game, story scenes, free movement and the first battles.</li>
-                <li>Persona 2: Innocent Sin: early support, from power-on to the first free movement.</li>
+                <li>Persona 2: Innocent Sin: playable, with its first dungeon and boss played and every area, event battle and dungeon checked.</li>
                 <li>Saving and loading memory cards, and save states.</li>
                 <li>Linux x64 from v0.2.6: tested on Ubuntu. Since v0.2.7 the GPU renderer also runs on Linux (Vulkan), tested so far only on a software Vulkan driver.</li>
                 <li>Native code (recompiled, Windows and Linux): about 2x faster than the interpreter, with identical results on JP disc 1.</li>
@@ -135,7 +135,7 @@
                 <li><span class="chip works">Works</span>
                     <p><strong>Eternal Punishment</strong> This phase is complete. Automated checks visit every field area (0-323) on the JP and US discs in 4:3, 16:9 and GPU 4x at 120 Hz, and all 63 event battles plus the main menus, comparing native code with the interpreter and the GPU with the software renderer. Fixed from those checks: a one-frame floor flash in battles at 120 Hz, and a still object jumping at 120 Hz. Player reports are still welcome.</p>
                 </li>
-                <li><span class="chip progress">Early support</span>
+                <li><span class="chip works">Works</span>
                     <p><strong>Persona 2: Innocent Sin</strong> (Japan, SLPS-02100) boots from power-on through the intro, title, new game and name entry to the first free movement, with sound, using native code. Tested with the original Japanese disc (Rev 1) and a fan-translated disc image. It appears in the launcher next to Eternal Punishment. Since v0.3.1, automated checks also change maps and start battles on all 397 areas and 60 event battles, on both the original Rev 1 and a fan-translated image, with native code matching the interpreter. Saving to and loading from the memory card works. The story was played by input script on the fan-translated image, with native code matching the interpreter, through Sumaru Prison, the Hirasaka shops, the first rumor and the Velvet Room into the first dungeon (Seven Sisters High) and its first random battle, about 53 minutes of play; saving there and continuing from the card works. In v0.3.7, its first dungeon and its boss were played through to the open city map with no crash, and a full 16:9 sweep finished with no crash or hang; the original Rev 1 is played to the school's second floor. Since v0.3.3, in 16:9, characters no longer slide toward the centre during Persona summons in battle; the start-up compares with the PCSX-Redux reference emulator (Rev 1) like Eternal Punishment. Since v0.3.2, Innocent Sin has the same gameplay options as Eternal Punishment (text speed, encounter rate, skipping story movies with Start, and battle speed up to x3, limited by PC speed), set in the settings, with F1-F4 and on the launcher's Innocent Sin page. Its 16:9 widescreen is also fixed: the dungeon compass is centred in its ring, and battle dialogue boxes and portraits on later pages no longer stretch across the full width. Since v0.3.7, the 16:9 battle fixes: characters no longer jump during Persona summons, the battle menu cursor stays on its menu, and the help line and prompts are no longer stretched.</p>
                 </li>
                 <li><span class="chip works">Works</span>
