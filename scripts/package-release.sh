@@ -15,8 +15,8 @@ mkdir -p "$stage/docs" "$stage/licenses"
 install -m 755 "$launcher" "$stage/PersonaRM"
 install -m 755 "$bin/personarm_sdl" "$bin/personarm_native" "$bin/personarm_ctr" "$stage/"
 # The 3DS game recipe: personarm_ctr prepare builds it on the player's PC (docs/CTR_ROADMAP.md). Source only.
-mkdir -p "$stage/games/smt4/src"
-for f in Cargo.toml Cargo.lock build.rs src/main.rs; do install -m 644 "games/smt4/$f" "$stage/games/smt4/$f"; done
+mkdir -p "$stage/games/smt4/src" "$stage/games/smt4/overrides"
+for f in Cargo.toml Cargo.lock build.rs src/main.rs overrides/multipliers.c overrides/recruit.c overrides/widescreen.c; do install -m 644 "games/smt4/$f" "$stage/games/smt4/$f"; done
 # libSDL3.so.0 is the soname personarm_sdl asks for (-L: the real file, not the symlink).
 install -m 644 -T "$(readlink -f "$bin/libSDL3.so.0")" "$stage/libSDL3.so.0"
 install -m 644 "$bin/libtcc.so" "$stage/"

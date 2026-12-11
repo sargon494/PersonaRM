@@ -5,6 +5,8 @@
 // checks the tools (git, Rust's GNU toolchain on Windows, a 64-bit gcc) and the free space, builds 3dsrecomp
 // at the commit pinned in games/smt4/Cargo.toml, recompiles the game's code with it and builds the game
 // crate (games/smt4) against Zakuro. Everything goes under <dir>; finished steps are skipped on a re-run.
+// The enhancements (games/smt4/overrides, kCodePatches) are compiled in always and stay off until the
+// launcher turns them on with a cheat (docs/CTR_ROADMAP.md, step 3).
 //
 // Output lines a UI can parse, one per line on stdout:
 //   step <n>/<m> <what>              a step starts
@@ -40,6 +42,22 @@ bool ParseCompiled(const std::string& line, int* done, int* total);
 
 /// Whether `path` is `dir` or inside it (lexically, after making both absolute and normal).
 bool IsInside(const std::filesystem::path& path, const std::filesystem::path& dir);
+
+/// A change to the recompiled C at an instruction that is not a function entry, which an override cannot
+/// reach: it routes a value through a hook of games/smt4/overrides. Anchored on the "/* ADDRESS OPCODE */"
+/// comment 3dsrecomp writes before each instruction; `old_text` must be there exactly once before the next one.
+struct CodePatch {
+    const char* what;
+    const char* anchor;
+    const char* old_text;
+    const char* new_text;
+};
+constexpr int kCodePatchCount = 5;
+extern const CodePatch kCodePatches[kCodePatchCount];
+
+/// Applies one patch to a generated file's text and declares the hooks before its first function. False with
+/// a message when the anchor or the code after it is not as expected (another recompiler version).
+bool ApplyCodePatch(std::string* text, const CodePatch& p, std::string* err);
 
 struct PrepareOptions {
     std::string image;

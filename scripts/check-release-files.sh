@@ -16,6 +16,9 @@ docs/SETTINGS.md
 games/smt4/Cargo.lock
 games/smt4/Cargo.toml
 games/smt4/build.rs
+games/smt4/overrides/multipliers.c
+games/smt4/overrides/recruit.c
+games/smt4/overrides/widescreen.c
 games/smt4/src/main.rs
 libSDL3.so.0
 libtcc.so
@@ -31,7 +34,8 @@ case "${1:-}" in
     *) echo "usage: $0 --dir <folder> | --archive <file.tar.gz>" >&2; exit 2 ;;
 esac
 # Named first, so the message says why: a prepared 3DS folder (recompiled code, build output) or a game image.
-bad=$(echo "$files" | grep -E '(^|/)(code|port|target|3dsrecomp)/|\.(3ds|cci|cxi|a|lib|o|c)$|librecomp' || true)
+# The only .c files allowed are the listed hand-written enhancements of games/smt4/overrides.
+bad=$(echo "$files" | grep -E '(^|/)(code|port|target|3dsrecomp)/|\.(3ds|cci|cxi|a|lib|o|c)$|librecomp' | grep -vxF "$expected" || true)
 if [ -n "$bad" ]; then
     echo "recompiled code, build output or game data must never ship:" >&2
     echo "$bad" >&2

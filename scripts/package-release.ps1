@@ -19,8 +19,8 @@ Copy-Item $Launcher "$stage/launcher.exe"
 # personarm.exe (the developer harness) is not shipped: on Windows it is the same file name as PersonaRM.exe.
 foreach ($f in 'personarm_sdl.exe', 'SDL3.dll', 'personarm_native.exe', 'libtcc.dll', 'personarm_ctr.exe') { Copy-Item (Join-Path $BinDir $f) $stage }
 # The 3DS game recipe: personarm_ctr prepare builds it on the player's PC (docs/CTR_ROADMAP.md). Source only.
-New-Item -ItemType Directory -Force "$stage/games/smt4/src" | Out-Null
-foreach ($f in 'Cargo.toml', 'Cargo.lock', 'build.rs', 'src/main.rs') { Copy-Item "games/smt4/$f" "$stage/games/smt4/$f" }
+New-Item -ItemType Directory -Force "$stage/games/smt4/src", "$stage/games/smt4/overrides" | Out-Null
+foreach ($f in 'Cargo.toml', 'Cargo.lock', 'build.rs', 'src/main.rs', 'overrides/multipliers.c', 'overrides/recruit.c', 'overrides/widescreen.c') { Copy-Item "games/smt4/$f" "$stage/games/smt4/$f" }
 foreach ($f in 'TinyCC-LICENSE.txt', 'TinyCC-SOURCE.txt') { Copy-Item (Join-Path $BinDir $f) "$stage/licenses" }
 Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md $stage
 Copy-Item third_party/kenney-input-prompts/License.txt "$stage/licenses/Kenney-Input-Prompts-License.txt"  # glyphs: embedded in personarm_sdl

@@ -344,12 +344,36 @@ static void TestPrepare() {
 #endif
 }
 
+// The enhancements' patches on a synthetic piece of generated code: only the instruction after the anchor
+// changes, the hooks are declared once before the first function, and code that moved is refused.
+static void TestCodePatches() {
+    const std::string generated =
+        "#include \"recomp.h\"\n\nvoid f_0018CF00(Context *ctx) {\n/* 0018CF84 E0817000 */\n    uint32_t m = reg0_;\n"
+        "    reg7_ = reg1_ + m;\n/* 0018CF88 E5847000 */\n    uint32_t m = reg0_;\n}\n"
+        "void f_0018D100(Context *ctx) {\n/* 0018D190 E5900000 */\n    uint32_t v = mem_read32(ctx, oa);\n}\n";
+    std::string text = generated, err;
+    CHECK(ApplyCodePatch(&text, kCodePatches[0], &err));
+    CHECK(ApplyCodePatch(&text, kCodePatches[1], &err));
+    CHECK(text.find("/* 0018CF84 E0817000 */\n    uint32_t m = smt4_boost_exp(ctx, reg0_);") != std::string::npos);
+    CHECK(text.find("/* 0018CF88 E5847000 */\n    uint32_t m = reg0_;") != std::string::npos);
+    CHECK(text.find("smt4_boost_demon_exp(ctx, oa);") != std::string::npos);
+    const size_t decl = text.find("extern uint32_t smt4_talk_debug");
+    CHECK(decl != std::string::npos && decl < text.find("void f_") && text.find("extern uint32_t smt4_talk_debug", decl + 1) == std::string::npos);
+    std::string moved = generated;
+    moved.replace(moved.find("reg0_;\n    reg7_"), 5, "reg2_");
+    CHECK(!ApplyCodePatch(&moved, kCodePatches[0], &err) && err.find("not the expected one") != std::string::npos);
+    std::string none = generated;
+    CHECK(!ApplyCodePatch(&none, kCodePatches[4], &err) && err.find("is not in the code") != std::string::npos);
+    for (const CodePatch& p : kCodePatches) CHECK(std::string(p.new_text).find("smt4_") != std::string::npos);
+}
+
 int main() {
     TestSha256();
     TestCompression();
     TestImage();
     TestBadImages();
     TestPrepare();
+    TestCodePatches();
     std::cout << "ctr tests passed (" << g_checks << " checks)\n";
     return 0;
 }
