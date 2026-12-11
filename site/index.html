@@ -4,9 +4,9 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PersonaRM — Native runtime for Persona 2: Eternal Punishment</title>
+    <title>PersonaRM — Native runtime for Persona 2: Eternal Punishment and Innocent Sin</title>
     <meta name="description"
-        content="PersonaRM is an open-source native PC runtime and launcher for Persona 2: Eternal Punishment. Bring your own copy." />
+        content="PersonaRM is an open-source native PC runtime and launcher for Persona 2: Eternal Punishment and Innocent Sin. Bring your own copy." />
     <meta name="theme-color" content="#07070b" />
     <link rel="icon" href="assets/logo-96.png" />
     <link rel="canonical" href="https://sargon494.github.io/PersonaRM/" />
@@ -14,13 +14,13 @@
     <meta property="og:url" content="https://sargon494.github.io/PersonaRM/" />
     <meta property="og:title" content="PersonaRM" />
     <meta property="og:description"
-        content="Native PC runtime for Persona 2: Eternal Punishment. Bring your own copy." />
-    <meta property="og:image" content="https://sargon494.github.io/PersonaRM/assets/logo.png" />
+        content="Native PC runtime for Persona 2: Eternal Punishment and Innocent Sin. Bring your own copy." />
+    <meta property="og:image" content="https://sargon494.github.io/PersonaRM/assets/logo-480.png" />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="PersonaRM" />
     <meta name="twitter:description"
-        content="Native PC runtime for Persona 2: Eternal Punishment. Bring your own copy." />
-    <meta name="twitter:image" content="https://sargon494.github.io/PersonaRM/assets/logo.png" />
+        content="Native PC runtime for Persona 2: Eternal Punishment and Innocent Sin. Bring your own copy." />
+    <meta name="twitter:image" content="https://sargon494.github.io/PersonaRM/assets/logo-480.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -63,12 +63,11 @@
         <section class="hero" id="top">
             <div class="smoke" aria-hidden="true"></div>
             <div class="hero-inner">
-                <img class="hero-logo" src="assets/logo-480.png" alt="PersonaRM logo" width="480" height="480" />
-                <p class="eyebrow">Native PC runtime · Persona 2: Eternal Punishment</p>
+                <img class="hero-logo" fetchpriority="high" src="assets/logo-480.png" alt="PersonaRM logo" width="480" height="480" />
                 <h1><span class="l1">Run the game natively.</span> <span class="l2">Bring your own copy.</span></h1>
                 <p class="lead">
-                    An open-source launcher and runtime for Persona 2: Eternal Punishment and Persona 2: Innocent Sin, on PC. Very experimental:
-                    the intro, story scenes, free movement and the first battles already run.
+                    An open-source launcher and runtime for Persona 2: Eternal Punishment and Persona 2: Innocent Sin, on PC. Still experimental:
+                    both games boot with native code, and every area and event battle has been checked; neither has been played start to finish yet.
                 </p>
                 <div class="actions">
                     <div class="dl">
@@ -297,7 +296,7 @@ personarm_sdl "/path/to/disc1.cue" --recomp --memcard1 "/path/to/card1.mcd"</cod
 
     <footer class="footer">
         <div class="footer-inner">
-            <img src="assets/logo-192.png" alt="" width="64" height="64" />
+            <img src="assets/logo-192.png" alt="" width="64" height="64" loading="lazy" />
             <p class="legal">
                 PersonaRM is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by
                 Atlus, Sega, or Sony Interactive Entertainment. It distributes no game discs, binaries, ROMs, or assets.

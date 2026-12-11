@@ -4,9 +4,9 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PersonaRM — 「ペルソナ2 罰」向けネイティブランタイム</title>
+    <title>PersonaRM — 「ペルソナ2 罰」「ペルソナ2 罪」向けネイティブランタイム</title>
     <meta name="description"
-        content="PersonaRM は「ペルソナ2 罰」(Persona 2: Eternal Punishment)向けのオープンソースのネイティブ PC ランタイム兼ランチャーです。ゲームはご自身のコピーをご用意ください。" />
+        content="PersonaRM は「ペルソナ2 罰」(Persona 2: Eternal Punishment)と「ペルソナ2 罪」(Persona 2: Innocent Sin)向けのオープンソースのネイティブ PC ランタイム兼ランチャーです。ゲームはご自身のコピーをご用意ください。" />
     <meta name="theme-color" content="#07070b" />
     <link rel="icon" href="../assets/logo-96.png" />
     <link rel="canonical" href="https://sargon494.github.io/PersonaRM/ja/" />
@@ -15,13 +15,13 @@
     <meta property="og:locale" content="ja_JP" />
     <meta property="og:title" content="PersonaRM" />
     <meta property="og:description"
-        content="「ペルソナ2 罰」向けネイティブ PC ランタイム。ゲームはご自身のコピーをご用意ください。" />
-    <meta property="og:image" content="https://sargon494.github.io/PersonaRM/assets/logo.png" />
+        content="「ペルソナ2 罰」「ペルソナ2 罪」向けネイティブ PC ランタイム。ゲームはご自身のコピーをご用意ください。" />
+    <meta property="og:image" content="https://sargon494.github.io/PersonaRM/assets/logo-480.png" />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="PersonaRM" />
     <meta name="twitter:description"
-        content="「ペルソナ2 罰」向けネイティブ PC ランタイム。ゲームはご自身のコピーをご用意ください。" />
-    <meta name="twitter:image" content="https://sargon494.github.io/PersonaRM/assets/logo.png" />
+        content="「ペルソナ2 罰」「ペルソナ2 罪」向けネイティブ PC ランタイム。ゲームはご自身のコピーをご用意ください。" />
+    <meta name="twitter:image" content="https://sargon494.github.io/PersonaRM/assets/logo-480.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -67,12 +67,11 @@
         <section class="hero" id="top">
             <div class="smoke" aria-hidden="true"></div>
             <div class="hero-inner">
-                <img class="hero-logo" src="../assets/logo-480.png" alt="PersonaRM のロゴ" width="480" height="480" />
-                <p class="eyebrow">ネイティブ PC ランタイム · ペルソナ2 罰</p>
+                <img class="hero-logo" fetchpriority="high" src="../assets/logo-480.png" alt="PersonaRM のロゴ" width="480" height="480" />
                 <h1><span class="l1">ゲームをネイティブで動かす。</span> <span class="l2">コピーはご自身で。</span></h1>
                 <p class="lead">
-                    「ペルソナ2 罰」を PC で動かすオープンソースのランチャー兼ランタイムです。「ペルソナ2 罪」にも対応しています。非常に実験的ですが、
-                    イントロ、ストーリーシーン、自由移動、最初の戦闘はすでに動作します。
+                    「ペルソナ2 罰」と「ペルソナ2 罪」を PC で動かすオープンソースのランチャー兼ランタイムです。まだ実験的ですが、
+                    両作品ともネイティブコードで起動し、全エリアとイベント戦闘を確認済みです。最初から最後までの通しプレイはまだです。
                 </p>
                 <div class="actions">
                     <div class="dl">
@@ -287,7 +286,7 @@ personarm_sdl "/path/to/disc1.cue" --recomp --memcard1 "/path/to/card1.mcd"</cod
 
     <footer class="footer">
         <div class="footer-inner">
-            <img src="../assets/logo-192.png" alt="" width="64" height="64" />
+            <img src="../assets/logo-192.png" alt="" width="64" height="64" loading="lazy" />
             <p class="legal">
                 PersonaRM は独立した非公式のプロジェクトです。Atlus、Sega、Sony Interactive Entertainmentとは提携・承認・後援の関係にありません。
                 ゲームのディスク、バイナリ、ROM、アセットは一切配布しません。
