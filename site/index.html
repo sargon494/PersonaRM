@@ -4,9 +4,9 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PersonaRM — Native runtime for Persona 2: Eternal Punishment and Innocent Sin</title>
+    <title>PersonaRM — Native runtime for Persona 2 and Shin Megami Tensei IV</title>
     <meta name="description"
-        content="PersonaRM is an open-source native PC runtime and launcher for Persona 2: Eternal Punishment and Innocent Sin. Bring your own copy." />
+        content="PersonaRM is an open-source native PC runtime and launcher for Persona 2: Eternal Punishment and Innocent Sin, and Shin Megami Tensei IV (in progress). Bring your own copy." />
     <meta name="theme-color" content="#07070b" />
     <link rel="icon" href="assets/logo-96.png" />
     <link rel="canonical" href="https://sargon494.github.io/PersonaRM/" />
@@ -14,12 +14,12 @@
     <meta property="og:url" content="https://sargon494.github.io/PersonaRM/" />
     <meta property="og:title" content="PersonaRM" />
     <meta property="og:description"
-        content="Native PC runtime for Persona 2: Eternal Punishment and Innocent Sin. Bring your own copy." />
+        content="Native PC runtime for Persona 2 and Shin Megami Tensei IV (in progress). Bring your own copy." />
     <meta property="og:image" content="https://sargon494.github.io/PersonaRM/assets/logo-480.png" />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="PersonaRM" />
     <meta name="twitter:description"
-        content="Native PC runtime for Persona 2: Eternal Punishment and Innocent Sin. Bring your own copy." />
+        content="Native PC runtime for Persona 2 and Shin Megami Tensei IV (in progress). Bring your own copy." />
     <meta name="twitter:image" content="https://sargon494.github.io/PersonaRM/assets/logo-480.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -66,8 +66,8 @@
                 <img class="hero-logo" fetchpriority="high" src="assets/logo-480.png" alt="PersonaRM logo" width="480" height="480" />
                 <h1><span class="l1">Run the game natively.</span> <span class="l2">Bring your own copy.</span></h1>
                 <p class="lead">
-                    An open-source launcher and runtime for Persona 2: Eternal Punishment and Persona 2: Innocent Sin, on PC. Still experimental:
-                    both games boot with native code, and every area and event battle has been checked; neither has been played start to finish yet.
+                    An open-source launcher and runtime for Persona 2: Eternal Punishment and Persona 2: Innocent Sin, on PC, with Shin Megami Tensei IV in progress. Still experimental:
+                    both Persona 2 games boot with native code, and every area and event battle has been checked; neither has been played start to finish yet.
                 </p>
                 <div class="actions">
                     <div class="dl">
@@ -103,7 +103,7 @@
                 <article class="card reveal">
                     <h3>The launcher is the product</h3>
                     <p>A game library with auto-update. Later, PersonaRM plans to bring more Atlus games from other
-                        consoles into the same launcher. Future games (planned, nothing playable yet): Digital Devil Saga 1 &amp; 2 (PlayStation 2) and Shin Megami Tensei IV and Shin Megami Tensei IV: Apocalypse (Nintendo 3DS). No dates promised.</p>
+                        consoles into the same launcher. Future games (planned, nothing playable yet): Digital Devil Saga 1 &amp; 2 (PlayStation 2). Shin Megami Tensei IV is already in progress (see Status). No dates promised.</p>
                 </article>
             </div>
         </section>
@@ -130,6 +130,9 @@
                 <li><span class="chip progress">In progress</span>
                     <p><strong>Battles</strong> The first battles play. More of the story is still to be played and
                         checked.</p>
+                </li>
+                <li><span class="chip progress">In progress</span>
+                    <p><strong>Shin Megami Tensei IV</strong> (Nintendo 3DS, USA). Not in any release yet. Done: reading your own decrypted cartridge image, and preparing the game on your PC (about 13-14 minutes the first time). The launcher lists the game and starts it. Next: our own settings and enhancements.</p>
                 </li>
                 <li><span class="chip works">Works</span>
                     <p><strong>Eternal Punishment</strong> This phase is complete. Automated checks visit every field area (0-323) on the JP and US discs in 4:3, 16:9 and GPU 4x at 120 Hz, and all 63 event battles plus the main menus, comparing native code with the interpreter and the GPU with the software renderer. Fixed from those checks: a one-frame floor flash in battles at 120 Hz, and a still object jumping at 120 Hz. Player reports are still welcome.</p>

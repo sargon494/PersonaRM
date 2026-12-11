@@ -4,9 +4,9 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PersonaRM — 「ペルソナ2 罰」「ペルソナ2 罪」向けネイティブランタイム</title>
+    <title>PersonaRM — 「ペルソナ2」「真・女神転生IV」向けネイティブランタイム</title>
     <meta name="description"
-        content="PersonaRM は「ペルソナ2 罰」(Persona 2: Eternal Punishment)と「ペルソナ2 罪」(Persona 2: Innocent Sin)向けのオープンソースのネイティブ PC ランタイム兼ランチャーです。ゲームはご自身のコピーをご用意ください。" />
+        content="PersonaRM は「ペルソナ2 罰」(Persona 2: Eternal Punishment)と「ペルソナ2 罪」(Persona 2: Innocent Sin)向けのオープンソースのネイティブ PC ランタイム兼ランチャーです。「真・女神転生IV」も開発中です。ゲームはご自身のコピーをご用意ください。" />
     <meta name="theme-color" content="#07070b" />
     <link rel="icon" href="../assets/logo-96.png" />
     <link rel="canonical" href="https://sargon494.github.io/PersonaRM/ja/" />
@@ -15,12 +15,12 @@
     <meta property="og:locale" content="ja_JP" />
     <meta property="og:title" content="PersonaRM" />
     <meta property="og:description"
-        content="「ペルソナ2 罰」「ペルソナ2 罪」向けネイティブ PC ランタイム。ゲームはご自身のコピーをご用意ください。" />
+        content="「ペルソナ2」「真・女神転生IV」(開発中)向けネイティブ PC ランタイム。ゲームはご自身のコピーをご用意ください。" />
     <meta property="og:image" content="https://sargon494.github.io/PersonaRM/assets/logo-480.png" />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="PersonaRM" />
     <meta name="twitter:description"
-        content="「ペルソナ2 罰」「ペルソナ2 罪」向けネイティブ PC ランタイム。ゲームはご自身のコピーをご用意ください。" />
+        content="「ペルソナ2」「真・女神転生IV」(開発中)向けネイティブ PC ランタイム。ゲームはご自身のコピーをご用意ください。" />
     <meta name="twitter:image" content="https://sargon494.github.io/PersonaRM/assets/logo-480.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -70,7 +70,7 @@
                 <img class="hero-logo" fetchpriority="high" src="../assets/logo-480.png" alt="PersonaRM のロゴ" width="480" height="480" />
                 <h1><span class="l1">ゲームをネイティブで動かす。</span> <span class="l2">コピーはご自身で。</span></h1>
                 <p class="lead">
-                    「ペルソナ2 罰」と「ペルソナ2 罪」を PC で動かすオープンソースのランチャー兼ランタイムです。まだ実験的ですが、
+                    「ペルソナ2 罰」と「ペルソナ2 罪」を PC で動かすオープンソースのランチャー兼ランタイムです。「真・女神転生IV」は開発中です。まだ実験的ですが、
                     両作品ともネイティブコードで起動し、全エリアとイベント戦闘を確認済みです。最初から最後までの通しプレイはまだです。
                 </p>
                 <div class="actions">
@@ -104,7 +104,7 @@
                 </article>
                 <article class="card reveal">
                     <h3>ランチャーが製品です</h3>
-                    <p>自動更新付きのゲームライブラリです。今後、PersonaRM は他のゲーム機の Atlus 作品を同じランチャーに加えることを計画しています。今後の候補(計画段階、時期未定、まだ遊べるものはありません):デジタル・デビル・サーガ アバタール・チューナー 1・2(PlayStation 2)、真・女神転生IV と 真・女神転生IV FINAL(Nintendo 3DS)。時期は約束していません。</p>
+                    <p>自動更新付きのゲームライブラリです。今後、PersonaRM は他のゲーム機の Atlus 作品を同じランチャーに加えることを計画しています。今後の候補(計画段階、時期未定、まだ遊べるものはありません):デジタル・デビル・サーガ アバタール・チューナー 1・2(PlayStation 2)。「真・女神転生IV」は開発中です(ステータスをご覧ください)。時期は約束していません。</p>
                 </article>
             </div>
         </section>
@@ -130,6 +130,9 @@
                 </li>
                 <li><span class="chip progress">開発中</span>
                     <p><strong>戦闘</strong> 最初の戦闘は遊べます。ストーリーの残りはこれからプレイして確認します。</p>
+                </li>
+                <li><span class="chip progress">開発中</span>
+                    <p><strong>真・女神転生IV</strong>(Nintendo 3DS、米国版)。まだどのリリースにも含まれていません。完了: ご自身で用意した復号済みカートリッジイメージの読み込みと、PC 上でのゲームの準備(初回は約 13〜14 分)。ランチャーにゲームが表示され、起動できます。次: 独自の設定と機能強化。</p>
                 </li>
                 <li><span class="chip works">動作</span>
                     <p><strong>ペルソナ2 罰</strong> このフェーズは完了しました。自動チェックでは、日本版と米国版のディスクのすべてのフィールドエリア(0〜323)を 4:3、16:9、GPU 4x・120 Hz で訪れ、全 63 のイベント戦闘とメインメニューを確認しました。ネイティブコードはインタプリタと、GPU はソフトウェアレンダラーと比較しています。チェックから修正した点は、120 Hz の戦闘で床が 1 フレームだけ光る問題と、120 Hz で静止しているオブジェクトが跳ねる問題です。プレイヤーからの報告も引き続き歓迎します。</p>
