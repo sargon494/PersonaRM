@@ -22,7 +22,7 @@
 
 PersonaRM runs *Persona 2: Eternal Punishment* and *Persona 2: Innocent Sin* (Japan) natively on Windows and Linux, without an external emulator. It rebuilds the PlayStation 1 hardware the game depends on (MIPS R3000A CPU, GTE, GPU, MDEC, SPU, CD-ROM) and wraps it in a launcher that manages your disc images, controls, and display options.
 
-> **Not fully playable yet.** PersonaRM is a research-driven work in progress, and the first public builds are on [GitHub Releases](https://github.com/sargon494/PersonaRM/releases) (v0.3.7 is the latest). Both games boot with native code, and automated checks visit every area and event battle; neither has been played start to finish yet, so expect bugs and report them with F5. An optional SDL3 window shows it live, with music and sound effects from the emulated SPU. See [Status](#status) for what exists today.
+> **Not fully playable yet.** PersonaRM is a research-driven work in progress, and the first public builds are on [GitHub Releases](https://github.com/sargon494/PersonaRM/releases) (v0.3.7 is the latest). Both games boot with native code, and automated checks visit every area and event battle; neither has been played start to finish yet, so expect bugs and report them on [GitHub Issues](https://github.com/sargon494/PersonaRM/issues). An optional SDL3 window shows it live, with music and sound effects from the emulated SPU. See [Status](#status) for what exists today.
 >
 > **Current phase: Shin Megami Tensei IV (Nintendo 3DS), in progress and not in any release yet.** Both Persona 2 games are complete (Eternal Punishment in v0.3.0, Innocent Sin in v0.3.7). For Shin Megami Tensei IV, the launcher lists the game and starts it from the player's own decrypted image, after a one-time preparation on the PC (about 13-14 minutes the first time), with screen settings and optional enhancements (widescreen, EXP and Macca multipliers, easy recruit). Next: SMT IV Japan and SMT IV: Apocalypse. Details: [docs/CTR_ROADMAP.md](docs/CTR_ROADMAP.md).
 PersonaRM follows a strict **Bring Your Own Copy (BYOC)** model:
@@ -61,7 +61,7 @@ A JIT is not planned: the PS1 workload does not call for one.
 
 ### Games
 
-- ✅ **Persona 2: Eternal Punishment** (JP primary, US supported). Phase complete in v0.3.0; fixes now come from player reports (F5).
+- ✅ **Persona 2: Eternal Punishment** (JP primary, US supported). Phase complete in v0.3.0; fixes now come from player reports on GitHub Issues.
 - ✅ **Persona 2: Innocent Sin** (Japan, Rev 1 and a fan-translated image). Boots, changes maps, fights all event battles and saves; gameplay options and 16:9 since v0.3.2. Done in v0.3.7: its first dungeon (Seven Sisters High) and its boss (Hanya) played through to the open city map with no crash, and a full 16:9 sweep (397 areas, 60 event battles, 40 dungeons, random battles and 20 movies) with no crash or hang. Known issues still open: possible jitter of fast particles at 120 Hz in a few dungeons, small translucent pieces in a few battles, and text columns with the GPU renderer at 4x in 16:9. 16:9 is still experimental; 4:3 is recommended.
 
 ### Next, in order
