@@ -202,3 +202,8 @@ FILEPOS.DAT
 *.lock
 *.lock~
 graphify-out/
+
+# 3DS game crate (games/, docs/CTR_ROADMAP.md): its Cargo.lock pins the runtime; anything a local cargo run leaves
+!games/*/Cargo.lock
+games/*/target/
+games/*/code/

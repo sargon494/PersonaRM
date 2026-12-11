@@ -38,8 +38,10 @@ By analogy with the Persona 2 side: `src/ctr` is what `src/loader/disc_reader` i
 game asks `gsp::Gpu` for a frame, `fs:USER` for a file) rather than of the bare hardware. Generated code
 and extracted game data stay on the player's PC, as with Persona 2.
 
-Not checked yet (guesses until step 1): how 3dsrecomp and Zakuro are built and driven, what they need as
-input, and how far they run SMT IV today.
+How they are driven (step 1): `3dsrecomp port <image> <dir>` reads the image itself, writes the game's code as C
+(about 194 MiB for SMT IV) and compiles it with gcc into `librecomp.a`; a small Rust crate (`games/smt4`) links
+that archive with Zakuro and is the game program. Zakuro reads the RomFS from the image at run time, so the image
+stays the program's first argument.
 
 ## What the game asks for (measured with step 0)
 
@@ -82,14 +84,49 @@ are read on demand (2 GiB files). The launcher will use it to identify and check
 Done when: `info` works on the four images with every hash ok, `extract --code` gives a `.code` that matches
 the code set, unit tests cover every parser path with synthetic images. **Done.**
 
-### Step 1: build pipeline
+### Step 1: build pipeline (done)
 
-Fetch 3dsrecomp and Zakuro at pinned commits (like `cmake/TinyCC.cmake` does for TinyCC), recompile the
-player's own copy on their PC, write the results to a data folder outside the repository (on the owner's
-machine, under `D:\PersonaRM-scratch`), and build the game program. SMT IV USA first.
+One command turns the player's image into the game program:
+
+    personarm_ctr prepare <image> --out <dir> [--low-priority]
+
+Where things are:
+
+- `games/smt4/`: the game crate (adapted from smt4-recomp, MIT): `src/main.rs` hands the recompiled code to Zakuro,
+  `build.rs` links `librecomp.a` from the folder prepare names, `Cargo.lock` pins Zakuro and every other crate.
+  **The pins are all in `games/smt4/Cargo.toml`**: Zakuro's commit as the dependency's `rev`, 3dsrecomp's under
+  `[package.metadata.personarm]`. `games/` (not `src/ctr/`) because it is a Rust program per game, built on the
+  player's PC, not part of the C++ build; Apocalypse and Japan get their own folder next to it.
+- `src/ctr/prepare.*`: the steps, called by `personarm_ctr prepare`.
+- No overrides: the game runs without them. smt4-recomp's overrides (multipliers, easy recruit, widescreen) and its
+  alignment overlay and cheats are enhancements, for step 3.
+
+What prepare does, five steps, each skipped on a re-run when its inputs did not change (a key per step in
+`<dir>/*.done`; the keys chain, so a new pin or another image redoes what depends on it):
+
+1. checks the image with step 0: title `00040000000E5C00`, decrypted, exheader, ExeFS and `.code` hashes;
+2. checks git, Rust (on Windows its GNU toolchain, `stable-x86_64-pc-windows-gnu`, used through `RUSTUP_TOOLCHAIN`
+   without changing the default), a 64-bit gcc (on PATH, else winget's WinLibs or MSYS2) and at least 8 GB free;
+3. clones 3dsrecomp into `<dir>/3dsrecomp` at the pinned commit and builds it;
+4. `3dsrecomp port`: recompiles the game's code into `<dir>/port/code/librecomp.a`;
+5. copies `games/smt4` to `<dir>/game` and builds it: `<dir>/target/release/smt4(.exe)`.
+
+Everything is under `<dir>`; it refuses a `<dir>` inside the image's folder or inside the PersonaRM folder. Output
+for a UI, one line each: `step n/5 <what>`, `skip n/5 <what>`, `progress n/5 <p>% total <p>%`, `done <program>`;
+the tools' own lines are indented by two spaces; errors are `error: <message>` on stderr with exit code 1 (wrong
+game, encrypted image, missing Rust GNU toolchain or gcc, not enough space, a full disk during the build).
+
+Run the game: `smt4 <image> --mute --data <save folder>`; `--headless <frames>` runs without a window and prints a
+report; Zakuro's `--help` lists the rest.
+
+Measured on the owner's PC (USA image, `--low-priority`): first preparation 12 min 40 s (3dsrecomp 7 s, recompiling 8 min 23 s, the program 4 min); a re-run skips every step
+in 0.1 s. `--headless 3600 --mute`: 3600 frames in 4.85 s, 0.07% interpreted. Output folder: 1.8 GB.
+
+Not done here: the launcher (step 2); a release does not carry `games/` yet (prepare looks for `games/smt4` above
+where `personarm_ctr` is, which is the repository); Linux is untested.
 
 Done when: one command takes the USA image and produces a program that starts the game's entry point under
-Zakuro, with nothing derived from the game in the repository or the release.
+Zakuro, with nothing derived from the game in the repository or the release. **Done.**
 
 ### Step 2: launcher integration
 
@@ -116,7 +153,9 @@ Done when: each reaches the title screen from the launcher.
 
 - **3dbrew.org**: the hardware and file format documentation (NCSD, NCCH, Extended Header, ExeFS, RomFS,
   kernel capabilities). Step 0 follows it.
-- **3dsrecomp** and **Zakuro** (fearkov): see Architecture. This step uses no code from either.
+- **3dsrecomp** and **Zakuro** (fearkov): see Architecture. Fetched and built on the player's PC, never vendored.
+- **smt4-recomp** (Invictus-potens, MIT): the same pipeline for SMT IV; `games/smt4` and the steps of
+  `src/ctr/prepare.cpp` are adapted from it (notice in `THIRD_PARTY_NOTICES.md`).
 - **Azahar** and **Panda3DS** (both GPL-3.0): 3DS emulators, compatible with our licence; may be used as
   references and, with attribution, as a source of code.
 - MHForever (GPL-3.0-or-later) is another project with its own 3DS runtime; we do not use it.

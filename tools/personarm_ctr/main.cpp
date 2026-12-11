@@ -2,6 +2,7 @@
 //   personarm_ctr info <image> [--json]
 //   personarm_ctr extract <image> <outdir> [--code] [--romfs]
 //   personarm_ctr ls <image> [path]
+//   personarm_ctr prepare <image> --out <dir> [--low-priority]   (step 1: builds the game program, src/ctr/prepare.h)
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
 #include <cstdio>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "ctr/cartridge.h"
+#include "ctr/prepare.h"
 
 using namespace personarm::ctr;
 namespace fs = std::filesystem;
@@ -141,10 +143,23 @@ int main(int argc, char** argv) {
     if (argc < 3) {
         std::cerr << "usage: personarm_ctr info <image> [--json]\n"
                      "       personarm_ctr extract <image> <outdir> [--code] [--romfs]\n"
-                     "       personarm_ctr ls <image> [path]\n";
+                     "       personarm_ctr ls <image> [path]\n"
+                     "       personarm_ctr prepare <image> --out <dir> [--low-priority]\n";
         return 2;
     }
     const std::string cmd = argv[1];
+    if (cmd == "prepare") {
+        PrepareOptions o;
+        o.image = argv[2];
+        o.self = argv[0];
+        for (int i = 3; i < argc; ++i) {
+            if (!std::strcmp(argv[i], "--out") && i + 1 < argc) o.out = argv[++i];
+            else if (!std::strcmp(argv[i], "--low-priority")) o.low_priority = true;
+            else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
+        }
+        if (o.out.empty()) { std::cerr << "prepare needs --out <dir>\n"; return 2; }
+        return Prepare(o);
+    }
     bool json = false, code = false, romfs = false;
     std::vector<std::string> args;
     for (int i = 3; i < argc; ++i) {
