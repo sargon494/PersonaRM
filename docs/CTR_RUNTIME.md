@@ -1,0 +1,313 @@
+# Our own 3DS runtime (design)
+
+Decided by the owner: PersonaRM keeps **3dsrecomp** (the game's ARM11 code to C) and replaces **Zakuro** (the Rust
+runtime: kernel, services, GPU, audio) with a C++ runtime of its own in `src/ctr/`; and the first **PLAY** must not
+cost a 13-minute wait. This page is the feasibility study behind that, measured on the owner's PC, and the plan.
+Step 4 of docs/CTR_ROADMAP.md.
+
+## In short
+
+- The generated C talks to its runtime through one header, `recomp.h` (ABI version 4): a register context, two page
+  tables, eight callbacks, four exit reasons and a few exported tables. Nothing in it is Rust or Zakuro; a C++ host can
+  run it as it is.
+- **TinyCC compiles all of SMT IV's generated C (194 MiB, 6.7 million lines, 12,129 functions) in 5.5 s in one
+  process (314 MB peak), 2.2 s on all cores**, against 464-520 s for today's gcc -O2. It needs one tiny shim
+  (`__builtin_bswap32`, `__builtin_clz`), nothing else.
+- **`3dsrecomp build` with TinyCC as its compiler goes from the image to a working DLL in 9.6 s** (6.9 s writing the
+  C, 2.2 s compiling, 0.5 s linking). Zakuro runs that DLL to the same frames as today's build.
+- TinyCC's code is about 2.5x slower than gcc -O2's (title screen, 3600 frames in 6.5 s instead of 2.6 s), still
+  9x faster than the console; 1.8x slower with a TinyCC-friendly `recomp.h`. The interpreter alone runs it 4x faster
+  than the console.
+- `3dsrecomp.exe` is 1.5 MB stripped, imports only Windows' own DLLs, and is MIT: our release can ship it. Players then
+  need no git, Rust or gcc.
+- **First PLAY target: about 10-15 s** (as Persona 2), every later PLAY instant. No interpreter phase is needed to get
+  there; the interpreter is still needed for the code 3dsrecomp could not see.
+- To the title screen SMT IV opens **11 services, uses 20 svcs and 47 service commands**: the first milestone of our
+  runtime is much smaller than the 30 services of the exheader suggest.
+
+## What was measured
+
+All on the owner's PC: Intel Core i5-12400F (6 cores, 12 threads), 32 GB RAM, Windows 11, NVMe. Image: SMT IV USA.
+Generated C: the output of the last preparation (3dsrecomp `c3f21f9`, no overrides), read-only, under
+`D:\PersonaRM-scratch\ctr\`; nothing of it is in the repository. Compilers: gcc 16.2.0 (WinLibs, UCRT) and TinyCC
+`0.9.28rc` at our pinned commit `205f264` (`cmake/TinyCC.cmake`), built as `tcc.exe` from the same source. Compile
+timings with `scripts/ctr-compile-bench.ps1` (below-normal priority, biggest file first); speed with Zakuro
+(`d49a868`, built from its pinned source) loading each DLL with `--recompiled`.
+
+### The generated code
+
+| | |
+|---|---|
+| files | 170 `codeNNN.c` (0.5-2.1 MB each) + `entries.c` (6.2 MB of tables) + `functions.h` + `recomp.h` |
+| size | 203,809,449 bytes (194 MiB), 6,690,462 lines |
+| functions | 12,129 (`f_XXXXXXXX` ARM, `t_XXXXXXXX` Thumb); 114,697 entry points (every block start and return point) |
+| modules (CRO) | none: SMT IV loads no CRO, all of its code is in the executable |
+| left to the interpreter at build time | 203 `INTERPRET(...)` sites, nearly all data that code discovery decoded as instructions (ASCII strings, `0xFFFFFFFF`) |
+| GCC extensions | `__builtin_expect` (`LIKELY`), `__builtin_bswap32` (612 uses), `__builtin_clz` (13), `__attribute__((always_inline, noinline, cold, visibility))`; no statement expressions, computed goto, `__int128`, `typeof` or inline assembly |
+
+### Compile time and memory
+
+| Compiler | How | Wall time | CPU time (sum of files) | Peak RAM | DLL |
+|---|---|---|---|---|---|
+| TinyCC | one process, every file into a DLL | **5.5 s** | 5.5 s | 314 MB | 149 MB |
+| TinyCC | a process per file, 1 / 6 / 12 at a time, then link | 10.5 / 2.4 / 1.8 s + 0.4 s link | ~9 s | ~25 MB each, 150 MB at 12 | 149 MB |
+| TinyCC | `3dsrecomp build`, its own scheduler (12 jobs) | 2.2 s compile + 0.5 s link | | | 149 MB |
+| gcc -O0 | 11 jobs | 116 s | 1,245 s | 1.13 GB for the slowest file | 251 MB |
+| gcc -O1 | 11 jobs | 217 s | 2,325 s | 0.87 GB | 80 MB |
+| gcc -O2 | 11 jobs | 464 s (`prepare`: 520 s) | 4,964 s | 1.45 GB (1.2 GB with 3dsrecomp's `ggc` options) | 87 MB |
+
+The slowest file with gcc is `code067.c` (2.0 MB): 22 s at -O0, 57 s at -O1, 97-124 s at -O2, so even with
+unlimited cores gcc cannot go under two minutes at -O2 or 20 s at -O0. TinyCC's slowest file takes 0.25 s. Today's
+preparation adds about 4 minutes of Rust (the game crate and Zakuro) after the C.
+
+### TinyCC compatibility
+
+TinyCC compiles every file as it is, no errors. What needs care:
+
+- `__builtin_bswap32` and `__builtin_clz` are not TinyCC built-ins: the calls compile to calls of undefined
+  functions and the link fails. `scripts/ctr-tcc-shim.h`, passed with `-include`, defines them (5 lines). The
+  generated code already guards `clz(0)`.
+- `always_inline` and `__builtin_expect` are accepted and ignored. TinyCC inlines nothing: every guest load and store
+  is a call to `mem_read32_in`, which calls `memcpy` in the C library. A `recomp.h` of our own can do better: the
+  generated files include `"recomp.h"` from their own folder, and the ABI is the struct layout and the exports, not the
+  helpers. Turning the 2/4/8-byte `memcpy` into plain loads and stores (x86-64 and ARM64 allow unaligned ones) took
+  the TinyCC run from 6.5 s to 4.7 s; making the page-table fast path a macro is the next step.
+- 64-bit integer maths, `float`/`double` VFP maths and `sqrt`/`sqrtf`/`fabs` compile and run. TinyCC never fuses a
+  multiply and an add, which is what `-ffp-contract=off` asks of gcc.
+- The DLL exports the tables through `__declspec(dllexport)`, which TinyCC honours.
+- `3dsrecomp` checks its compiler with `--version`, which `tcc.exe` refuses; a two-line wrapper answered it for the
+  measurement. In PersonaRM we compile with libtcc ourselves, so this does not matter (below).
+
+### Speed of the code
+
+`--headless 3600 --mute` (the title screen, 60 s of game time), the same runtime and GPU, only the code differs. Every
+run drew the same 111,097 draws, 5,145 transfers and 6,860 fills. "MIPS" is Zakuro's count of guest instructions per
+second of run.
+
+| Code | 3600 frames in | frames/s | MIPS | vs gcc -O2 |
+|---|---|---|---|---|
+| gcc -O2, linked into the program (today) | 2.59-2.76 s | ~1,350 | 5,850-6,220 | 1 |
+| gcc -O2, DLL | 2.36 s | 1,525 | 6,840 | 0.9 |
+| gcc -O1, DLL | 3.44 s | 1,047 | 4,690 | 1.3 |
+| gcc -O0, DLL | 4.67 s | 771 | 3,450 | 1.8 |
+| TinyCC + our `memcpy` change | 4.66 s | 773 | 3,460 | 1.8 |
+| TinyCC, as generated | 6.46-6.69 s | ~550 | 2,410-2,500 | 2.5 |
+| interpreter only (`--interpreter`) | 15.10 s | 238 | 1,070 | 5.8 |
+
+The console runs 60 frames/s. The title screen is a light scene; battles and the 3D map were not measured. Even so,
+TinyCC's code at 9x the console's speed leaves room, and the GPU, not the CPU, sets the frame time in a normal run.
+
+### 3dsrecomp itself
+
+| | |
+|---|---|
+| `3dsrecomp build <image> <dir>`, TinyCC as `CC` | **9.6 s** in all: 6.9 s reading the image and writing the C, 2.2 s compiling, 0.5 s linking; the folder is 519 MB (C, objects, DLL) |
+| building 3dsrecomp from source | 7 s with a warm cargo cache (docs/CTR_ROADMAP.md); a clone and cold cargo build on a player's PC is minutes |
+| `3dsrecomp.exe` | 11.9 MB with debug info, **1.5 MB stripped**; imports only `KERNEL32`, `ntdll`, the UCRT (`api-ms-win-crt-*`), `bcryptprimitives`, `USERENV`, `WS2_32`: no MinGW or Rust DLL |
+| licence | MIT, declared in its Cargo.toml (docs/CTR_ROADMAP.md): shipping the binary needs its copyright and permission notice next to it, which `THIRD_PARTY_NOTICES.md` already carries |
+
+So the release can carry `3dsrecomp(.exe)` built by our release workflow from the pinned commit (Windows job; Linux
+job for Linux), the way it carries `libtcc`.
+
+For milestone 0 only: Zakuro as a program (`cargo build -p zakuro`, 2 min 55 s) is 142 MB, 20 MB stripped, and also
+needs only Windows' own DLLs.
+
+### What SMT IV asks for, to the title screen
+
+`RUST_LOG=zakuro_core=trace`, 600 frames, summed with `scripts/ctr-trace-summary.sh`:
+
+- **Services opened (11):** `APT:U` (206 times: a handle per call), `fs:USER`, `gsp::Gpu`, `hid:USER`, `dsp::DSP`,
+  `cfg:u`, `ptm:u`, `ndm:u`, `ac:u`, `am:app`, `nim:aoc`. The other 19 of the exheader's 30 are not opened.
+- **svcs (20):** `GetSystemTick` 0x28 (7,587), `ArbitrateAddress` 0x22 (6,723), `SendSyncRequest` 0x32 (4,767),
+  `WaitSynchronizationN` 0x25 (4,345), `ClearEvent` 0x19, `SignalEvent` 0x18, `ReleaseSemaphore` 0x16,
+  `SleepThread` 0x0A, `CloseHandle` 0x23, `ReleaseMutex` 0x14, and once or a few times `ControlMemory` 0x01,
+  `CreateThread` 0x08, `CreateEvent` 0x17, `MapMemoryBlock` 0x1F, `CreateSemaphore` 0x15, `CreateAddressArbiter`
+  0x21, `DuplicateHandle` 0x27, `ConnectToPort` 0x2D, `GetResourceLimit` 0x38, `GetResourceLimitCurrentValues` 0x3A.
+- **Service commands (47 distinct):** mostly `gsp::Gpu` 0x000C (3,672, TriggerCmdReqQueue: a GPU command), `FSFile` Read
+  0x0802 (301), `gsp::Gpu` 0x0008 (217, FlushDataCache), `srv:` 0x0005 (GetServiceHandle), `APT:U` 0x004B (AppletUtility); `dsp::DSP` loads its component and sets up
+  its pipes; `fs:USER` opens the RomFS and the save archive.
+
+### The interpreter fallback today
+
+Zakuro reports 0.07% of guest instructions interpreted over 3600 frames and 0.30% over the first 600 (start-up runs
+more code that discovery missed). These are not the 203 build-time sites (data); they are addresses the generated code
+has no entry for, reached through a function pointer or a return 3dsrecomp did not see: `lookup` answers null, and
+the run loop interprets one instruction at a time until r15 lands on an entry again.
+
+## The ABI (recomp.h, version 4)
+
+Everything the generated code needs, and so everything our runtime provides. Source: `abi/recomp.h` and
+`docs/interface.md` in 3dsrecomp.
+
+**The library exports** (data, from `entries.c`):
+
+| Symbol | Type | Use |
+|---|---|---|
+| `recomp_abi` | `uint32_t` | must be 4; refuse to run otherwise |
+| `recomp_generation` | `uint32_t` | code generator version (3 here) |
+| `recomp_entry_count`, `recomp_entries` | `uint32_t`, `Entry[]` | `{address \| thumb bit, Code}` sorted by address: `lookup` is a binary search (+ a cache) |
+| `recomp_module_count`, `recomp_modules` | `uint32_t`, `Module[]` | CRO modules: name, `*base` the host sets when it loads one, size, entries as offsets (none in SMT IV) |
+| `recomp_origins` | `Origins[]` | per function, FNV-1a 64 hashes of its code pieces and the `stale`/`starts` arrays the host sets, so code that changed (a mod, another version) leaves for the interpreter |
+
+**The host provides**, all through the context (the library imports nothing by name but `memcpy` and maths):
+
+- `Context`: `r[16]` (r15 = the next instruction), the flags `n z c v q` one byte each, `thumb`, `ge`; `exclusive` and
+  `exclusive_address`, the `ldrex`/`strex` monitor, which the code keeps itself (the host clears it on a thread
+  switch); `budget` (instructions left); `exit`; `svc`; `depth` (C stack depth, unwinds at 2048); `tls` (CP15's
+  thread ID register = the thread's TLS address); `read_pages`/`write_pages` (2^20 pointers each, one per 4 KiB page,
+  null = through the host); `vfp` (32 words, s0-s31, dN = s2N:s2N+1) and `fpscr`, pointers so the interpreter shares
+  them; `host`; `user` (ours).
+- `Host` callbacks: `read8/16/32`, `write8/16/32` (an access whose page pointer is null or that crosses a page; I/O
+  and watched memory), `interpret(ctx, address, opcode)` (one instruction the recompiler left; on a branch set r15 and
+  `exit = EXIT_UNWIND`), `lookup(ctx, address | thumb)` (the code for an address, or null).
+- Exits: `EXIT_NONE` (returned), `EXIT_SVC` (number in `svc`, r15 after the svc), `EXIT_BUDGET` (r15 = the first
+  block not run), `EXIT_UNWIND` (anything else; carry on from r15).
+- Guest calls are C calls; every return point is an entry, so the host can always resume from r15 with a fresh C
+  stack: after an svc, a budget stop, a thread switch or a depth unwind. Switching guest threads is switching the
+  context.
+- Coprocessors: only CP15's thread ID is in the code; anything else goes to `interpret`. VFP short vectors are done
+  by `vfp_vector` in the header.
+
+**How Zakuro loads it.** Two ways, the same tables: `3dsrecomp port` links the code statically into one program (what
+we ship today: `librecomp.a` + the Rust crate `games/smt4`), and `3dsrecomp build` makes a DLL/`.so` that Zakuro opens
+with `--recompiled <path>` or finds in `%APPDATA%\3dsrecomp\<title>.dll`. Zakuro can also swap a fresh DLL in while a
+game runs, between two steps (`loader::swap_recompiled`).
+
+**Zakuro's fallback.** `crates/zakuro-core/src/recompiled.rs` (315 lines) is the host: `read*`/`write*` go to the
+memory its interpreter uses, `interpret` copies the context into the interpreter (`zakuro-cpu`, 5,145 lines: ARMv6K
+ARM and Thumb, VFPv2, CP15), runs one instruction and copies it back, and `lookup` is a binary search with a
+65,536-slot cache. The run loop: look r15 up; code = call it with the budget; none = interpret one instruction; an
+svc exit = the kernel. A whole game can run interpreted (`--interpreter`).
+
+## First PLAY: the plan
+
+| | Today | Target |
+|---|---|---|
+| tools on the player's PC | git, Rust's GNU toolchain, 64-bit gcc (the launcher offers to install them) | none |
+| the recompiler | clone + cargo (7 s warm, minutes cold) | shipped prebuilt |
+| write the C | part of the 8 min 23 s | 6.9 s |
+| compile | gcc -O2, 8-9 min | libtcc in `personarm_ctr`: 2-6 s |
+| make the program | cargo, ~4 min | none: the runtime loads the DLL |
+| disk | 1.8 GB | ~150 MB (the C and objects deleted once the DLL is made) |
+| **first PLAY** | **~13 min** | **~10-15 s** |
+| later PLAYs | 0.1 s | 0.1 s: cache keyed on the image's `.code` hash, the 3dsrecomp commit, our `recomp.h` and the overrides, as `native_cache` does for Persona 2 |
+
+How:
+
+1. **Ship 3dsrecomp prebuilt** next to `personarm_ctr`, built by the release workflow at the pinned commit.
+2. **Write the C only.** `3dsrecomp port`/`build` always compile too. Ask the author for a flag that stops after
+   writing the C (small and generic); until then, prepare passes `CC` = a stub that answers `--version` and writes
+   empty objects, or lets 3dsrecomp call `tcc.exe` (measured above: 9.6 s for everything).
+3. **Compile with libtcc** in `personarm_ctr`, as `tools/personarm_native` does for Persona 2 (`tcc_compile_string`,
+   `TCC_OUTPUT_DLL`, `-nostdlib`, its own `__chkstk`): our own `recomp.h` (same layout, `RECOMP_ABI 4`, no libc
+   headers, the shim, plain loads and stores), the files split over a few `TCCState`s on threads into objects, linked
+   into `smt4.dll`. The enhancements' overrides and code patches (`kCodePatches`) are C like the rest and go through
+   the same compiler.
+4. **The runtime loads the DLL** (`LoadLibrary`/`dlopen`, like `src/recomp/runtime/module_loader`), checks
+   `recomp_abi`, hashes the pieces (`recomp_origins`) and runs.
+5. **Later, only if a heavy scene needs it:** compile a gcc/clang -O1 DLL in the background at idle priority after
+   the first PLAY (3.5 minutes at -O1) and use it from the next start. Not part of the first milestones: TinyCC's code
+   runs the title screen 9x faster than the console.
+6. **Interpreter while compiling:** not needed, the whole preparation is a progress bar of a few seconds. The
+   interpreter is built anyway (milestone 2), for the 0.07-0.30% the code hands it, for stale functions, and to run a
+   game with no DLL (`--interpreter`, like Persona 2's `--no-recomp`); at 4x the console's speed on the title screen
+   it could even start the game during the compile, if a slower PC ever needs that.
+
+## Runtime layout (`src/ctr/`)
+
+Reuses the PS1 host layer: `src/host` (SDL window, settings, the main loop), `src/rendering` (the SDL_gpu device,
+present, scaling, screenshots), `src/audio` (SDL audio stream), `src/input` (keyboard and gamepad profiles),
+`src/core` (logger, save manager, state io). New code, with what Zakuro has for the same job (Rust lines) as a size
+hint:
+
+| File / folder | What | Zakuro |
+|---|---|---|
+| `cartridge.*` (exists) | NCSD/NCCH/exheader/ExeFS/RomFS reader | - |
+| `prepare.*` (exists) | first-PLAY pipeline, changed as above | - |
+| `code.*` | loads the DLL, its tables, `lookup` (binary search + direct-mapped cache), origins hashing, the run loop | 315 |
+| `memory.*` | the guest address space: FCRAM (128 MiB backing, 64 MiB to the application), VRAM 6 MiB at `0x1F000000`, DSP RAM, the config and shared pages (`0x1FF80000`, `0x1FF81000`), TLS; heap at `0x08000000`, linear heap at `0x14000000` (kernel 2.32); the two page tables (2 x 8 MiB of pointers); null pages where the host must see accesses | 1,556 |
+| `loader.*` | `.code` into text/rodata/data/BSS per the exheader, stack top `0x10000000`, the main thread (priority 48), its TLS, start at the entry | 573 |
+| `cpu/arm_interp.*` | ARMv6K ARM + Thumb + VFPv2 interpreter on the same `Context` | 5,145 |
+| `kernel/` | handles (512), threads with priorities and budget-based switching, events, mutexes, semaphores, timers, address arbiters, shared memory blocks, ports and sessions, `ControlMemory`, the svc table (20 svcs to the title screen; the exheader allows 51; Zakuro has 41) | 2,815 |
+| `services/` | `srv:` and IPC (the command buffer at TLS + `0x80`, translate parameters: handles, buffers, static buffers), then each service | 13,554 in all |
+| `gpu/` | `gsp::Gpu` (shared-memory command queue, interrupts as events, framebuffer info), PICA200 (command lists, registers, vertex loading, vertex shaders, TEV, blending, textures, display transfers) on SDL_gpu | 789 + 28,162 |
+| `audio/` | `dsp::DSP` HLE: the pipes in shared memory, 24 voices, ADPCM/PCM, mixer, AAC; out through `src/audio` | 2,596 |
+| `services/fs.*` | `fs:USER`: RomFS from the player's image through `cartridge` (read-only), save data and extdata in the save folder | 1,616 |
+| `services/hid.*` | `hid:USER` shared memory (pad, touch) from `src/input` | 449 |
+
+**Services.** In the order SMT IV needs them, from the trace: `srv:`, `APT:U` (start-up, AppletUtility 0x004B, the
+shared font), `fs:USER` (RomFS, save archive), `gsp::Gpu`, `hid:USER`, `dsp::DSP`, `cfg:u`
+(language, region, model), `ptm:u`, `ndm:u`, `ac:u` (not connected), `am:app` and `nim:aoc` (no DLC, no network).
+Later in the game, possibly `y2r:u` (movies, YUV to RGB), `frd:u`, `boss:U`, `cecd:u`; a trace of each part of the
+game tells. The development ports `$hioFIO`/`$hostio*`, `pxi:dev`, `mic:u`, `cam:u`, `http:C`, `ssl:C`, `soc:U`,
+`nwm::UDS`, `dlp:*`, `news:u`, `ir:USER`, `ldr:ro` (no CRO) need nothing or a "not available" answer.
+
+**GPU.** The PICA200 runs programmable vertex (and geometry) shaders, then a fixed-function fragment pipeline (six TEV
+combiner stages, fog, fragment lighting). On SDL_gpu, where our shaders are compiled at build time (HLSL to DXBC /
+SPIR-V, `cmake/gpu_spirv.cmake`): vertex shaders first run on the CPU (an interpreter of the PICA shader bytecode,
+simple and exact), and the fragment side is one "uber" shader that reads the TEV, fog and blend state from a uniform
+buffer, compiled once with the program. Render targets live in a cache keyed by address and format, display transfers
+copy them to the two screens, and `src/rendering` presents them with the layouts the launcher already offers (Screens,
+Internal resolution, widescreen shape). Shaders generated per game state, at run time, are a later optimisation.
+
+## Migration: the game keeps working at every step
+
+The launcher keeps running SMT IV on Zakuro until milestone 5. Our runtime is a developer run (`personarm_ctr run
+<image> --headless N --mute`) until then, and Zakuro stays the reference: the same image, the same DLL, the same inputs.
+
+- **Traces.** Zakuro logs every svc (`RUST_LOG=zakuro_core=trace`: `svc 0xNN r0..r3 @pc`) and every service command
+  (`IPC <service> cmd 0xNNNN`). Ours writes the same lines with `--trace-svc`; `scripts/ctr-trace-summary.sh` sums
+  each, and a diff of the two runs, per thread and in order, finds the first call we answer differently. The same
+  idea as Persona 2's docs/TRACE_FORMAT.md.
+- **Frames.** Both write both screens to PNG at given frames; the counts of draws, transfers and fills Zakuro prints
+  after `--headless` are a first check.
+- **Memory.** A hash of FCRAM at a frame; a difference points at the first wrong answer.
+
+| # | Milestone | Done when | Rough size |
+|---|---|---|---|
+| 0 | **First PLAY without Rust, git or gcc**, still on Zakuro: prepare runs the prebuilt 3dsrecomp, compiles with libtcc into a DLL, and the release ships a prebuilt Zakuro program that loads it (`--recompiled`). Save the reference traces. | the launcher's first PLAY takes under a minute on the owner's PC; the release has no Rust project | `prepare.cpp`, release workflow; days |
+| 1 | **Title screen on our runtime:** `code`, `memory`, `loader`, the kernel for the 20 svcs, `srv:` + IPC, the 11 services (`dsp::DSP` silent, the small ones answering what Zakuro answers), `gsp::Gpu` and the PICA200 path the title screen draws with, presented through `src/rendering` | the title screen on screen; svc/IPC traces match Zakuro's for 600 frames | 8-12k lines C++, the largest milestone |
+| 2 | ARM interpreter (fallback, stale functions, `--interpreter`), checked instruction by instruction against the generated code, as 3dsrecomp's `verify` does against Zakuro's | the title screen in both modes, same frames | 4-5k lines |
+| 3 | GPU for play: all TEV modes, fog, fragment lighting, texture formats (ETC1, A4, L4...), depth/stencil, the screen layouts, internal resolution, widescreen | new game to the first battle, frames close to Zakuro's | 8-12k lines |
+| 4 | Audio: DSP voices, ADPCM, mixer, AAC if used, on `src/audio` | music and effects match | 2-3k lines |
+| 5 | Saves (save data and extdata; a save made on Zakuro loads), settings and enhancements (the same overrides and patches), report a problem; the launcher switches to our runtime | every SMT IV setting works; a Zakuro save continues | ~2k lines |
+| 6 | Remove Zakuro from the release and prepare; Linux checked in WSL | `check-release-files` lists no Zakuro or Rust game crate | small |
+
+Milestone 0 is the owner's "no 15-minute wait" on its own, before any runtime code: the 9.6 s build above already runs
+under Zakuro with the same frames.
+
+## Licences
+
+- **3dsrecomp** (MIT): we ship its binary (notice in `THIRD_PARTY_NOTICES.md`) and implement its ABI. A `recomp.h` of
+  our own that keeps the layout is ours; whatever it copies from theirs keeps the MIT notice.
+- **Zakuro** (MIT): may be read and adapted, its copyright and MIT notice kept in the adapted files and in
+  `THIRD_PARTY_NOTICES.md`. Shipping its program in milestone 0 needs the same notice.
+- **Azahar, Panda3DS**: GPL, compatible with our GPL-3.0-or-later (Azahar's files from Citra say GPL-2.0-or-later;
+  check each file's header). Code may be adapted with its copyright notice and a line in `THIRD_PARTY_NOTICES.md`.
+- **3dbrew.org**: documentation, not code; the reference for the memory map and every service command.
+- **TinyCC** (LGPL-2.1): already shipped as a DLL for Persona 2, the same way.
+- **MHForever**: not used.
+- No third-party names in player-facing text (launcher, progress lines, errors): "the recompiler", "the runtime".
+
+## Reproducing the measurements
+
+Everything outside the repository, on `D:\PersonaRM-scratch\ctr\measure`:
+
+```
+# tcc.exe from our pinned TinyCC (the CMake build's _deps/tinycc-src), with gcc; then its include/ and
+# lib/libtcc1.a as TinyCC's win32 build makes them (win32/include + include/*.h, the .def files, libtcc1.c,
+# alloca*.S, chkstk.S, crt1*.c, dllcrt1.c, dllmain.c through `tcc -ar`)
+gcc -O2 -DONE_SOURCE=1 -DTCC_TARGET_PE -DTCC_TARGET_X86_64 -I<build>/tools/tinycc_gen -I<src> <src>/tcc.c -o tcc.exe
+
+# compile times (one line of summary each; -PerFile for the table)
+scripts/ctr-compile-bench.ps1 -Src <port\code> -Out <objects> -Compiler tcc.exe -Flags '-B<tccdir>','-w','-include','scripts\ctr-tcc-shim.h' -Jobs 12
+scripts/ctr-compile-bench.ps1 -Src <port\code> -Out <objects> -Compiler gcc -Child cc1 -Flags '-O2','-ffp-contract=off','-fno-math-errno','-w' -Jobs 11
+tcc -B<tccdir> -shared <objects>\*.o -o smt4.dll
+
+# speed, with APPDATA and LOCALAPPDATA pointing at a scratch folder
+zakuro <image> --recompiled smt4.dll --data <scratch> --mute --headless 3600
+
+# what the game asks for
+RUST_LOG=zakuro_core=trace zakuro <image> --recompiled smt4.dll --data <scratch> --mute --headless 600 > trace.log 2>&1
+scripts/ctr-trace-summary.sh trace.log
+```
