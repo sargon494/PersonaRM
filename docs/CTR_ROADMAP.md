@@ -27,7 +27,7 @@ time on the player's PC, never vendored, with their MIT notices in `THIRD_PARTY_
 
 | Piece | Role | Licence |
 |---|---|---|
-| 3dsrecomp | static recompiler: the game's ARM11/Thumb code to native code | MIT declared in Cargo.toml, no LICENSE file; we asked the author to add one (github.com/fearkov/3dsrecomp/issues/9); until then we do not copy its code |
+| 3dsrecomp | static recompiler: the game's ARM11/Thumb code to native code | MIT declared in Cargo.toml, no LICENSE file; we asked the author to add one (github.com/fearkov/3dsrecomp/issues/9); we go by the declared MIT, with its notice in THIRD_PARTY_NOTICES.md |
 | Zakuro | runtime: high-level emulation of the 3DS kernel and services, GPU, audio | MIT |
 | `src/ctr` (ours) | cartridge reader: identifies and checks the player's image, gives the recompiler `.code`, the exheader and the RomFS | GPL-3.0-or-later |
 | launcher (ours) | lists the game, runs the first-run preparation, settings, saves, reports | GPL-3.0-or-later |
