@@ -246,10 +246,6 @@ em {
     --body: "Barlow", "Noto Sans JP", system-ui, "Yu Gothic", sans-serif;
 }
 
-:lang(ja) .eyebrow {
-    letter-spacing: .1em;
-}
-
 :lang(ja) em {
     font-style: normal;
 }
@@ -330,14 +326,6 @@ em {
     height: auto;
     /* the PNG has an opaque black ground; screen keeps only the light artwork */
     mix-blend-mode: screen;
-}
-
-.eyebrow {
-    font: 600 .95rem var(--ui);
-    letter-spacing: .32em;
-    text-transform: uppercase;
-    color: var(--red-hi);
-    margin: 0;
 }
 
 .hero h1 {
@@ -896,7 +884,6 @@ em {
     }
 
     .hero-logo,
-    .eyebrow,
     .hero h1 .l1,
     .hero h1 .l2,
     .hero .lead,
@@ -906,7 +893,6 @@ em {
     }
 
     .hero-logo { animation-delay: .1s; }
-    .eyebrow { animation-delay: .25s; }
     .hero h1 .l1 { animation-delay: .35s; }
     .hero h1 .l2 { animation-delay: .45s; }
     .hero .lead { animation-delay: .55s; }
