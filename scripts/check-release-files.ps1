@@ -14,8 +14,10 @@ if ($Zip) {
     $files = @(tar -t -f $Zip | Where-Object { $_ -and -not $_.EndsWith('/') } | ForEach-Object { $_ -replace '^\./', '' })
     if ($LASTEXITCODE) { throw "cannot list $Zip" }
 } else {
-    $root = (Resolve-Path $Dir).Path
-    $files = @(Get-ChildItem $root -Recurse -File | ForEach-Object { $_.FullName.Substring($root.Length + 1) -replace '\\', '/' })
+    # Both names from one DirectoryInfo, so a short (8.3) temp path cannot make the prefixes differ.
+    $dirInfo = Get-Item -LiteralPath $Dir
+    $root = $dirInfo.FullName.TrimEnd('\', '/')
+    $files = @(Get-ChildItem -LiteralPath $dirInfo.FullName -Recurse -File | ForEach-Object { $_.FullName.Substring($root.Length + 1) -replace '\\', '/' })
 }
 $files = $files | Sort-Object
 # Named first, so the message says why: a prepared 3DS folder (recompiled code, build output) or a game image.

@@ -12,10 +12,10 @@ function Test-List([string]$Extra, [string]$Without) {
         New-Item -ItemType File -Force (Join-Path $tmp $f) | Out-Null
     }
     Copy-Item (Join-Path $tmp 'PersonaRM.exe') (Join-Path $tmp 'launcher.exe') -Force
-    try { & "$PSScriptRoot/check-release-files.ps1" -Dir $tmp *> $null; return $true } catch { return $false }
+    try { & "$PSScriptRoot/check-release-files.ps1" -Dir $tmp *> $null; return $true } catch { $script:why = $_; return $false }
 }
 try {
-    if (-not (Test-List)) { throw "the exact list was refused" }
+    if (-not (Test-List)) { throw "the exact list was refused: $script:why" }
     foreach ($bad in 'native/smt4.dll', 'smt4.dll', 'c/code000.c', 'games/smt4/Cargo.toml', 'games/smt4/src/main.rs', 'game.3ds', 'smt4.hints') {
         if (Test-List $bad) { throw "$bad was let through" }
     }
