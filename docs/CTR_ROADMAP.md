@@ -22,7 +22,8 @@ Shin Megami Tensei IV, USA (title `00040000000E5C00`, product `CTR-P-AMXE`) firs
 
 ## Architecture
 
-Decided by the owner: the runtime builds on two projects by fearkov, fetched at pinned commits at build
+Steps 0-3 below. Since then the owner decided to keep 3dsrecomp and replace Zakuro with our own runtime (step 4,
+docs/CTR_RUNTIME.md). Until that is done, the runtime builds on two projects by fearkov, fetched at pinned commits at build
 time on the player's PC, never vendored, with their MIT notices in `THIRD_PARTY_NOTICES.md`:
 
 | Piece | Role | Licence |
@@ -228,7 +229,17 @@ was run with the launcher's arguments). Linux untested.
 
 Done when: each of these works in SMT IV USA and is documented. **Done** (with the gap above).
 
-### Step 4: SMT IV: Apocalypse and Japan
+### Step 4: our own runtime, and a first PLAY without the wait (designed)
+
+Decided by the owner: keep 3dsrecomp, replace Zakuro with a C++ runtime in `src/ctr/`, and no 13-minute first PLAY.
+The measured study and the plan are in **docs/CTR_RUNTIME.md**: TinyCC compiles SMT IV's generated C in 2-6 s
+instead of gcc's 8 minutes (image to DLL in 9.6 s in all), 3dsrecomp ships prebuilt, so players need no Rust or gcc; then the runtime replaces Zakuro
+piece by piece, each compared with it (svc/service traces, frames), first milestone of the runtime = the title screen.
+
+Done when: SMT IV USA plays from the launcher on our runtime, with a first PLAY under a minute and no Rust project in
+the release.
+
+### Step 5: SMT IV: Apocalypse and Japan
 
 The same pipeline for the other three images measured above.
 
