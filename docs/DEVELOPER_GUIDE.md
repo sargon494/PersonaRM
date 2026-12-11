@@ -191,3 +191,5 @@ psx_analyze <disco.cue|.bin|.iso> [<disco2> ...] [--out informe.md] [--hash] [--
 - `--cfg` recorre el ejecutable de arranque desde su punto de entrada siguiendo saltos y llamadas directas: indica qué parte del código se alcanza, cuántos saltos indirectos quedan sin resolver y si aparecen palabras reservadas como código.
 - Las secciones marcadas *heurística* son una lectura lineal de instrucciones MIPS-I, no un desensamblado: sirven para decidir, no para dar nada por demostrado.
 - Antes de compartir un informe, revisa que no contenga nada que no quieras publicar. No subas imágenes de disco ni archivos extraídos al repositorio.
+
+Cartuchos de 3DS: `personarm_ctr info|extract|ls <imagen.3ds>` (`tools/personarm_ctr`) lee una imagen descifrada (cabeceras, exheader, ExeFS con SHA-256, `.code`, RomFS); salida siempre fuera del repositorio. Ver `docs/CTR_ROADMAP.md`.

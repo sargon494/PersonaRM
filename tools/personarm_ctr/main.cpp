@@ -1,0 +1,169 @@
+// personarm_ctr: reads a decrypted 3DS cartridge image (.3ds/.cci). Step 0 of docs/CTR_ROADMAP.md.
+//   personarm_ctr info <image> [--json]
+//   personarm_ctr extract <image> <outdir> [--code] [--romfs]
+//   personarm_ctr ls <image> [path]
+// Exit 0 = ok, 1 = read/check error, 2 = usage.
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "ctr/cartridge.h"
+
+using namespace personarm::ctr;
+namespace fs = std::filesystem;
+
+static std::string Hex(uint64_t v, int digits) {
+    char b[24];
+    std::snprintf(b, sizeof b, "%0*llX", digits, static_cast<unsigned long long>(v));
+    return b;
+}
+
+static std::string Json(const std::string& s) {
+    std::string o = "\"";
+    for (char c : s) {
+        if (c == '"' || c == '\\') o += '\\';
+        if (uint8_t(c) < 0x20) { o += "\\u00" + Hex(uint8_t(c), 2); continue; }
+        o += c;
+    }
+    return o + "\"";
+}
+
+static bool WriteFile(const fs::path& p, const void* data, size_t size) {
+    std::ofstream o(p, std::ios::binary);
+    o.write(static_cast<const char*>(data), std::streamsize(size));
+    return bool(o);
+}
+
+static int Info(Cartridge& c, bool json) {
+    const ExHeader& x = c.exheader;
+    std::vector<std::string> hash_ok;
+    for (const ExeFsFile& e : c.exefs) {
+        std::vector<uint8_t> d;
+        std::string err;
+        hash_ok.push_back(c.ReadExeFsFile(e.name, &d, &err) ? "ok" : "BAD");
+    }
+    std::vector<uint8_t> code;
+    std::string code_err;
+    const bool code_ok = c.ReadCode(&code, &code_err);
+    uint64_t romfs_bytes = 0;
+    for (const RomFsFile& r : c.romfs) romfs_bytes += r.size;
+    auto seg = [](const CodeSegment& s) { return "0x" + Hex(s.address, 8) + " pages " + std::to_string(s.pages) + " size 0x" + Hex(s.size, 0); };
+
+    if (json) {
+        auto jseg = [](const CodeSegment& s) {
+            return "{\"address\":" + std::to_string(s.address) + ",\"pages\":" + std::to_string(s.pages) + ",\"size\":" + std::to_string(s.size) + "}";
+        };
+        std::cout << "{\"file_size\":" << c.file_size << ",\"media_id\":\"" << Hex(c.media_id, 16) << "\",\"program_id\":\""
+                  << Hex(c.program_id, 16) << "\",\"product_code\":" << Json(c.product_code)
+                  << ",\"name\":" << Json(x.name) << ",\"exheader_hash_ok\":" << (c.exheader_hash_ok ? "true" : "false")
+                  << ",\"code_compressed\":" << (x.CodeCompressed() ? "true" : "false")
+                  << ",\"text\":" << jseg(x.text) << ",\"ro\":" << jseg(x.ro) << ",\"data\":" << jseg(x.data)
+                  << ",\"stack_size\":" << x.stack_size << ",\"bss_size\":" << x.bss_size
+                  << ",\"code_size\":" << (code_ok ? std::to_string(code.size()) : "null") << ",\"code_error\":" << Json(code_err)
+                  << ",\"dependencies\":[";
+        for (size_t i = 0; i < x.dependencies.size(); ++i) std::cout << (i ? "," : "") << "\"" << Hex(x.dependencies[i], 16) << "\"";
+        std::cout << "],\"services\":[";
+        for (size_t i = 0; i < x.services.size(); ++i) std::cout << (i ? "," : "") << Json(x.services[i]);
+        std::cout << "],\"svcs\":[";
+        for (size_t i = 0; i < x.svcs.size(); ++i) std::cout << (i ? "," : "") << x.svcs[i];
+        std::cout << "],\"kernel_version\":\"" << (x.kernel_version >> 8) << "." << (x.kernel_version & 0xFF)
+                  << "\",\"handle_table_size\":" << x.handle_table_size << ",\"kernel_flags\":" << x.kernel_flags << ",\"mappings\":[";
+        for (size_t i = 0; i < x.mappings.size(); ++i) std::cout << (i ? "," : "") << Json(x.mappings[i]);
+        std::cout << "],\"exefs\":[";
+        for (size_t i = 0; i < c.exefs.size(); ++i)
+            std::cout << (i ? "," : "") << "{\"name\":" << Json(c.exefs[i].name) << ",\"size\":" << c.exefs[i].size
+                      << ",\"hash_ok\":" << (hash_ok[i] == "ok" ? "true" : "false") << "}";
+        std::cout << "],\"romfs_files\":" << c.romfs.size() << ",\"romfs_bytes\":" << romfs_bytes << "}\n";
+    } else {
+        std::cout << "image       " << c.file_size << " bytes, media id " << Hex(c.media_id, 16) << "\n";
+        for (int i = 0; i < 8; ++i)
+            if (c.part_size[i]) std::cout << "partition " << i << " offset 0x" << Hex(c.part_offset[i], 0) << " size 0x" << Hex(c.part_size[i], 0) << "\n";
+        std::cout << "title id    " << Hex(c.program_id, 16) << "  product " << c.product_code << "  name " << x.name << "\n"
+                  << "exheader    hash " << (c.exheader_hash_ok ? "ok" : "BAD") << ", code " << (x.CodeCompressed() ? "compressed" : "plain") << "\n"
+                  << "text        " << seg(x.text) << "\nrodata      " << seg(x.ro) << "\ndata        " << seg(x.data) << "\n"
+                  << "stack 0x" << Hex(x.stack_size, 0) << "  bss 0x" << Hex(x.bss_size, 0) << "\n"
+                  << ".code       " << (code_ok ? std::to_string(code.size()) + " bytes, matches the code set" : code_err) << "\n"
+                  << "kernel      version " << (x.kernel_version >> 8) << "." << (x.kernel_version & 0xFF) << ", handles "
+                  << x.handle_table_size << ", flags 0x" << Hex(x.kernel_flags, 0) << ", " << x.svcs.size() << " svcs:";
+        for (int s : x.svcs) std::cout << " " << Hex(s, 2);
+        std::cout << "\n";
+        for (const std::string& m : x.mappings) std::cout << "  map " << m << "\n";
+        std::cout << "depends     " << x.dependencies.size() << ":";
+        for (uint64_t d : x.dependencies) std::cout << " " << Hex(d, 16);
+        std::cout << "\nservices    " << x.services.size() << ":";
+        for (const std::string& s : x.services) std::cout << " " << s;
+        std::cout << "\nexefs\n";
+        for (size_t i = 0; i < c.exefs.size(); ++i)
+            std::cout << "  " << c.exefs[i].name << "  " << c.exefs[i].size << " bytes  sha256 " << hash_ok[i] << "\n";
+        std::cout << "romfs       " << c.romfs.size() << " files, " << romfs_bytes << " bytes\n";
+    }
+    for (const std::string& h : hash_ok) if (h != "ok") return 1;
+    return c.exheader_hash_ok && code_ok ? 0 : 1;
+}
+
+static int Extract(Cartridge& c, const fs::path& out, bool code, bool romfs) {
+    std::error_code ec;
+    fs::create_directories(out, ec);
+    std::string err;
+    if (!WriteFile(out / "exheader.bin", c.exheader_raw.data(), c.exheader_raw.size())) { std::cerr << "cannot write exheader.bin\n"; return 1; }
+    if (code) {
+        std::vector<uint8_t> d;
+        if (!c.ReadCode(&d, &err)) { std::cerr << err << "\n"; return 1; }
+        if (!WriteFile(out / "code.bin", d.data(), d.size())) { std::cerr << "cannot write code.bin\n"; return 1; }
+        std::cout << "code.bin " << d.size() << " bytes\n";
+    }
+    if (romfs) {
+        std::vector<char> buf(1 << 20);
+        for (const RomFsFile& r : c.romfs) {
+            fs::path p = out / "romfs" / fs::u8path(r.path.substr(1));
+            fs::create_directories(p.parent_path(), ec);
+            std::ofstream o(p, std::ios::binary);
+            for (uint64_t done = 0; done < r.size;) {
+                uint64_t n = std::min<uint64_t>(buf.size(), r.size - done);
+                if (!c.Read(r.offset + done, buf.data(), n) || !o.write(buf.data(), std::streamsize(n))) {
+                    std::cerr << "cannot extract " << r.path << "\n";
+                    return 1;
+                }
+                done += n;
+            }
+        }
+        std::cout << "romfs " << c.romfs.size() << " files\n";
+    }
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 3) {
+        std::cerr << "usage: personarm_ctr info <image> [--json]\n"
+                     "       personarm_ctr extract <image> <outdir> [--code] [--romfs]\n"
+                     "       personarm_ctr ls <image> [path]\n";
+        return 2;
+    }
+    const std::string cmd = argv[1];
+    bool json = false, code = false, romfs = false;
+    std::vector<std::string> args;
+    for (int i = 3; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--json")) json = true;
+        else if (!std::strcmp(argv[i], "--code")) code = true;
+        else if (!std::strcmp(argv[i], "--romfs")) romfs = true;
+        else args.push_back(argv[i]);
+    }
+    Cartridge c;
+    std::string err;
+    if (!c.Open(argv[2], &err)) { std::cerr << argv[2] << ": " << err << "\n"; return 1; }
+    if (cmd == "info") return Info(c, json);
+    if (cmd == "extract" && args.size() == 1) return Extract(c, fs::u8path(args[0]), code, romfs);
+    if (cmd == "ls") {
+        const std::string prefix = args.empty() ? "/" : args[0];
+        for (const RomFsFile& r : c.romfs)
+            if (r.path.compare(0, prefix.size(), prefix) == 0) std::cout << Hex(r.offset, 10) << " " << r.size << " " << r.path << "\n";
+        return 0;
+    }
+    std::cerr << "unknown command or arguments\n";
+    return 2;
+}

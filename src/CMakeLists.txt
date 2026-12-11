@@ -170,6 +170,17 @@ else()
     target_compile_options(personarm_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# 3DS (CTR) cartridge reader: docs/CTR_ROADMAP.md. Separate from personarm_core; nothing PS1 uses it.
+add_library(personarm_ctr_lib STATIC ctr/cartridge.cpp ctr/cartridge.h)
+target_include_directories(personarm_ctr_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(personarm_ctr_lib PUBLIC cxx_std_17)
+if(MSVC)
+    target_compile_options(personarm_ctr_lib PRIVATE /W4)
+    target_compile_definitions(personarm_ctr_lib PUBLIC _CRT_SECURE_NO_WARNINGS NOMINMAX)
+else()
+    target_compile_options(personarm_ctr_lib PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 # ───────────────────────────────────────────────────────────────────────
 # Main Executable: personarm (PersonaRM Launcher & Runtime)
 # ───────────────────────────────────────────────────────────────────────
