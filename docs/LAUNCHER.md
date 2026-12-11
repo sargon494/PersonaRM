@@ -44,7 +44,35 @@ launcher; cached like discs). **Find my discs** also finds `.3ds` / `.cci` files
 (SMT IV Japan, SMT IV: Apocalypse US and Europe) are listed as "not supported yet" and never put in the field.
 
 The game page has the image field, **Window scale** (`--scale`; Default = the runtime's own setting; fullscreen is F11
-in the game, there is no flag for it), the cover and playtime. Settings > **Mute** adds `--mute`.
+in the game, there is no flag or setting for it), the cover and playtime. Settings > **Mute** adds `--mute`.
+
+Options written to the runtime's `settings.toml` before each PLAY (only these keys; everything else in the file, such
+as keys, controller, volume or what the player changed in its menu, is kept; `toml_set` in `launcher/src/model.rs`):
+
+| Launcher | Key | Default |
+|---|---|---|
+| **Screens**: Auto, Top over bottom, Side by side, Big top small bottom, Top screen only | `layout` | Auto: `top_only` with widescreen, else `stacked` (the runtime's default) |
+| **Internal resolution** 1x-8x | `resolution` | 3x (the runtime's default) |
+| **Widescreen** (below) | `top_shape` | `console` (5:3); `wide16x9` / `wide21x9` with widescreen |
+
+The runtime has no fullscreen-at-start, vsync or frame-limit setting, so the launcher offers none. F9 / F10 in the
+game still change the screens until the next PLAY.
+
+**Enhancements**, all off by default: **Widescreen** Off / 16:9 / 21:9 (a wider 3D view, Hor+, shows from the next
+scene change), **EXP** and **Macca** x2 / x3 / x5 (EXP for the hero and the demons from battles; only gains are
+multiplied), **Easy recruit** (every negotiation check goes the player's way). The code behind them is compiled into
+the program by every preparation (`games/smt4/overrides`, and `kCodePatches` in `src/ctr/prepare.cpp` for places
+that are not function entries) and does nothing until its control byte is written; the launcher turns them on as
+cheats in `<data>/ctr/<title>/data/cheats/<title>.txt` (`smt4_cheats`, `cheats_merge`): its own named entries are
+replaced at each PLAY, the player's other cheats are kept. So toggling one never re-prepares the game. A build
+prepared before these existed is re-prepared once (steps 4 and 5) by the next PLAY, because the overrides are part
+of step 4's key.
+
+**Report a problem** (under PROBLEMS) writes `logs/problem-report-<game>-<time>.zip` and shows it in the file
+manager: `about.txt` (launcher version, OS, the options above), the runtime's log and the previous one, the game's
+output (`logs/personarm_sdl.log`), `logs/prepare.log`, `settings.toml` and the cheat file. Never saves, states, the
+image or anything built from it (`ctr_report`, tested). There is no in-game F5 report: the runtime gives the game
+program no key or screenshot hook, and F5 is its save state.
 
 **PLAY**, the first time, prepares the game on this PC (docs/CTR_ROADMAP.md, about 13 minutes):
 `personarm_ctr prepare <image> --out <data>/ctr/<title>/build --low-priority` on a background thread, shown as a
@@ -63,7 +91,9 @@ without restarting the launcher. On Linux the same is shown as package-manager h
 Then the game runs through the watcher like Persona 2:
 `<build>/target/release/smt4 <image> --data <data>/ctr/<title>/data [--mute] [--scale n] [the entry's args]`, with its working folder
 and `APPDATA` (Linux: `XDG_CONFIG_HOME`) set to `<data>/ctr/<title>`, because the runtime keeps its
-`zakuro/settings.toml` there whatever `--data` says. Saves, cheats and states are under `data`.
+`zakuro/settings.toml` there whatever `--data` says. Saves, cheats and states are under `data`. The watcher writes
+the options above into those files just before it starts the game (`ctr_apply`); if that fails it says so in
+`logs/personarm_sdl.log` and starts the game anyway.
 
 ## Playtime
 

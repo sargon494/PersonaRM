@@ -237,6 +237,45 @@ std::vector<fs::path> CrateFiles(const fs::path& game) {
     return files;
 }
 
+/// The .c files of games/smt4/overrides, in a fixed order.
+std::vector<fs::path> OverrideFiles(const fs::path& game) {
+    std::vector<fs::path> files;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(game / "overrides", ec))
+        if (e.is_regular_file() && e.path().extension() == ".c") files.push_back(e.path());
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
+/// Applies kCodePatches to the generated code*.c in `code`; the files it changed in `changed`.
+bool PatchCode(const fs::path& code, std::vector<fs::path>* changed, std::string* err) {
+    std::vector<fs::path> sources;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(code, ec)) {
+        const std::string name = e.path().filename().u8string();
+        if (name.rfind("code", 0) == 0 && e.path().extension() == ".c") sources.push_back(e.path());
+    }
+    std::sort(sources.begin(), sources.end());
+    int applied = 0;
+    for (const fs::path& f : sources) {
+        std::string text = ReadText(f);
+        bool touched = false;
+        for (const CodePatch& p : kCodePatches) {
+            if (text.find(p.anchor) == std::string::npos) continue;
+            if (!ApplyCodePatch(&text, p, err)) { *err = f.filename().u8string() + ": " + *err; return false; }
+            touched = true;
+            ++applied;
+        }
+        if (!touched) continue;
+        std::ofstream o(f, std::ios::binary);
+        o << text;
+        if (!o) { *err = "cannot write " + f.u8string(); return false; }
+        changed->push_back(f);
+    }
+    if (applied != kCodePatchCount) { *err = "the recompiled code does not have every place the enhancements hook into"; return false; }
+    return true;
+}
+
 void LowerPriority() {
 #ifdef _WIN32
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);  // the tools started from here inherit it
@@ -246,6 +285,49 @@ void LowerPriority() {
 }
 
 } // namespace
+
+// Adapted from smt4-recomp's tools/build/src/patch.rs (MIT). The hooks are in games/smt4/overrides.
+const CodePatch kCodePatches[kCodePatchCount] = {
+    {"hero EXP from a battle (0x0018CF84)", "/* 0018CF84 E0817000 */", "    uint32_t m = reg0_;",
+     "    uint32_t m = smt4_boost_exp(ctx, reg0_);"},
+    // boosted where it is loaded and written back: 0x0018D230 re-reads it through a pointer to undo the add
+    {"demon EXP from a battle (0x0018D190)", "/* 0018D190 E5900000 */", "    uint32_t v = mem_read32(ctx, oa);",
+     "    uint32_t v = smt4_boost_demon_exp(ctx, oa);"},
+    {"widescreen: the perspective's aspect (0x002B761C)", "/* 002B761C E92D4010 */",
+     "    { uint32_t base = reg13_, p = base - 8, fin = base - 8;",
+     "    vfp1_ = smt4_widen_aspect(ctx, vfp1_);\n    { uint32_t base = reg13_, p = base - 8, fin = base - 8;"},
+    {"widescreen: the camera's aspect (0x002C1FFC)", "/* 002C1FFC E92D4070 */",
+     "    { uint32_t base = reg13_, p = base - 16, fin = base - 16;",
+     "    vfp3_ = smt4_widen_aspect(ctx, vfp3_);\n    { uint32_t base = reg13_, p = base - 16, fin = base - 16;"},
+    // r4 is the talk context, oa = r4 + 0x22A8 + index * 4
+    {"easy recruit: a negotiation check (0x002F1298)", "/* 002F1298 E59002A8 */", "    uint32_t v = mem_read32(ctx, oa);",
+     "    uint32_t v = smt4_talk_debug(ctx, (oa - reg4_ - 0x22A8u) >> 2, mem_read32(ctx, oa));"},
+};
+
+bool ApplyCodePatch(std::string* text, const CodePatch& p, std::string* err) {
+    static const char* const kDecls =
+        "extern uint32_t smt4_boost_exp(Context *ctx, uint32_t gain);\n"
+        "extern uint32_t smt4_boost_demon_exp(Context *ctx, uint32_t address);\n"
+        "extern uint32_t smt4_widen_aspect(Context *ctx, uint32_t bits);\n"
+        "extern uint32_t smt4_talk_debug(Context *ctx, uint32_t index, uint32_t value);\n";
+    const size_t at = text->find(p.anchor);
+    if (at == std::string::npos) { *err = std::string(p.what) + ": " + p.anchor + " is not in the code"; return false; }
+    const size_t body = at + std::strlen(p.anchor);
+    const size_t end = std::min(text->find("/*", body), text->size());  // up to the next instruction
+    const std::string window = text->substr(body, end - body);
+    const size_t old_at = window.find(p.old_text);
+    if (old_at == std::string::npos || window.find(p.old_text, old_at + 1) != std::string::npos) {
+        *err = std::string(p.what) + ": the code after " + p.anchor + " is not the expected one";
+        return false;
+    }
+    text->replace(body + old_at, std::strlen(p.old_text), p.new_text);
+    if (text->find(kDecls) == std::string::npos) {
+        const size_t first = text->find("\nvoid f_");
+        if (first == std::string::npos) { *err = std::string(p.what) + ": no generated function in the file"; return false; }
+        text->insert(first + 1, kDecls);
+    }
+    return true;
+}
 
 bool CheckImage(Cartridge& c, uint64_t title_id, std::string* err) {
     if (c.program_id != title_id) {
@@ -375,7 +457,9 @@ int Prepare(const PrepareOptions& o) {
     const fs::path library = out / "port" / "code" / "librecomp.a";
     const fs::path exe = out / "target" / "release" / (std::string("smt4") + kExe);
     const std::string key3 = url + " " + pin;
-    const std::string key4 = key3 + "\n" + Hex16(c.program_id) + " " + code_hash;
+    std::string key4 = key3 + "\n" + Hex16(c.program_id) + " " + code_hash;
+    for (const fs::path& f : OverrideFiles(game)) key4 += "\n" + f.filename().u8string() + "\n" + ReadText(f);
+    for (const CodePatch& p : kCodePatches) key4 += std::string("\n") + p.anchor + p.new_text;
     std::string crate = key4;
     for (const fs::path& f : CrateFiles(game)) crate += "\n" + f.generic_u8string() + "\n" + ReadText(game / f);
     const std::string key5 = HexHash(Sha256(reinterpret_cast<const uint8_t*>(crate.data()), crate.size()));
@@ -434,8 +518,25 @@ int Prepare(const PrepareOptions& o) {
             int d = 0, t = 0;
             return ParseCompiled(l, &d, &t) ? std::min(99, d * 100 / t) : -1;
         };
-        if (!run(4, {recomp.u8string(), "port", image.u8string(), (out / "port").u8string(), "--name", "smt4"}, compiled)) return 1;
+        if (!run(4, {recomp.u8string(), "port", image.u8string(), (out / "port").u8string(), "--name", "smt4", "--overrides",
+                     (game / "overrides").u8string()}, compiled))
+            return 1;
         if (!fs::is_regular_file(library, ec)) return Fail("3dsrecomp did not write " + library.u8string());
+        // the enhancements' hooks at places that are not function entries: patch, recompile, replace in the archive
+        std::vector<fs::path> patched;
+        if (!PatchCode(library.parent_path(), &patched, &err)) return Fail(err);
+        std::vector<std::string> archive = {GetEnv("AR"), "r", library.u8string()};
+        auto none = [](const std::string&) { return -1; };
+        for (const fs::path& f : patched) {
+            const fs::path obj = fs::path(f).replace_extension(".o");
+            Line("  patched " + f.filename().u8string());
+            // the flags 3dsrecomp compiles its code with
+            if (!run(4, {GetEnv("CC"), "-O2", "-ffp-contract=off", "-fno-math-errno", "-w", "-I", library.parent_path().u8string(), "-c",
+                         f.u8string(), "-o", obj.u8string()}, none))
+                return 1;
+            archive.push_back(obj.u8string());
+        }
+        if (!run(4, archive, none)) return 1;
         MarkDone(out / "recompile.done", key4);
         progress(4, 100);
     }

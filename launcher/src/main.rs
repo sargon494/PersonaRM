@@ -178,6 +178,8 @@ struct App {
     prep: Option<Prep>,
     missing: Vec<String>,
     installing: Option<String>,
+    /// 3DS: where the last "Report a problem" zip went, or why it failed.
+    report_msg: Option<String>,
 }
 
 impl App {
@@ -256,7 +258,7 @@ impl App {
                 }
             });
         }
-        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false, prep: None, missing: Vec::new(), installing: None };
+        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false, prep: None, missing: Vec::new(), installing: None, report_msg: None };
         // First launch, no disc set anywhere: look for the discs once (hidden `--find` forces it).
         let no_disc = !app.cfg.games.iter().any(|g| g.discs.values().any(|d| path_state(d, false) == PathState::Found));
         if (!app.cfg.scanned && no_disc) || std::env::args().any(|a| a == "--find") {
@@ -1026,7 +1028,8 @@ impl App {
         let mut dirty = false;
         let s = &mut self.settings;
         let (cap, hk_msg) = (&mut self.capture, &mut self.hk_msg);
-        let (cache, g, scale) = (&mut self.cfg.disc_cache, &mut self.cfg.games[self.sel], &mut self.cfg.ctr_scale);
+        let (cache, g, scale, co) = (&mut self.cfg.disc_cache, &mut self.cfg.games[self.sel], &mut self.cfg.ctr_scale, &mut self.cfg.ctr);
+        let (report_msg, mut report) = (&self.report_msg, false);
         let ctr = g.platform == CTR;
         let (ctx, scanning, found, secs) = (ui.ctx().clone(), self.scanning, &self.found, self.scan_secs);
         let (mut find, mut folder) = (false, None);
@@ -1106,12 +1109,48 @@ impl App {
                         dirty |= ui.horizontal(|ui| (0..=4u32).map(|n| ui.selectable_value(scale, n, if n == 0 { "Default".to_string() } else { format!("{n}x") }).changed()).fold(false, |a, b| a | b)).inner;
                         hint(ui, "Size of the window (both screens). Fullscreen: F11 in the game; Esc opens its menu.");
                     });
+                    grid_row(ui, "Screens", |ui| {
+                        dirty |= combo(ui, "ctr_layout", &mut co.layout, &[("auto", "Auto"), ("stacked", "Top over bottom"), ("side_by_side", "Side by side"), ("large_top", "Big top, small bottom"), ("top_only", "Top screen only")]);
+                        hint(ui, "Auto: top screen only with widescreen, else both. F9 / F10 in the game change it until the next PLAY.");
+                    });
+                    grid_row(ui, "Internal resolution", |ui| {
+                        egui::ComboBox::from_id_salt("ctr_res").selected_text(format!("{}x", co.resolution)).width(170.0).show_ui(ui, |ui| {
+                            for n in 1..=8u32 {
+                                dirty |= ui.selectable_value(&mut co.resolution, n, format!("{n}x")).changed();
+                            }
+                        });
+                        hint(ui, "Times the console's resolution the 3D is drawn at. 3x is the default; higher costs more GPU.");
+                    });
                     grid_row(ui, "Sound", |ui| hint(ui, "Mute under Settings applies to this game too."));
                     grid_row(ui, "Cover image (PNG)", |ui| {
                         let pick = || rfd::FileDialog::new().add_filter("PNG image", &["png"]).pick_file();
                         dirty |= path_row(ui, &mut g.cover, false, PathState::NotSet, "not set (title card)", pick);
                     });
                 });
+                heading(ui, "ENHANCEMENTS");
+                hint(ui, "All off by default. They apply at the next PLAY; no new preparation is needed.");
+                grid("ctr_enh").show(ui, |ui| {
+                    grid_row(ui, "Widescreen", |ui| {
+                        dirty |= combo(ui, "ctr_ws", &mut co.widescreen, &[("off", "Off (5:3)"), ("16:9", "16:9"), ("21:9", "21:9")]);
+                        hint(ui, "A wider 3D view, nothing stretched. Shows from the next scene change.");
+                    });
+                    let mult = |ui: &mut egui::Ui, v: &mut u32| ui.horizontal(|ui| [1u32, 2, 3, 5].map(|n| ui.selectable_value(v, n, if n == 1 { "Off".to_string() } else { format!("x{n}") }).changed()).contains(&true)).inner;
+                    grid_row(ui, "EXP", |ui| {
+                        dirty |= mult(ui, &mut co.exp);
+                        hint(ui, "EXP from battles, for the hero and the demons.");
+                    });
+                    grid_row(ui, "Macca", |ui| {
+                        dirty |= mult(ui, &mut co.macca);
+                        hint(ui, "Macca gained; spending is unchanged.");
+                    });
+                    grid_row(ui, "Negotiation", |ui| {
+                        dirty |= ui.checkbox(&mut co.easy_recruit, "Easy recruit").changed();
+                        hint(ui, "Every negotiation goes your way. Demons still ask for things.");
+                    });
+                });
+                heading(ui, "PROBLEMS");
+                report = ui.button("Report a problem").clicked();
+                hint(ui, report_msg.as_deref().unwrap_or("Saves the game's logs and settings in a zip to attach to a GitHub issue. No saves or game files."));
                 playtime_section(ui, pt, now, tz, confirm, all, &mut reset);
                 return;
             }
@@ -1231,6 +1270,9 @@ impl App {
         if find {
             self.start_scan(&ctx);
         }
+        if report {
+            self.report_ctr(&name);
+        }
         if reset {
             self.play.games.remove(&name);
             self.confirm_reset = false;
@@ -1239,6 +1281,29 @@ impl App {
             }
         }
         (dirty, play)
+    }
+
+    /// "Report a problem" (3DS): a zip of the latest logs and settings in the logs folder, shown in the file manager.
+    fn report_ctr(&mut self, name: &str) {
+        let g = &self.cfg.games[self.sel];
+        let zip = log_dir().join(format!("problem-report-{}-{}.zip", name.replace(' ', "-"), playtime::now()));
+        let made = std::fs::create_dir_all(log_dir()).map_err(|e| e.to_string()).and_then(|_| ctr_report(&zip, &ctr_dir(&g.serials[0]), &log_dir(), &self.cfg.ctr));
+        self.report_msg = Some(match made {
+            Ok(()) => {
+                let mut cmd = if cfg!(windows) {
+                    let mut c = std::process::Command::new("explorer");
+                    c.arg("/select,").arg(&zip);
+                    c
+                } else {
+                    let mut c = std::process::Command::new("xdg-open");
+                    c.arg(log_dir());
+                    c
+                };
+                let _ = cmd.spawn();
+                format!("Saved {}. Attach it to an issue with what you did and what went wrong.", zip.display())
+            }
+            Err(e) => format!("Could not write the report: {e}"),
+        });
     }
 
     fn settings_page(&mut self, ui: &mut egui::Ui) -> bool {
@@ -1521,6 +1586,15 @@ fn run_watcher(exe: &str, args: &[String]) {
     if let Some(home) = std::env::var_os("PRM_GAME_HOME") {
         // 3DS: the runtime keeps settings.toml in %APPDATA%\zakuro (~/.config/zakuro) whatever --data says: give it ours.
         let _ = std::fs::create_dir_all(&home);
+        // the screens and enhancements the launcher manages, into the runtime's settings.toml and cheat file
+        if let (Err(e), Ok(f)) = (ctr_apply(std::path::Path::new(&home), &load_launcher().ctr), log.as_ref()) {
+            use std::io::Write;
+            let _ = writeln!(&*f, "launcher: could not write the game's settings: {e}");
+        }
+        // its stdout says how a run ended (a problem report takes the log)
+        if let Some(out) = log.as_ref().ok().and_then(|f| f.try_clone().ok()) {
+            cmd.stdout(out);
+        }
         cmd.env(if cfg!(windows) { "APPDATA" } else { "XDG_CONFIG_HOME" }, &home).env_remove("PRM_GAME_HOME").current_dir(&home);
     }
     if let Ok(f) = log {

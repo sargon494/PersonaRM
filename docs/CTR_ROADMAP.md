@@ -98,8 +98,7 @@ Where things are:
   `[package.metadata.personarm]`. `games/` (not `src/ctr/`) because it is a Rust program per game, built on the
   player's PC, not part of the C++ build; Apocalypse and Japan get their own folder next to it.
 - `src/ctr/prepare.*`: the steps, called by `personarm_ctr prepare`.
-- No overrides: the game runs without them. smt4-recomp's overrides (multipliers, easy recruit, widescreen) and its
-  alignment overlay and cheats are enhancements, for step 3.
+- `games/smt4/overrides/`: the enhancements' C (step 3), passed to `3dsrecomp port --overrides`.
 
 What prepare does, five steps, each skipped on a re-run when its inputs did not change (a key per step in
 `<dir>/*.done`; the keys chain, so a new pin or another image redoes what depends on it):
@@ -108,7 +107,8 @@ What prepare does, five steps, each skipped on a re-run when its inputs did not 
 2. checks git, Rust (on Windows its GNU toolchain, `stable-x86_64-pc-windows-gnu`, used through `RUSTUP_TOOLCHAIN`
    without changing the default), a 64-bit gcc (on PATH, else winget's WinLibs or MSYS2) and at least 8 GB free;
 3. clones 3dsrecomp into `<dir>/3dsrecomp` at the pinned commit and builds it;
-4. `3dsrecomp port`: recompiles the game's code into `<dir>/port/code/librecomp.a`;
+4. `3dsrecomp port --overrides games/smt4/overrides`: recompiles the game's code into `<dir>/port/code/librecomp.a`,
+   then patches the few generated files the enhancements hook into and puts them back in the archive (step 3);
 5. copies `games/smt4` to `<dir>/game` and builds it: `<dir>/target/release/smt4(.exe)`.
 
 Everything is under `<dir>`; it refuses a `<dir>` inside the image's folder or inside the PersonaRM folder. Output
@@ -170,12 +170,63 @@ launcher's data disk (usually C:); Linux untested.
 
 Done when: a player with the USA image goes from the launcher to the title screen without a command line.
 
-### Step 3: our own layer
+### Step 3: our own layer (done)
 
-On top of the runtime: PersonaRM settings, F5 reports, widescreen and other enhancements, as on the
-Persona 2 side.
+What the player sees on the SMT IV page (details in docs/LAUNCHER.md, "Shin Megami Tensei IV"):
 
-Done when: each of these works in SMT IV USA and is documented.
+- **Screens** (Auto / Top over bottom / Side by side / Big top small bottom / Top screen only; Auto = top screen only
+  with widescreen, else top over bottom) and **Internal resolution** (1x-8x, default 3x). With **Widescreen** they are
+  the runtime's `layout`, `resolution` and `top_shape` in `settings.toml`. The runtime has no fullscreen-at-start,
+  vsync or frame-limit setting, so none is offered (F11 in the game is fullscreen).
+- **Enhancements**, all off by default: **Widescreen** Off / 16:9 / 21:9 (the game's own projection made wider, Hor+,
+  plus the matching top-screen shape), **EXP** x2/x3/x5 (hero and demons, from battles), **Macca** x2/x3/x5,
+  **Easy recruit**. None needs a new preparation to turn on or off.
+- **Report a problem**: a zip in the launcher's `logs` folder with the runtime's logs, the game's output,
+  `prepare.log`, `settings.toml`, the cheat file and an `about.txt`; never saves, states or game files. Shown in the
+  file manager.
+
+How:
+
+- The enhancements are smt4-recomp's (MIT): three overrides in `games/smt4/overrides` (Macca and App Points at
+  function entries, the rest as hooks) and five patches of the generated C at instructions that are not function
+  entries (`kCodePatches` in `src/ctr/prepare.cpp`, anchored on the instruction comments 3dsrecomp writes, refused
+  if the code is not the expected one). Prepare compiles them in always; each hook does nothing until a control byte
+  in unused BSS slack (`0x004EFF00`-`0x004EFF05`) is written, and the launcher writes those with cheats that are on.
+  So toggling is a runtime change; only the first PLAY after this update re-prepares (the overrides and patches are
+  in step 4's key).
+- The watcher (`PersonaRM --run`, with `PRM_GAME_HOME`) writes, just before it starts the game, the managed keys of
+  `<title>/zakuro/settings.toml` (line-based: other keys, tables and the player's in-game changes are kept) and the
+  launcher's named entries of `<title>/data/cheats/<title>.txt` (the player's own cheats are kept). The game's stdout
+  now goes to `logs/personarm_sdl.log` with its stderr, so a report has the run's summary.
+- No in-game F5 report: the runtime gives the game program only a per-frame overlay hook with its memory, no keys and
+  no screenshot, and F5 is its save state; the launcher button is the report.
+
+Measured on the owner's PC (USA image, launcher data dir moved to `D:` with `APPDATA` / `LOCALAPPDATA`, step 2's
+build copied in): the preparation redid steps 4 and 5 for the overrides in 12 min 6 s (3 overrides, 4 files
+patched); a re-run skipped every step in 0.09 s. Then the game through the watcher with `--mute --headless 600`
+(about 1 s each including start-up), 600 frames every time, 0.30% interpreted, no warnings:
+
+| Run | 600 frames in | `settings.toml` | cheats on |
+|---|---|---|---|
+| defaults | 0.63 s | `layout = "stacked"`, `top_shape = "console"`, `resolution = 3` | none |
+| widescreen 16:9 | 0.46 s | `top_only`, `wide16x9`, 3 | Widescreen 16:9 |
+| EXP x3 | 0.55 s | `stacked`, `console`, 3 | Hero EXP x3, Demon EXP x3 |
+| Macca x5 | 0.46 s | `stacked`, `console`, 3 | Macca x5 |
+| easy recruit | 0.46 s | `stacked`, `console`, 3 | Easy Recruit |
+| all on, 21:9, side by side, 2x | 0.34 s | `side_by_side`, `wide21x9`, 2 | 5 |
+| all off again | 0.46 s | `stacked`, `console`, 3 | none (the launcher's entries removed) |
+
+The runtime's own keys (`console_id`, `scale`, keys...) stayed as it wrote them; the player's real `%APPDATA%\zakuro`
+and Persona 2 settings were untouched.
+
+Gaps: 600 headless frames stay at the title screen, so the hooks were checked to be compiled and linked
+(`smt4_widen_aspect`, `smt4_boost_exp`, `smt4_boost_demon_exp`, `smt4_talk_debug` in the program) and their cheats to
+load and run, not seen in play (a battle, a negotiation, a wider 3D scene); they are upstream's code at the same
+recompiler commit. Not taken: App Points multipliers, the alignment display and notices, the other upstream cheats,
+the runtime's built-in 60 FPS code (it runs the whole game twice as fast). The GUI was not driven (the watcher path
+was run with the launcher's arguments). Linux untested.
+
+Done when: each of these works in SMT IV USA and is documented. **Done** (with the gap above).
 
 ### Step 4: SMT IV: Apocalypse and Japan
 

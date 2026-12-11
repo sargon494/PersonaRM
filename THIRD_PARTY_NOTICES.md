@@ -19,7 +19,9 @@ on your PC, into the game program it makes from your own copy of the game. Each 
   linked into the program. MIT as declared in its Cargo.toml (the repository has no LICENSE file).
 - **Zakuro** (github.com/fearkov/zakuro), Copyright (c) 2026 fearkov: the 3DS runtime the program is built on.
 - **smt4-recomp** (github.com/Invictus-potens/smt4-recomp), Copyright (c) 2026 felip: `games/smt4` (the game crate,
-  its `build.rs` and `Cargo.lock`) and the order of the steps and the tool detection in `src/ctr/prepare.cpp` are
+  its `build.rs` and `Cargo.lock`), the order of the steps and the tool detection in `src/ctr/prepare.cpp`, the
+  enhancements in `games/smt4/overrides` (widescreen, EXP and Macca multipliers, easy recruit), their code patches
+  (`kCodePatches` in `src/ctr/prepare.cpp`) and their cheat codes (`smt4_cheats` in `launcher/src/model.rs`) are
   adapted from it.
 
 ```

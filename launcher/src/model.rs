@@ -108,6 +108,33 @@ pub struct LauncherConfig {
     pub disc_cache: crate::disc::Cache,
     /// 3DS games: window scale (`--scale`), 0 = the runtime's own setting.
     pub ctr_scale: u32,
+    /// 3DS games: screens and enhancements, written to the runtime's files before each PLAY (`ctr_apply`).
+    pub ctr: CtrOptions,
+}
+
+/// What the launcher manages of a 3DS game: a few keys of the runtime's settings.toml, and the enhancements
+/// (games/smt4/overrides, compiled in by prepare) as cheats that are on. Everything else in those files is the player's.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct CtrOptions {
+    /// "auto" (top screen only with widescreen, else top over bottom), or the runtime's value: "stacked",
+    /// "side_by_side", "large_top", "top_only".
+    pub layout: String,
+    /// How many times the console's resolution the 3D is drawn at, 1-8.
+    pub resolution: u32,
+    /// "off" | "16:9" | "21:9": the game draws a wider 3D view and the top screen is shown that wide.
+    pub widescreen: String,
+    /// Multipliers (1 = off, 2, 3, 5): EXP of the hero and the demons from battles; Macca gained.
+    pub exp: u32,
+    pub macca: u32,
+    /// Every demon negotiation goes the player's way.
+    pub easy_recruit: bool,
+}
+
+impl Default for CtrOptions {
+    fn default() -> Self {
+        Self { layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false }
+    }
 }
 
 impl Default for LauncherConfig {
@@ -122,6 +149,7 @@ impl Default for LauncherConfig {
             scanned: false,
             disc_cache: Default::default(),
             ctr_scale: 0,
+            ctr: CtrOptions::default(),
             games: vec![Game {
                 name: "Persona 2: Eternal Punishment".into(),
                 serials: ["SLPS-02785", "SLPS-02786", "SLUS-01158", "SLUS-01339"].map(String::from).to_vec(),
@@ -615,6 +643,147 @@ pub fn ctr_game_args(image: &str, data: &std::path::Path, mute: bool, scale: u32
     a
 }
 
+/// The runtime's settings.toml keys the launcher manages, as TOML values.
+pub fn ctr_settings(o: &CtrOptions) -> Vec<(&'static str, String)> {
+    let layout = match o.layout.as_str() {
+        "auto" if o.widescreen != "off" => "top_only",
+        "auto" => "stacked",
+        l => l,
+    };
+    let shape = match o.widescreen.as_str() {
+        "16:9" => "wide16x9",
+        "21:9" => "wide21x9",
+        _ => "console",
+    };
+    vec![("layout", format!("\"{layout}\"")), ("top_shape", format!("\"{shape}\"")), ("resolution", o.resolution.clamp(1, 8).to_string())]
+}
+
+/// Sets top-level `key = value` lines of a TOML text, keeping every other line as it is: a key is replaced
+/// where it is, else added before the first [table] (top-level keys must come before it).
+pub fn toml_set(text: &str, kv: &[(&str, String)]) -> String {
+    let mut lines: Vec<String> = strip_bom(text).lines().map(String::from).collect();
+    for (k, v) in kv {
+        let table = lines.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(lines.len());
+        let is_key = |l: &String| l.trim_start().strip_prefix(k).is_some_and(|r| r.trim_start().starts_with('='));
+        let line = format!("{k} = {v}");
+        match lines[..table].iter().position(is_key) {
+            Some(i) => lines[i] = line,
+            None => {
+                let at = (0..table).rev().find(|&i| !lines[i].trim().is_empty()).map_or(0, |i| i + 1); // before the blank lines
+                lines.insert(at, line)
+            }
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
+/// Every cheat name the SMT IV enhancements use, and the ones `o` turns on with their code.
+pub fn smt4_cheats(o: &CtrOptions) -> (Vec<String>, Vec<(String, String)>) {
+    let mut all = Vec::new();
+    let mut on = Vec::new();
+    let mut add = |name: String, code: String, is_on: bool| {
+        if is_on {
+            on.push((name.clone(), code));
+        }
+        all.push(name);
+    };
+    add("Widescreen 16:9".into(), "204EFF04 00000001".into(), o.widescreen == "16:9");
+    add("Widescreen 21:9".into(), "204EFF04 00000002".into(), o.widescreen == "21:9");
+    for n in [2, 3, 5] {
+        add(format!("Macca x{n}"), format!("204EFF00 {n:08X}"), o.macca == n);
+        add(format!("Hero EXP x{n}"), format!("204EFF01 {n:08X}"), o.exp == n);
+        add(format!("Demon EXP x{n}"), format!("204EFF03 {n:08X}"), o.exp == n);
+    }
+    add("Easy Recruit".into(), "204EFF05 00000001".into(), o.easy_recruit);
+    (all, on)
+}
+
+/// A cheat file (`[name]` blocks, the runtime's format) without the blocks named in `managed`, then the
+/// cheats in `on`, turned on. The player's own cheats are kept as they are.
+pub fn cheats_merge(text: &str, managed: &[String], on: &[(String, String)]) -> String {
+    let mut out = String::new();
+    let mut keep = true;
+    for l in strip_bom(text).lines() {
+        let t = l.trim();
+        if t.len() >= 2 && t.starts_with('[') && t.ends_with(']') {
+            keep = !managed.iter().any(|m| *m == t[1..t.len() - 1]);
+        }
+        if keep {
+            out += l;
+            out += "\n";
+        }
+    }
+    if !out.is_empty() && !out.ends_with("\n\n") {
+        out += "\n";
+    }
+    for (name, code) in on {
+        out += &format!("[{name}]\n*citra_enabled\n*Set by the PersonaRM launcher at each PLAY.\n{code}\n\n");
+    }
+    out
+}
+
+/// Before a 3DS game starts: its settings.toml (`<home>/zakuro`, see run_watcher) and its cheat file
+/// (`<home>/data/cheats/<title>.txt`) get what the launcher manages.
+pub fn ctr_apply(home: &std::path::Path, o: &CtrOptions) -> std::io::Result<()> {
+    let settings = home.join("zakuro").join("settings.toml");
+    std::fs::create_dir_all(home.join("zakuro"))?;
+    std::fs::write(&settings, toml_set(&std::fs::read_to_string(&settings).unwrap_or_default(), &ctr_settings(o)))?;
+    let title = home.file_name().unwrap_or_default().to_string_lossy();
+    if title != SMT4_TITLE {
+        return Ok(());
+    }
+    let cheats = home.join("data").join("cheats").join(format!("{title}.txt"));
+    let old = std::fs::read_to_string(&cheats).unwrap_or_default();
+    let (all, on) = smt4_cheats(o);
+    let new = cheats_merge(&old, &all, &on);
+    if new != old && !(old.is_empty() && on.is_empty()) {
+        std::fs::create_dir_all(cheats.parent().unwrap_or(home))?;
+        std::fs::write(&cheats, new)?;
+    }
+    Ok(())
+}
+
+/// "Report a problem" for a 3DS game: the files that say what happened, as (name in the zip, path). Logs and
+/// settings only: never saves, states, the image or anything built from it.
+pub fn ctr_report_files(home: &std::path::Path, logs: &std::path::Path) -> Vec<(String, PathBuf)> {
+    let title = home.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    [
+        ("game.log", home.join("data").join("zakuro.log")),
+        ("game.previous.log", home.join("data").join("zakuro.previous.log")),
+        ("game-output.log", logs.join("personarm_sdl.log")),
+        ("prepare.log", logs.join("prepare.log")),
+        ("settings.toml", home.join("zakuro").join("settings.toml")),
+        ("cheats.txt", home.join("data").join("cheats").join(format!("{title}.txt"))),
+    ]
+    .into_iter()
+    .filter(|(_, p)| p.is_file())
+    .map(|(n, p)| (n.to_string(), p))
+    .collect()
+}
+
+/// Writes the report zip: `about.txt` (launcher version, system, the options) and `ctr_report_files`.
+pub fn ctr_report(zip_path: &std::path::Path, home: &std::path::Path, logs: &std::path::Path, o: &CtrOptions) -> Result<(), String> {
+    use std::io::Write;
+    let e = |x: &dyn std::fmt::Display| x.to_string();
+    let mut w = zip::ZipWriter::new(std::fs::File::create(zip_path).map_err(|x| e(&x))?);
+    let opt = zip::write::SimpleFileOptions::default();
+    let about = format!(
+        "PersonaRM launcher {}\n{} {}\ntitle {}\noptions {o:?}\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        home.file_name().unwrap_or_default().to_string_lossy()
+    );
+    w.start_file("about.txt", opt).map_err(|x| e(&x))?;
+    w.write_all(about.as_bytes()).map_err(|x| e(&x))?;
+    for (name, p) in ctr_report_files(home, logs) {
+        w.start_file(name, opt).map_err(|x| e(&x))?;
+        w.write_all(&std::fs::read(&p).map_err(|x| e(&x))?).map_err(|x| e(&x))?;
+    }
+    w.finish().map_err(|x| e(&x))?;
+    Ok(())
+}
+
 /// One line of `personarm_ctr prepare` (src/ctr/prepare.h). The tools' own lines (indented) are None.
 #[derive(Debug, PartialEq)]
 pub enum PrepLine {
@@ -1036,5 +1205,81 @@ mod tests {
         }
         assert_eq!(install_commands("rust").last().unwrap()[..4], ["rustup", "toolchain", "install", "stable-x86_64-pc-windows-gnu"]);
         assert!(install_commands("other").is_empty());
+    }
+
+    #[test]
+    fn ctr_settings_follow_widescreen() {
+        let mut o = CtrOptions::default();
+        assert_eq!(ctr_settings(&o), [("layout", "\"stacked\"".to_string()), ("top_shape", "\"console\"".into()), ("resolution", "3".into())]);
+        o.widescreen = "16:9".into();
+        assert_eq!(ctr_settings(&o)[..2], [("layout", "\"top_only\"".to_string()), ("top_shape", "\"wide16x9\"".into())]);
+        o.layout = "side_by_side".into();
+        o.resolution = 20;
+        assert_eq!(ctr_settings(&o)[0].1, "\"side_by_side\"");
+        assert_eq!(ctr_settings(&o)[2].1, "8");
+    }
+
+    #[test]
+    fn toml_set_keeps_the_rest() {
+        let text = "\u{feff}language = \"german\"\nlayout = \"large_top\"\nresolution=5\n\n[keys]\na = \"KeyK\"\nlayout = \"in a table\"\n";
+        let out = toml_set(text, &[("layout", "\"top_only\"".into()), ("resolution", "2".into()), ("top_shape", "\"wide16x9\"".into())]);
+        assert_eq!(out, "language = \"german\"\nlayout = \"top_only\"\nresolution = 2\ntop_shape = \"wide16x9\"\n\n[keys]\na = \"KeyK\"\nlayout = \"in a table\"\n");
+        // a key whose name starts like another one is not it
+        assert_eq!(toml_set("layouts = 1", &[("layout", "\"x\"".into())]), "layouts = 1\nlayout = \"x\"\n");
+        assert_eq!(toml_set("", &[("resolution", "3".into())]), "resolution = 3\n");
+        // applying twice changes nothing
+        assert_eq!(toml_set(&out, &[("layout", "\"top_only\"".into())]), out);
+    }
+
+    #[test]
+    fn cheats_merge_keeps_the_players() {
+        let mut o = CtrOptions { widescreen: "16:9".into(), exp: 3, ..Default::default() };
+        let (all, on) = smt4_cheats(&o);
+        assert_eq!(all.len(), 12);
+        assert_eq!(on, [("Widescreen 16:9".to_string(), "204EFF04 00000001".to_string()), ("Hero EXP x3".into(), "204EFF01 00000003".into()), ("Demon EXP x3".into(), "204EFF03 00000003".into())]);
+        let player = "[Max Macca]\n*citra_enabled\n08291C8C 000F423F\n\n[Macca x2]\n*citra_enabled\n204EFF00 00000002\n";
+        let out = cheats_merge(player, &all, &on);
+        assert!(out.starts_with("[Max Macca]\n*citra_enabled\n08291C8C 000F423F\n\n[Widescreen 16:9]\n*citra_enabled\n"));
+        assert!(!out.contains("Macca x2") && out.contains("[Demon EXP x3]\n*citra_enabled\n*Set by the PersonaRM launcher at each PLAY.\n204EFF03 00000003\n"));
+        // all off again: only the player's cheat is left, and re-applying is stable
+        o = CtrOptions::default();
+        let (all, on) = smt4_cheats(&o);
+        assert!(on.is_empty());
+        let off = cheats_merge(&out, &all, &on);
+        assert_eq!(off, "[Max Macca]\n*citra_enabled\n08291C8C 000F423F\n\n");
+        assert_eq!(cheats_merge(&off, &all, &on), off);
+        assert_eq!(cheats_merge("", &all, &on), "");
+    }
+
+    #[test]
+    fn ctr_apply_and_report() {
+        let root = std::env::temp_dir().join(format!("prm-ctr-{}", std::process::id()));
+        let home = root.join(SMT4_TITLE);
+        let logs = root.join("logs");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(home.join("zakuro")).unwrap();
+        std::fs::create_dir_all(home.join("data").join("saves")).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(home.join("zakuro").join("settings.toml"), "show_fps = true\nconsole_id = 7\n\n[keys]\na = \"KeyK\"\n").unwrap();
+        std::fs::write(home.join("data").join("saves").join("save.bin"), "SAVE").unwrap();
+        std::fs::write(home.join("data").join("zakuro.log"), "log line").unwrap();
+        std::fs::write(logs.join("prepare.log"), "step 1/5").unwrap();
+        let o = CtrOptions { widescreen: "21:9".into(), easy_recruit: true, ..Default::default() };
+        ctr_apply(&home, &o).unwrap();
+        let toml = std::fs::read_to_string(home.join("zakuro").join("settings.toml")).unwrap();
+        assert!(toml.contains("show_fps = true\nconsole_id = 7\nlayout = \"top_only\"\ntop_shape = \"wide21x9\"\nresolution = 3\n\n[keys]"));
+        let cheats = std::fs::read_to_string(home.join("data").join("cheats").join(format!("{SMT4_TITLE}.txt"))).unwrap();
+        assert!(cheats.contains("[Widescreen 21:9]") && cheats.contains("[Easy Recruit]"));
+        // the report: logs and settings, never the saves
+        let zip_path = root.join("report.zip");
+        ctr_report(&zip_path, &home, &logs, &o).unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
+        let mut names: Vec<String> = z.file_names().map(String::from).collect();
+        names.sort();
+        assert_eq!(names, ["about.txt", "cheats.txt", "game.log", "prepare.log", "settings.toml"]);
+        let mut about = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("about.txt").unwrap(), &mut about).unwrap();
+        assert!(about.contains(SMT4_TITLE) && about.contains("easy_recruit: true"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
