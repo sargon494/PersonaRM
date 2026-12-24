@@ -26,8 +26,10 @@ Step 4 of docs/CTR_ROADMAP.md.
 - To the title screen SMT IV opens **11 services, uses 20 svcs and 47 service commands**: the first milestone of our
   runtime is much smaller than the 30 services of the exheader suggest.
 - **Milestone 1, first part (headless): our runtime runs SMT IV's first 600 frames with the same services, the same
-  service commands and the same svc counts (within 3) as Zakuro**, with no GPU or audio yet (below). It needs a
-  library prepared with the places Zakuro interpreted until the interpreter (milestone 2) exists.
+  service commands and the same svc counts (within 3) as Zakuro**, with no GPU or audio yet (below).
+- **Milestone 2, first part: our own ARM11 interpreter** runs the code 3dsrecomp did not find, so the plain library
+  `prepare` makes (no hints) runs the same 600 frames: the same services and service commands as Zakuro, svc counts
+  within 5, 0.6 s (below).
 
 ## What was measured
 
@@ -280,6 +282,7 @@ traces compare line for line):
 | `loader.cpp` | opens the prepared library (`LoadLibrary`/`dlopen`, refuses an ABI other than 4), maps .text/.rodata/.data/BSS from the exheader and the decompressed `.code`, the stack, the config and shared pages, and makes the main thread at the entry |
 | `kernel.cpp` | objects and handles, threads (one Context each, switched on svcs by priority, with Zakuro's starvation relief and costs), waits with timeouts, the run loop (frames, audio frames, preemption) and the svcs below |
 | `services.cpp` | `srv:` and the IPC command buffer, then the title-screen services below; the RomFS builder for the system's bad word list |
+| `dsp.cpp` | `dsp::DSP` and the audio frames; the firmware itself is `src/ctr/audio` (docs/CTR_AUDIO.md) |
 | `runtime.h` | the Runtime, its threads and objects, and the service state |
 
 **svcs (30):** ControlMemory 0x01, CreateThread 0x08, ExitThread 0x09, SleepThread 0x0A, Get/SetThreadPriority
@@ -293,22 +296,22 @@ SendSyncRequest 0x32, GetProcessId 0x35, GetThreadId 0x37, GetResourceLimit 0x38
 `fs:USER` (the RomFS read from the image through `cartridge`, the system's bad word list built in memory, the play
 coins' extra data in memory, save data answered "not formatted") and its file sessions; `gsp::Gpu` (the command queue
 in shared memory taken and answered with the interrupts a GPU would raise, the frame interrupts, nothing drawn);
-`hid:USER` (shared memory and events, nothing pressed); `dsp::DSP` (the pipes and the semaphore, silent); `cfg:u`,
+`hid:USER` (shared memory and events, nothing pressed); `dsp::DSP` (the pipes and the semaphore; the voices played and mixed, docs/CTR_AUDIO.md); `cfg:u`,
 `ptm:u`, `ndm:u`, `ac:u`, `nim:aoc`; `am:app` has no command yet. Anything else stops the run with a message naming
-it: an svc, a service, a command, a GX command, an unmapped access, or code the library does not have.
+it: an svc, a service, a command, a GX command, an unmapped access, or an instruction the interpreter does not have.
 
-**How to run it** (headless, nothing on screen or speakers):
+**How to run it** (nothing on screen; `--mute` for no sound, `--dump-audio <wav>` to keep it):
 
 ```
 personarm_ctr prepare <image> --out <dir>
-personarm_ctr run <image> --native <dir>/smt4.dll --frames 600 --trace ours.log
+personarm_ctr run <image> --native <dir>/smt4.dll --frames 600 --trace ours.log --mute
 scripts/ctr-trace-summary.sh ours.log                    # the same summary as Zakuro's trace
 scripts/ctr-trace-diff.sh zakuro-trace.log ours.log      # each thread's first call that differs
 ```
 
-**How far it gets.** With the library `prepare` makes today the run stops after 6 svcs: the game's start-up calls a
-constructor through a function pointer (`blx r0` to 0x003F19B0) that 3dsrecomp's analysis did not find, and Zakuro
-interprets (0.30% of the first 600 frames). Without an interpreter we stop there. 3dsrecomp takes such places as
+**How far it gets.** Before the interpreter (milestone 2, below), the library `prepare` makes stopped after 6 svcs:
+the game's start-up calls a constructor through a function pointer (`blx r0` to 0x003F19B0) that 3dsrecomp's analysis
+did not find, and Zakuro interprets (0.30% of the first 600 frames). 3dsrecomp takes such places as
 "hints" (`%APPDATA%\3dsrecomp\<title id>.hints`, `$XDG_DATA_HOME/3dsrecomp` on Linux, an address a line); the 520
 places Zakuro interpreted in the measurement runs give 63 new functions, and with that library (prepared with
 `APPDATA` pointing at a folder holding them; nothing of it in the repository, `.hints` files never ship) **all 600
@@ -316,13 +319,63 @@ frames run in under a second**: the same 11 services opened the same number of t
 with the same counts, the same svcs, each count within 3 of Zakuro's (ArbitrateAddress 6,726 against 6,723,
 SleepThread 1,200 against 1,198...). Per thread, the order matches Zakuro's for the first 1,360 calls of the main
 thread and 1,848 of thread3; the first difference is timing, not a wrong answer: the sound thread (thread6) at its
-345th call goes to its next audio frame one wait earlier, because our silent DSP does not write the frame counters and
-voice statuses Zakuro's does (the audio part of milestone 1). The other threads' first differences are of the same
+345th call goes to its next audio frame one wait earlier, because our audio frames fall elsewhere than Zakuro's: a
+block's overshoot at the boundaries, which Zakuro interprets up to (docs/CTR_AUDIO.md, "The sound thread's divergence"). The other threads' first differences are of the same
 kind, a lock wait more or less in a loop that then goes on the same.
 
-Shortcuts, each marked `shortcut:` in the code: no interpreter (milestone 2), so `recomp_origins` is not checked and a
-block left without budget runs anyway (a block's overshoot); the play coins and save data are not kept between runs
-(milestone 5); no input; thread slots are not reused.
+Shortcuts, each marked `shortcut:` in the code: `recomp_origins` is not checked, so changed code still runs
+recompiled; the play coins and save data are not kept between runs (milestone 5); no input; thread slots are not
+reused.
+
+## Milestone 2, first part: the interpreter
+
+`src/ctr/runtime/interpreter.*` (about 1,200 lines) runs one ARM11 instruction at a time on the same Context and page
+tables as the recompiled code: ARMv6K ARM and Thumb (Thumb-1 with the ARMv6 additions), conditions, data processing,
+all multiplies (long, DSP halfword, dual, most-significant), the ARMv6 media instructions (parallel add/sub plain,
+saturating and halving, pack, saturate, extend, reverse, select, usad8), every load and store (halfword, doubleword,
+ldm/stm, ldrex/strex in all sizes on the Context's monitor, swp), svc (leaves as the recompiled code's do), mrs/msr
+(flags and GE), cps/setend as no-ops, VFPv2 single and double (arithmetic, short vectors, compares, conversions with
+fpscr's rounding mode, vmrs/vmsr, vldr/vstr/vldm/vstm, the moves), and cp15's TLS register and cache operations.
+Where the manual leaves a choice it does what the generated code does (rounding once, flush-to-zero on results, the
+media helpers of `recomp.h`), so an instruction gives the same answer in both. An undefined instruction, a bkpt, an
+unknown cp15 register or a branch to an unmapped page stops the run with a message naming the address and opcode.
+No decode cache and no JIT.
+
+The run loop (`RunCode` in `kernel.cpp`) calls the library's code where it has an entry and the interpreter
+elsewhere, one instruction for one unit of budget, looking r15 up again after each, so the recompiled code takes over
+as soon as execution reaches an address it knows. As in Zakuro, the interpreter also runs the last instructions
+before a deadline when the budget left is shorter than the next block (this replaces the block overshoot of
+milestone 1). `Host::interpret` (the instructions the generator left, `INTERPRET`) runs the same interpreter. Tests:
+`tests/unit/test_ctr_interpreter.cpp`, per class of instruction (ARM, Thumb, VFP) and the hand-back to recompiled code.
+
+**Measured** on the owner's PC, USA image, the library `prepare` makes with no hints:
+
+| | stock library | library with Zakuro's 520 hints |
+|---|---|---|
+| 600 frames (`run --frames 600 --mute`) | **0.58-0.59 s** (whole process) | 0.6 s |
+| instructions interpreted | 614,669 | 39,527 |
+| svcs / requests | 31,061 / 4,767 | 31,055 / 4,767 |
+| against Zakuro's trace | the same 11 services, the same 47 commands with the same counts; svc counts within 5 (ArbitrateAddress 6,728 against 6,723, SleepThread 1,200 against 1,198) | the same, within 3 |
+| 3600 frames | 2.9 s, 728,420 interpreted | |
+
+Per thread the stock run follows Zakuro's order for the first 1,410 calls of the main thread and 1,887 of thread3, and
+all calls of the other five (thread4's 10,529 and thread6's 12,491 included); the first differences are timing, a
+wait more or less, as in milestone 1. Hints are no longer needed.
+
+Not done yet in milestone 2: checking `recomp_origins` (stale functions to the interpreter), `--interpreter` (a run
+with no library), and the instruction-by-instruction check against the generated code.
+
+## All four parts together: the title menu
+
+With the interpreter, input and saves, audio and the GPU in one build, the library `prepare` makes (no hints) and an
+input script pressing A at frames 650, 900, 1200 and 1500 (`run --frames 2400 --mute --input-script ... --dump-frame ...`):
+
+- the game formats its save data, plays its opening, shows the title menu (New Game, Load Game, Audio Settings,
+  Add-On Content) and opens the Load screen, which says No Data;
+- 2,400 frames take 107 s on the owner's PC (about 22 frames a second), almost all of it in the software rasterizer
+  (786 million pixels); 785,762 instructions interpreted;
+- the bottom screen draws correctly; the top screen's title logo and the opening have scrambled textures, still to be
+  found (docs/CTR_GPU.md).
 
 ## Runtime layout (`src/ctr/`)
 
@@ -338,7 +391,7 @@ hint:
 | `code.*` | loads the DLL, its tables, `lookup` (binary search + direct-mapped cache), origins hashing, the run loop | 315 |
 | `memory.*` | the guest address space: FCRAM (128 MiB backing, 64 MiB to the application), VRAM 6 MiB at `0x1F000000`, DSP RAM, the config and shared pages (`0x1FF80000`, `0x1FF81000`), TLS; heap at `0x08000000`, linear heap at `0x14000000` (kernel 2.32); the two page tables (2 x 8 MiB of pointers); null pages where the host must see accesses | 1,556 |
 | `loader.*` | `.code` into text/rodata/data/BSS per the exheader, stack top `0x10000000`, the main thread (priority 48), its TLS, start at the entry | 573 |
-| `cpu/arm_interp.*` | ARMv6K ARM + Thumb + VFPv2 interpreter on the same `Context` | 5,145 |
+| `runtime/interpreter.*` (exists) | ARMv6K ARM + Thumb + VFPv2 interpreter on the same `Context` | 5,145 |
 | `kernel/` | handles (512), threads with priorities and budget-based switching, events, mutexes, semaphores, timers, address arbiters, shared memory blocks, ports and sessions, `ControlMemory`, the svc table (20 svcs to the title screen; the exheader allows 51; Zakuro has 41) | 2,815 |
 | `services/` | `srv:` and IPC (the command buffer at TLS + `0x80`, translate parameters: handles, buffers, static buffers), then each service | 13,554 in all |
 | `gpu/` | `gsp::Gpu` (shared-memory command queue, interrupts as events, framebuffer info), PICA200 (command lists, registers, vertex loading, vertex shaders, TEV, blending, textures, display transfers) on SDL_gpu | 789 + 28,162 |
@@ -379,7 +432,7 @@ The launcher keeps running SMT IV on Zakuro until milestone 5. Our runtime is a 
 |---|---|---|---|
 | 0 | **First PLAY without Rust, git or gcc**, still on Zakuro: prepare runs the prebuilt 3dsrecomp, compiles with libtcc into a DLL, and the release ships a prebuilt Zakuro program that loads it (`--recompiled`). Save the reference traces. | the launcher's first PLAY takes under a minute on the owner's PC; the release has no Rust project. **Done** (14-15.5 s, above; traces left to milestone 1) | `prepare.cpp`, release workflow; days |
 | 1 | **Title screen on our runtime:** `code`, `memory`, `loader`, the kernel for the 20 svcs, `srv:` + IPC, the 11 services (`dsp::DSP` silent, the small ones answering what Zakuro answers), `gsp::Gpu` and the PICA200 path the title screen draws with, presented through `src/rendering` | the title screen on screen; svc/IPC traces match Zakuro's for 600 frames. **First part done** (headless, above): the same services, commands and svc counts for 600 frames; the GPU and audio parts are next | 8-12k lines C++, the largest milestone |
-| 2 | ARM interpreter (fallback, stale functions, `--interpreter`), checked instruction by instruction against the generated code, as 3dsrecomp's `verify` does against Zakuro's | the title screen in both modes, same frames | 4-5k lines |
+| 2 | ARM interpreter (fallback, stale functions, `--interpreter`), checked instruction by instruction against the generated code, as 3dsrecomp's `verify` does against Zakuro's | the title screen in both modes, same frames. **First part done** (above): the interpreter, and the stock library runs the 600 frames | 4-5k lines |
 | 3 | GPU for play: all TEV modes, fog, fragment lighting, texture formats (ETC1, A4, L4...), depth/stencil, the screen layouts, internal resolution, widescreen. Texture replacement reads the Citra/Azahar custom texture pack format (PNG files named by the texture hash, `pack.json`), so the community HD packs for SMT IV work when the player installs one; we never ship or download packs | new game to the first battle, frames close to Zakuro's | 8-12k lines |
 | 4 | Audio: DSP voices, ADPCM, mixer, AAC if used, on `src/audio` | music and effects match | 2-3k lines |
 | 5 | Saves (save data and extdata; a save made on Zakuro loads), settings and enhancements (the same overrides and patches), report a problem; the launcher switches to our runtime | every SMT IV setting works; a Zakuro save continues | ~2k lines |

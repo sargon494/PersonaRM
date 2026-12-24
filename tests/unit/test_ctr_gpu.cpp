@@ -1,0 +1,264 @@
+// Tests for src/ctr/gpu: texel and pixel formats, the command-list decoder, the vertex shader interpreter, and one
+// draw and one display transfer end to end, on a few KiB of fake guest memory. No game data.
+#undef NDEBUG
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+#include "ctr/gpu/pica.h"
+
+using namespace personarm::ctr::gpu;
+
+static int g_checks = 0;
+#define CHECK(c) do { ++g_checks; if (!(c)) { std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); std::abort(); } } while (0)
+
+constexpr uint32_t kBase = 0x20000000;  // the fake memory's physical address
+static std::vector<uint8_t> g_mem(0x10000);
+static uint8_t* HostOf(uint32_t pa, uint32_t size) {
+    return pa >= kBase && pa - kBase + uint64_t(size) <= g_mem.size() ? &g_mem[pa - kBase] : nullptr;
+}
+
+static uint32_t ToF24(float f) {
+    uint32_t b;
+    std::memcpy(&b, &f, 4);
+    const uint32_t sign = b >> 31, e = b >> 23 & 0xFF;
+    return e == 0 ? sign << 23 : sign << 23 | (e - 64) << 16 | (b & 0x7FFFFF) >> 7;
+}
+
+static void TestFormats() {
+    CHECK(F24(0x3F0000) == 1.0f && F24(0xC00000) == -2.0f && F24(0) == 0.0f && F24(ToF24(0.375f)) == 0.375f);
+    uint8_t p[4];
+    EncodeColor(Color::RGB565, 0xFF00FF00, p);  // green
+    CHECK(p[0] == 0xE0 && p[1] == 0x07 && DecodeColor(Color::RGB565, p) == 0xFF00FF00);
+    EncodeColor(Color::RGBA8, 0x80332211, p);
+    CHECK(p[0] == 0x80 && p[1] == 0x33 && p[3] == 0x11 && DecodeColor(Color::RGBA8, p) == 0x80332211);
+    EncodeColor(Color::RGB5A1, 0xFFFFFFFF, p);
+    CHECK(p[0] == 0xFF && p[1] == 0xFF);
+    const uint8_t rgba4[2] = {0x2F, 0x8A};
+    CHECK(DecodeColor(Color::RGBA4, rgba4) == 0xFF22AA88u);  // r 8, g A, b 2, a F
+    CHECK(ScreenFormat(2) == Color::RGB565 && BufferFormat(2) == Color::RGB5A1 && BytesPerPixel(Color::RGB8) == 3);
+    // 8x8 tiles in Morton order: (3, 5) is texel 39, the second tile starts at 64
+    CHECK(TiledOffset(3, 5, 16, 4) == 39 * 4 && TiledOffset(8, 0, 16, 1) == 64 && TiledOffset(0, 8, 16, 1) == 128);
+
+    std::vector<uint8_t> t(8 * 8 * 4);
+    const uint8_t abgr[4] = {0x40, 0x30, 0x20, 0x10};
+    std::memcpy(&t[39 * 4], abgr, 4);
+    CHECK(DecodeTexel(RGBA8, t.data(), 8, 3, 5) == 0x40302010u);
+    t.assign(64, 0);
+    t[39 / 2] = 0x9C;  // texel 39 odd: the high nibble
+    CHECK(DecodeTexel(I4, t.data(), 8, 3, 5) == 0xFF999999u && DecodeTexel(A4, t.data(), 8, 2, 5) == 0xCC000000u);
+    t.assign(128, 0);
+    t[78] = 0x7F;  // IA8: alpha then intensity
+    t[79] = 0x22;
+    CHECK(DecodeTexel(IA8, t.data(), 8, 3, 5) == 0x7F222222u);
+    t[39] = 0x22;
+    CHECK(DecodeTexel(A8, t.data(), 8, 3, 5) == 0x22000000u && DecodeTexel(I8, t.data(), 8, 3, 5) == 0xFF222222u);
+}
+
+static void TestEtc1() {
+    // two 4x4 blocks of an 8x8 tile: red | green halves, then an all-zero block
+    std::vector<uint8_t> t(64, 0);
+    uint64_t block = 0xFull << 60 | 0xFull << 48;  // individual: r1 = 15, g2 = 15, tables 0 (+-2, +-8)
+    block |= 1ull << (16 + 1);                      // texel (0, 1) negated
+    std::memcpy(&t[0], &block, 8);
+    CHECK(DecodeTexel(ETC1, t.data(), 8, 0, 0) == 0xFF0202FFu);  // 255 + 2 clamped, 0 + 2, 0 + 2
+    CHECK(DecodeTexel(ETC1, t.data(), 8, 0, 1) == 0xFF0000FDu);  // 255 - 2
+    CHECK(DecodeTexel(ETC1, t.data(), 8, 3, 2) == 0xFF02FF02u);  // the second half
+    CHECK(DecodeTexel(ETC1, t.data(), 8, 4, 0) == 0xFF020202u);  // the next block
+    // differential: base 5 bits, delta -1 for the second half
+    block = uint64_t(16) << 59 | uint64_t(7) << 56 | 1ull << 33;
+    std::memcpy(&t[0], &block, 8);
+    CHECK((DecodeTexel(ETC1, t.data(), 8, 0, 0) & 0xFF) == 132 + 2 && (DecodeTexel(ETC1, t.data(), 8, 2, 0) & 0xFF) == 123 + 2);
+    // ETC1A4: four bits of alpha per texel, column by column, before the color
+    std::vector<uint8_t> a(128, 0);
+    const uint64_t alpha = 0x5ull << (4 * (1 * 4 + 2));  // texel (1, 2)
+    std::memcpy(&a[0], &alpha, 8);
+    std::memcpy(&a[8], &block, 8);
+    CHECK(DecodeTexel(ETC1A4, a.data(), 8, 1, 2) >> 24 == 0x55 && DecodeTexel(ETC1A4, a.data(), 8, 0, 0) >> 24 == 0);
+}
+
+// a command list: (data, header) then the extra words, padded to 8 bytes
+struct List {
+    std::vector<uint32_t> w;
+    void Put(uint32_t reg, std::vector<uint32_t> data, bool consecutive = false, uint32_t mask = 0xF) {
+        w.push_back(data[0]);
+        w.push_back(reg | mask << 16 | uint32_t(data.size() - 1) << 20 | (consecutive ? 1u << 31 : 0));
+        w.insert(w.end(), data.begin() + 1, data.end());
+        if (w.size() & 1) w.push_back(0);
+    }
+};
+
+static void TestCommandList() {
+    Pica pica(HostOf);
+    List l;
+    l.Put(0x081, {0x11223344});
+    l.Put(0x081, {0xAABBCCDD}, false, 0x3);           // the low two bytes only
+    l.Put(0x082, {1, 2, 3}, true);                    // consecutive: 0x82, 0x83, 0x84
+    l.Put(0x2CB, {5});                                 // shader code from word 5
+    l.Put(0x2CC, {0xC0DE0001, 0xC0DE0002});            // the same register twice
+    l.Put(0x2C0, {3});                                 // uniform c3, 24-bit floats
+    const uint32_t x = ToF24(1), y = ToF24(2), z = ToF24(3), w = ToF24(4);
+    l.Put(0x2C1, {w << 8 | z >> 16, (z & 0xFFFF) << 16 | y >> 8, (y & 0xFF) << 24 | x});
+    l.Put(0x2C0, {0x80000004});                        // c4, 32-bit floats: w, z, y, x
+    const float f[4] = {8, 7, 6, 5};
+    uint32_t fw[4];
+    std::memcpy(fw, f, 16);
+    l.Put(0x2C1, {fw[0], fw[1], fw[2], fw[3]});
+    // jump to a second buffer, which writes one register; what follows the jump never runs
+    List second;
+    second.Put(0x085, {0x77});
+    std::memcpy(&g_mem[0x800], second.w.data(), second.w.size() * 4);
+    l.Put(0x238, {uint32_t(second.w.size() * 4 / 8)});
+    l.Put(0x23A, {(kBase + 0x800) >> 3});
+    l.Put(0x23C, {1});
+    l.Put(0x086, {0x99});
+    std::memcpy(&g_mem[0], l.w.data(), l.w.size() * 4);
+    pica.RunList(kBase, uint32_t(l.w.size() * 4));
+    CHECK(pica.regs[0x081] == 0x1122CCDD);
+    CHECK(pica.regs[0x082] == 1 && pica.regs[0x083] == 2 && pica.regs[0x084] == 3);
+    CHECK(pica.vs.code[5] == 0xC0DE0001 && pica.vs.code[6] == 0xC0DE0002);
+    CHECK(pica.vs.f[3][0] == 1 && pica.vs.f[3][1] == 2 && pica.vs.f[3][2] == 3 && pica.vs.f[3][3] == 4);
+    CHECK(pica.vs.f[4][0] == 5 && pica.vs.f[4][3] == 8);
+    CHECK(pica.regs[0x085] == 0x77 && pica.regs[0x086] == 0);
+}
+
+// shader instructions: format 1 (two sources), MAD, flow control
+constexpr uint32_t kId = 0x1B;  // swizzle xyzw
+constexpr uint32_t kDesc = 0xF | kId << 5 | kId << 14 | kId << 23;
+static uint32_t Op(uint32_t op, uint32_t dest, uint32_t s1, uint32_t s2 = 0) { return op << 26 | dest << 21 | s1 << 12 | s2 << 7; }
+static uint32_t Flow(uint32_t op, uint32_t id, uint32_t dest, uint32_t num) { return op << 26 | id << 22 | dest << 10 | num; }
+
+static void TestShader() {
+    ShaderUnit s;
+    s.swizzle[0] = kDesc;
+    s.swizzle[1] = 0x8 | 0x00 << 5 | kId << 14;      // x only, src1 .xxxx
+    s.swizzle[2] = 0xF | 1 << 4 | kId << 5 | kId << 14;  // -src1
+    const float c[8][4] = {{2, 3, 4, 5}, {0, 0, 0, 0}, {1, 1, 1, 1}, {7, 7, 7, 7}, {9, 9, 9, 9}, {0, 0, 0, 0}, {10, 20, 30, 40}, {0, 0, 0, 0}};
+    std::memcpy(s.f, c, sizeof c);
+    float in[16][4] = {{1, 2, 3, 4}, {0.5f, 0.5f, 0.5f, 0.5f}};
+    float out[16][4] = {};
+
+    // MOV, MUL by a uniform, DP4, MAD, a negated swizzle, a single component write
+    uint32_t p = 0;
+    s.code[p++] = Op(0x13, 0x00, 0x00);                 // mov o0, v0
+    s.code[p++] = Op(0x08, 0x01, 0x20, 0x00);           // mul o1, c0, v0
+    s.code[p++] = Op(0x02, 0x02, 0x20, 0x00);           // dp4 o2, c0, v0
+    s.code[p++] = 0x38u << 26 | 0x03 << 24 | 0x01 << 17 | 0x20 << 10 | 0x00 << 5 | 0;  // mad o3, v1, c0, v0
+    s.code[p++] = Op(0x13, 0x04, 0x00) | 2;             // mov o4, -v0
+    s.code[p++] = Op(0x13, 0x05, 0x26) | 1;             // mov o5.x, c6.xxxx
+    s.code[p++] = Flow(0x22, 0, 0, 0);                  // end
+    CHECK(RunShader(s, 0, in, out));
+    CHECK(out[0][0] == 1 && out[0][3] == 4);
+    CHECK(out[1][0] == 2 && out[1][1] == 6 && out[1][3] == 20);
+    CHECK(out[2][0] == 2 + 6 + 12 + 20 && out[2][3] == 40);
+    CHECK(out[3][0] == 2 && out[3][2] == 5 && out[3][3] == 6.5f);  // 0.5 * c0 + v0
+    CHECK(out[4][1] == -2 && out[5][0] == 10 && out[5][1] == 0);
+
+    // a loop: r0 = 0, then r0 = c2 + r0 four times (i0 = count 3, from 0, by 1)
+    s.i[0][0] = 3; s.i[0][1] = 0; s.i[0][2] = 1;
+    p = 0;
+    s.code[p++] = Op(0x13, 0x10, 0x21);                 // mov r0, c1
+    s.code[p++] = Flow(0x29, 0, 2, 0);                  // loop i0, through 2
+    s.code[p++] = Op(0x00, 0x10, 0x22, 0x10);           // add r0, c2, r0
+    s.code[p++] = Op(0x13, 0x00, 0x10);                 // mov o0, r0
+    s.code[p++] = Flow(0x22, 0, 0, 0);
+    CHECK(RunShader(s, 0, in, out) && out[0][0] == 4);
+
+    // relative addressing in the loop: o0 = c[5 + aL] for the last aL (1), = c6
+    p = 0;
+    s.i[1][0] = 1; s.i[1][1] = 0; s.i[1][2] = 1;
+    s.code[p++] = Flow(0x29, 1, 1, 0);                  // loop i1, through 1
+    s.code[p++] = Op(0x13, 0x00, 0x25) | 3 << 19;       // mov o0, c5[aL]
+    s.code[p++] = Flow(0x22, 0, 0, 0);
+    CHECK(RunShader(s, 0, in, out) && out[0][0] == 10);
+
+    // IFU on b0: then and else blocks, then a CALL and a JMPU
+    p = 0;
+    s.code[p++] = Flow(0x27, 0, 2, 1);                  // ifu b0: [1], else [2]
+    s.code[p++] = Op(0x13, 0x00, 0x23);                 // mov o0, c3 (7)
+    s.code[p++] = Op(0x13, 0x00, 0x24);                 // mov o0, c4 (9)
+    s.code[p++] = Flow(0x24, 0, 6, 1);                  // call 6
+    s.code[p++] = Flow(0x2D, 1, 8, 1);                  // jmpu !b1 -> 8 (num bit 0: jump when false)
+    s.code[p++] = Op(0x13, 0x02, 0x23);                 // mov o2, c3 (skipped when b1 is false)
+    s.code[p++] = Op(0x13, 0x01, 0x26);                 // 6: mov o1, c6
+    s.code[p++] = Flow(0x22, 0, 0, 0);
+    s.code[p++] = Flow(0x22, 0, 0, 0);                  // 8: end
+    out[2][0] = 0;
+    s.b = 1;
+    CHECK(RunShader(s, 0, in, out) && out[0][0] == 7 && out[1][1] == 20 && out[2][0] == 0);
+    s.b = 2;
+    CHECK(RunShader(s, 0, in, out) && out[0][0] == 9 && out[2][0] == 7);
+
+    // CMP then JMPC: x less than, so the jump is taken
+    p = 0;
+    s.code[p++] = 0x2Eu << 26 | 2u << 24 | 0u << 21 | 0x21 << 12 | 0x00 << 7;  // cmp c1.x < v0.x, c1.y == v0.y
+    s.code[p++] = Flow(0x2C, 0, 3, 0) | 2u << 22 | 1u << 25;                   // jmpc x -> 3
+    s.code[p++] = Op(0x13, 0x00, 0x23);
+    s.code[p++] = Op(0x13, 0x00, 0x24);                                         // 3: mov o0, c4
+    s.code[p++] = Flow(0x22, 0, 0, 0);
+    CHECK(RunShader(s, 0, in, out) && out[0][0] == 9);
+}
+
+static void Write(Pica& p, uint32_t reg, uint32_t v) { p.WriteRegister(reg, v); }
+
+static void TestDraw() {
+    std::fill(g_mem.begin(), g_mem.end(), 0);
+    Pica p(HostOf);
+    p.vs.swizzle[0] = kDesc;
+    p.vs.code[0] = Op(0x13, 0x00, 0x00);  // mov o0, v0
+    p.vs.code[1] = Op(0x13, 0x01, 0x01);  // mov o1, v1
+    p.vs.code[2] = Flow(0x22, 0, 0, 0);
+    Write(p, 0x2BB, 0x10);                // v0, v1 from attributes 0, 1
+    Write(p, 0x242, 1);                   // two attributes
+    Write(p, 0x2BD, 3);                   // o0, o1
+    Write(p, 0x04F, 2);
+    Write(p, 0x050, 0x03020100);          // o0: position
+    Write(p, 0x051, 0x0B0A0908);          // o1: color
+    Write(p, 0x041, ToF24(4));            // viewport 8x8
+    Write(p, 0x043, ToF24(4));
+    Write(p, 0x04D, ToF24(-1));           // depth: z 0..-1 to 0..1
+    Write(p, 0x11E, 8 | 7 << 12 | 1 << 24);
+    Write(p, 0x117, 0);                   // RGBA8
+    Write(p, 0x11D, (kBase + 0x1000) >> 3);
+    Write(p, 0x113, 0xF);
+    Write(p, 0x107, 0xF00);
+    for (uint32_t st : {0xC0u, 0xC8u, 0xD0u, 0xD8u, 0xF0u, 0xF8u}) Write(p, st, 0x000F000F);  // previous
+    Write(p, 0xC0, 0x00000000);           // stage 0: the vertex color, replaced
+    Write(p, 0x25E, 1 << 8);              // a strip
+    Write(p, 0x232, 0xF);                 // immediate mode
+    auto vertex = [&](float x, float y, uint32_t rgba) {
+        const float pos[4] = {x, y, 0, 1}, col[4] = {float(rgba & 0xFF) / 255, float(rgba >> 8 & 0xFF) / 255, float(rgba >> 16 & 0xFF) / 255, 1};
+        for (const float* v : {pos, col}) {
+            const uint32_t X = ToF24(v[0]), Y = ToF24(v[1]), Z = ToF24(v[2]), W = ToF24(v[3]);
+            Write(p, 0x233, W << 8 | Z >> 16);
+            Write(p, 0x234, (Z & 0xFFFF) << 16 | Y >> 8);
+            Write(p, 0x235, (Y & 0xFF) << 24 | X);
+        }
+    };
+    // the left half of the buffer, red
+    vertex(-1, -1, 0xFF);
+    vertex(0, -1, 0xFF);
+    vertex(-1, 1, 0xFF);
+    vertex(0, 1, 0xFF);
+    CHECK(p.stats.triangles == 2 && p.stats.pixels == 32);  // the diagonal both triangles share is drawn once
+    auto pixel = [&](uint32_t x, uint32_t y) { return DecodeColor(Color::RGBA8, &g_mem[0x1000 + TiledOffset(x, y, 8, 4)]); };
+    CHECK(pixel(0, 0) == 0xFF0000FF && pixel(3, 7) == 0xFF0000FF && pixel(4, 0) == 0 && pixel(7, 7) == 0);
+
+    // the same buffer to linear RGB8, upside down
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);
+    CHECK(g_mem[0x2000 + (7 * 8 + 0) * 3 + 2] == 0xFF && g_mem[0x2000 + (7 * 8 + 4) * 3 + 2] == 0);
+    // a fill with a 24-bit pattern
+    p.MemoryFill(kBase + 0x3000, kBase + 0x3009, 0x00332211, 0x100);
+    CHECK(g_mem[0x3000] == 0x11 && g_mem[0x3003] == 0x11 && g_mem[0x3008] == 0x33 && g_mem[0x3009] == 0);
+}
+
+int main() {
+    TestFormats();
+    TestEtc1();
+    TestCommandList();
+    TestShader();
+    TestDraw();
+    std::printf("unit_test_ctr_gpu: %d checks passed\n", g_checks);
+    return 0;
+}

@@ -1,6 +1,6 @@
 // The services the title screen asks for (docs/CTR_RUNTIME.md, "What SMT IV asks for"): srv:, APT:U, fs:USER and
-// its file sessions, gsp::Gpu (commands accepted, interrupts raised, nothing drawn yet), hid:USER, dsp::DSP
-// (silent), cfg:u, ptm:u, ndm:u, ac:u, am:app and nim:aoc. Commands and replies from 3dbrew.org; what each answers
+// its file sessions, gsp::Gpu (gsp.cpp), hid:USER (hid.cpp), dsp::DSP
+// (in dsp.cpp), cfg:u, ptm:u, ndm:u, ac:u, am:app and nim:aoc. Commands and replies from 3dbrew.org; what each answers
 // follows Zakuro's services (crates/zakuro-core/src/services; Copyright (c) fearkov, MIT, see
 // THIRD_PARTY_NOTICES.md). A command not here stops the run with its service and number.
 
@@ -13,10 +13,7 @@
 namespace personarm::ctr {
 
 namespace {
-constexpr uint32_t kNoParameter = 0xC8A0CFFC, kNotConnected = 0xC8809C0C, kFsAlreadyExists = 0xC82044B4;
-constexpr uint32_t kFsNotFormatted = 0xC8A04554, kSaveData = 4, kSharedExtData = 7, kNcchArchive = 0x2345678A, kPlayCoins = 0xF000000B;
-constexpr uint32_t kGspBlockSize = 0x1000, kHidBlockSize = 0x2B0;
-enum Interrupt : uint8_t { kPsc0, kPsc1, kPdc0, kPdc1, kPpf, kP3d, kDma };
+constexpr uint32_t kNoParameter = 0xC8A0CFFC, kNotConnected = 0xC8809C0C;
 
 uint32_t Handles(uint32_t n) { return (n - 1) << 26; }
 uint32_t MoveHandles(uint32_t n) { return (n - 1) << 26 | 0x10; }
@@ -122,17 +119,6 @@ void Runtime::Request(const Object& session) {
     };
     // the static buffer the caller set for receiving: (address, capacity)
     auto receive_buffer = [&]() { return std::make_pair(mem.Read32(t.tls + kStaticBuffersOffset + 4), (mem.Read32(t.tls + kStaticBuffersOffset) >> 14) & 0x3FFFF); };
-    // an fs path: ASCII (type 3) or UTF-16 (4), as text
-    auto read_path = [&](uint32_t type, uint32_t size, uint32_t ptr) {
-        std::string path;
-        const uint32_t step = type == 4 ? 2 : 1;
-        for (uint32_t i = 0; i + step <= std::min(size, 0x200u); i += step) {
-            uint8_t c = 0;
-            mem.Read(ptr + i, &c, 1);
-            if (c) path += char(c);
-        }
-        return path;
-    };
     bool handled = true;
 
     if (service == "srv:") {
@@ -254,309 +240,24 @@ void Runtime::Request(const Object& session) {
         case 0x0006: reply({1}); break;                       // not a 2DS
         default: handled = false;
         }
-    } else if (service == "fs:USER") {
-        auto open_file = [&](OpenFile f) {
-            const uint32_t id = next_file++;
-            files[id] = std::move(f);
-            const uint32_t o = NewObject(Kind::Session, "FSFile");
-            objects[o].sub = id;
-            reply_handle(NewHandle(o));
-        };
-        switch (cmd) {
-        case 0x0801: case 0x0861: reply({}); break;  // Initialize(WithSdkVersion)
-        case 0x0862: fs_priority = get(1); reply({}); break;
-        case 0x0863: reply({fs_priority}); break;
-        case 0x0803: {  // OpenFileDirectly(transaction, archive, archive path type/size, file path type/size, ...)
-            const uint32_t archive = get(2), apath_size = get(4), ftype = get(5), fsize = get(6), apath = get(10), fpath = get(12);
-            if (archive == 3) {  // the title's own NCCH; an empty path or kind 0 is its RomFS
-                const uint32_t kind = ftype == 2 && fsize >= 4 ? mem.Read32(fpath) : 0;
-                if (kind != 0 && kind != 5) { Stop("fs: SelfNCCH part " + std::to_string(kind) + " is not implemented"); return; }
-                if (!cart_ || !cart_->romfs_level3) { Stop("fs: the image has no RomFS"); return; }
-                OpenFile f;
-                f.path = "romfs:/";
-                f.in_image = true;
-                f.image_offset = cart_->romfs_level3;
-                f.size = cart_->romfs_level3_size;
-                open_file(std::move(f));
-            } else if (archive == kNcchArchive && ftype == 2 && fsize >= 12 && apath_size >= 12 && mem.Read32(fpath) == 0 &&
-                       mem.Read32(apath) == 0x00010302 && mem.Read32(apath + 4) == 0x000400DB) {
-                // the system's bad word list, one word nobody types per language (an empty list could match anything)
-                std::vector<std::pair<std::string, std::vector<uint8_t>>> list{{"badwordlist_ver.txt", std::vector<uint8_t>(8)}};
-                std::vector<uint8_t> words;
-                for (char c : std::string("\xFF\xFEq\0z\0x\0q\0z\0x\0q\0z\0x\0q\0z\0x\0\n\0", 28)) words.push_back(uint8_t(c));
-                for (int l = 0; l < 16; ++l) list.push_back({std::to_string(l) + ".txt", words});
-                OpenFile f;
-                f.path = "nand:/bad word list";
-                f.data = std::make_shared<std::vector<uint8_t>>(BuildRomFs(list));
-                open_file(std::move(f));
-            } else {
-                char b[96];
-                std::snprintf(b, sizeof b, "fs: OpenFileDirectly in archive 0x%08X is not implemented", archive);
-                Stop(b);
-                return;
-            }
-            break;
-        }
-        case 0x080C: {  // OpenArchive(id, path type, path size, path)
-            const uint32_t id = get(1), path = get(5);
-            if (id == kSaveData) { error(kFsNotFormatted); break; }  // shortcut: never saved yet; saves are milestone 5
-            // shortcut: only the play coins' shared extra data, kept in memory; save data comes with milestone 5
-            if (id != kSharedExtData || get(3) < 12 || mem.Read32(path + 4) != kPlayCoins) {
-                char b[80];
-                std::snprintf(b, sizeof b, "fs: archive 0x%08X is not implemented", id);
-                Stop(b);
-                return;
-            }
-            const uint64_t h = next_archive++;
-            archives[h] = id;
-            set(0, IpcHeader(cmd, 3, 0)); set(1, 0); set(2, uint32_t(h)); set(3, uint32_t(h >> 32));
-            break;
-        }
-        case 0x0802: case 0x0808: {  // OpenFile / CreateFile(transaction, archive, path type, path size, ..., path)
-            const uint64_t h = get(2) | uint64_t(get(3)) << 32;
-            const std::string path = read_path(get(4), get(5), get(cmd == 0x0802 ? 9 : 10));
-            if (!archives.count(h) || path != "/gamecoin.dat") {
-                Stop(std::string("fs: ") + (cmd == 0x0802 ? "OpenFile" : "CreateFile") + " '" + path + "' is not implemented");
-                return;
-            }
-            if (cmd == 0x0808) { error(kFsAlreadyExists); break; }  // every console has its play coins
-            if (!play_coins) {  // as on a console that never walked anywhere: a magic, 42 coins, no steps
-                play_coins = std::make_shared<std::vector<uint8_t>>(20);
-                const uint8_t coins[20] = {0x00, 0x4F, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xDE, 0x07, 12, 29};
-                std::memcpy(play_coins->data(), coins, 20);
-            }
-            OpenFile f;
-            f.path = path;
-            f.data = play_coins;
-            open_file(std::move(f));
-            break;
-        }
-        case 0x080E: archives.erase(get(1) | uint64_t(get(2)) << 32); reply({}); break;  // CloseArchive
-        default: handled = false;
-        }
-    } else if (service == "FSFile") {
-        auto it = files.find(sub);
-        if (it == files.end()) { Stop("fs: a request to a closed file"); return; }
-        OpenFile& f = it->second;
-        switch (cmd) {
-        case 0x0802: {  // Read(offset, size, buffer)
-            const uint64_t offset = get(1) | uint64_t(get(2)) << 32;
-            const uint32_t size = get(3), dest = get(5);
-            const uint64_t total = f.Size();
-            const uint32_t n = offset >= total ? 0 : uint32_t(std::min<uint64_t>(size, total - offset));
-            std::vector<uint8_t> bytes(n);
-            if (n && f.in_image && !cart_->Read(f.image_offset + offset, bytes.data(), n)) { Stop("fs: cannot read the image"); return; }
-            if (n && !f.in_image) std::memcpy(bytes.data(), f.data->data() + offset, n);
-            if (n && !mem.Write(dest, bytes.data(), n)) { Stop("fs: a read into unmapped memory"); return; }
-            set(0, IpcHeader(cmd, 2, 2)); set(1, 0); set(2, n); set(3, size << 4 | 0xC); set(4, dest);
-            // the thread waits as long as the card would take (Citra's measurements of an Old 3DS)
-            uint64_t& busy = fs_busy_until[f.data && f.data == play_coins ? 1 : 0];
-            busy = std::max(busy, cycles) + NanosToTicks(std::max<uint64_t>(uint64_t(n) * 94 + 582778, 663124));
-            SleepCurrent(busy - cycles);
-            break;
-        }
-        case 0x0803: {  // Write(offset, size, flags, buffer)
-            const uint64_t offset = get(1) | uint64_t(get(2)) << 32;
-            const uint32_t size = get(3), source = get(6);
-            uint32_t written = 0;
-            if (f.data && f.data == play_coins && offset + size <= 0x10000) {
-                // shortcut: the play coins live in memory for the run; save data comes with milestone 5
-                if (f.data->size() < offset + size) f.data->resize(size_t(offset + size));
-                mem.Read(source, f.data->data() + offset, size);
-                written = size;
-            }
-            set(0, IpcHeader(cmd, 2, 2)); set(1, 0); set(2, written); set(3, size << 4 | 0xA); set(4, source);
-            break;
-        }
-        case 0x0804: reply({uint32_t(f.Size()), uint32_t(f.Size() >> 32)}); break;  // GetSize
-        case 0x0808: files.erase(it); reply({}); break;                         // Close
-        default: handled = false;
-        }
+    } else if (service == "fs:USER" || service == "FSFile" || service == "FSDirectory") {
+        handled = FsRequest(service, sub, cmd);  // fs.cpp
     } else if (service == "gsp::Gpu") {
-        switch (cmd) {
-        case 0x0001: case 0x0002: case 0x0003: case 0x0008: case 0x0009: case 0x000A: case 0x000B: case 0x0010:
-        case 0x0011: case 0x0016: case 0x0015: case 0x0017: case 0x001C: case 0x001E: case 0x001F:
-            // register writes, cache maintenance, rights, LCD and LED switches: no GPU to tell yet
-            reply({});
-            break;
-        case 0x0005: ++swaps; reply({}); break;  // SetBufferSwap
-        case 0x000C:  // TriggerCmdReqQueue
-            if (!GspOutdrawn()) GspRunQueue();
-            reply({});
-            break;
-        case 0x0013: {  // RegisterInterruptRelayQueue(flags, event) -> index, shared memory
-            const int e = Resolve(get(3));
-            if (e >= 0) objects[e].refs++;  // kept while registered
-            gsp_event = e;
-            if (gsp_block < 0) { gsp_block = int(block("GSP", kGspBlockSize)); gsp_handle = NewHandle(uint32_t(gsp_block)); }
-            // 0x2A07: the GPU was already initialized, so the caller skips its own setup
-            set(0, IpcHeader(cmd, 2, 2)); set(1, 0x2A07); set(2, 0); set(3, Handles(1)); set(4, gsp_handle);
-            break;
-        }
-        default: handled = false;
-        }
+        handled = GspRequest(cmd);  // gsp.cpp
     } else if (service == "hid:USER") {
-        switch (cmd) {
-        case 0x000A: {  // GetIPCHandles -> shared memory and five events
-            if (hid_block < 0) {
-                hid_block = int(block("HID", kHidBlockSize));
-                hid_paddr = objects[hid_block].paddr;
-                hid_handle = NewHandle(uint32_t(hid_block));
-                for (const char* n : {"HID:PadOrTouch1", "HID:PadOrTouch2", "HID:Accelerometer", "HID:Gyroscope", "HID:DebugPad"}) {
-                    const uint32_t o = event(Reset::OneShot, n);
-                    objects[o].refs++;  // signalled every frame, kept whatever the title does with its handle
-                    hid_event_handles.push_back(NewHandle(o));
-                    hid_events.push_back(o);
-                }
-            }
-            set(0, IpcHeader(cmd, 1, 7)); set(1, 0); set(2, Handles(6)); set(3, hid_handle);
-            for (uint32_t i = 0; i < 5; ++i) set(4 + i, hid_event_handles[i]);
-            break;
-        }
-        case 0x0011: ++hid_accelerometer; reply({}); break;
-        case 0x0012: hid_accelerometer -= hid_accelerometer > 0; reply({}); break;
-        case 0x0013: case 0x0014: reply({}); break;  // the gyroscope: never on yet
-        case 0x0015: { const float k = 14.375f; uint32_t b; std::memcpy(&b, &k, 4); reply({b}); break; }
-        case 0x0016: reply({0, 0, 0, 0, 0}); break;
-        case 0x0017: reply({0x3F}); break;  // GetSoundVolume
-        default: handled = false;
-        }
+        handled = HidRequest(cmd);  // hid.cpp
     } else if (service == "dsp::DSP") {
-        auto signal_semaphore = [&] {
-            dsp_value = dsp_mask;  // the firmware reports the mask it was given as satisfied
-            if (dsp_semaphore >= 0) SignalEvent(uint32_t(dsp_semaphore));
-            for (uint32_t o : dsp_interrupts) SignalEvent(o);
-        };
-        switch (cmd) {
-        case 0x0001: reply({dsp_running ? 0u : 1u}); break;  // RecvData
-        case 0x0002: case 0x0004: case 0x000B: reply({1}); break;
-        case 0x0003: case 0x0005: case 0x0007: case 0x0009: case 0x000A: case 0x0012: case 0x0013: case 0x0014: case 0x0020:
-            if (cmd == 0x0012) dsp_running = false;
-            reply({});
-            break;
-        case 0x0006: case 0x001F: case 0x0021: reply({0}); break;
-        case 0x0008: reply({dsp_value}); break;
-        case 0x000C: reply({kDspVaddr + (get(1) << 1) + 0x40000}); break;  // ConvertProcessAddressFromDspDram
-        case 0x000D: {  // WriteProcessPipe(channel, size, buffer)
-            const uint32_t channel = get(1);
-            std::vector<uint8_t> d(std::min(get(2), 0x1000u));
-            mem.Read(get(4), d.data(), uint32_t(d.size()));
-            if (channel == 3 && !d.empty()) { Stop("dsp: the AAC decoder is not implemented"); return; }
-            if (channel == 2 && !d.empty()) {
-                if (d[0] == 0) {  // initialize: the firmware answers with where its structures are
-                    for (auto& p : dsp_pipe) p.clear();
-                    static const uint16_t kAddresses[15] = {0xBFFF, 0x9E92, 0x8680, 0xA792, 0x9430, 0x8400, 0x8540, 0x9492,
-                                                            0x8710, 0x8410, 0xA912, 0xAA12, 0xAAD2, 0xAC52, 0xAC5C};
-                    dsp_pipe[2] = {15, 0};
-                    for (uint16_t a : kAddresses) { dsp_pipe[2].push_back(uint8_t(a)); dsp_pipe[2].push_back(uint8_t(a >> 8)); }
-                    dsp_running = true;
-                } else if (d[0] == 1) {
-                    for (auto& p : dsp_pipe) p.clear();
-                    dsp_running = false;
-                } else if (d[0] == 2 || d[0] == 3) {
-                    dsp_running = d[0] == 2;
-                }
-                signal_semaphore();
-            }
-            reply({});
-            break;
-        }
-        case 0x000E: case 0x0010: {  // ReadPipe / ReadPipeIfPossible(channel, peer, size)
-            std::vector<uint8_t>& p = dsp_pipe[get(1) & 7];
-            const uint32_t size = get(3) & 0xFFFF, dest = receive_buffer().first;
-            const uint32_t n = std::min<uint32_t>(size, uint32_t(p.size()));
-            if (n && dest) mem.Write(dest, p.data(), n);
-            p.erase(p.begin(), p.begin() + n);
-            set(0, IpcHeader(cmd, 2, 2)); set(1, 0); set(2, n); set(3, StaticBuffer(n, 0)); set(4, dest);
-            break;
-        }
-        case 0x000F: reply({uint32_t(dsp_pipe[get(1) & 7].size())}); break;
-        case 0x0011:  // LoadComponent: accepted; the audio is high level (silent for now)
-            set(0, IpcHeader(cmd, 2, 2)); set(1, 0); set(2, 1); set(3, 0x100000 << 4 | 0xA); set(4, 0);
-            break;
-        case 0x0015: {  // RegisterInterruptEvents(interrupt, channel, event)
-            const int o = Resolve(get(4));
-            if (o >= 0 && !std::count(dsp_interrupts.begin(), dsp_interrupts.end(), uint32_t(o))) {
-                objects[o].refs++;
-                dsp_interrupts.push_back(uint32_t(o));
-            }
-            reply({});
-            break;
-        }
-        case 0x0016: {  // GetSemaphoreEventHandle: a handle of the caller's own each time
-            if (dsp_semaphore < 0) { dsp_semaphore = int(event(Reset::OneShot, "DSP:semaphore")); objects[dsp_semaphore].refs++; }
-            const uint32_t h = NewHandle(uint32_t(dsp_semaphore));
-            set(0, IpcHeader(cmd, 1, 2)); set(1, 0); set(2, Handles(1)); set(3, h);
-            break;
-        }
-        case 0x0017: dsp_mask = get(1); reply({}); break;
-        default: handled = false;
-        }
+        handled = DspRequest();  // dsp.cpp
     } else {
-        handled = false;  // am:app: no command yet
+        // am:app: no DLC is installed. ListDataTitleTicketInfos lists none; the rest say "title not found"
+        if (service == "am:app" && cmd == 0x1007) reply({0});
+        else if (service == "am:app" && ((cmd >= 0x1001 && cmd <= 0x1006) || cmd == 0x1009 || cmd == 0x100D)) error(0xD8A083FA);
+        else handled = false;
     }
     if (!handled) {
         char b[96];
         std::snprintf(b, sizeof b, "%s command 0x%04X is not implemented", service.c_str(), cmd);
         Stop(b);
-    }
-}
-
-// -- GSP: the command queue in its shared memory, the interrupts it relays ---------------------------------------
-
-void Runtime::GspInterrupt(uint8_t id) {
-    if (!gsp_address) return;
-    const uint32_t q = gsp_address;  // client 0's queue
-    uint8_t head[2];
-    mem.Read(q, head, 2);
-    if (head[1] >= 0x34) { const uint8_t one = 1; mem.Write(q + 2, &one, 1); return; }  // full: dropped
-    const uint8_t count = uint8_t(head[1] + 1);
-    mem.Write(q + 0xC + (head[0] + head[1]) % 0x34, &id, 1);
-    mem.Write(q + 1, &count, 1);
-    if (gsp_event >= 0) SignalEvent(uint32_t(gsp_event));
-}
-
-bool Runtime::GspOutdrawn() {
-    // a picture set over one the screens have not shown yet holds the queue until the next refresh, as a GPU
-    // that takes its time would (a title that waits for each refresh is never held)
-    if (!gsp_address || gsp_held) return gsp_held;
-    for (int s = 0; s < 2; ++s) {
-        const uint32_t record = gsp_address + 0x200 + uint32_t(s) * 0x40, head = mem.Read32(record);
-        if (!((head >> 8) & 0xFF)) continue;
-        const uint32_t index = head & 0xFF, left = mem.Read32(record + 4 + index * 0x1C + 4);
-        if (!gsp_waiting_set[s]) { gsp_waiting_set[s] = true; gsp_waiting[s] = {index, left}; }
-        else if (gsp_waiting[s] != std::make_pair(index, left)) gsp_held = true;
-    }
-    return gsp_held;
-}
-
-void Runtime::GspRunQueue() {
-    if (!gsp_address) return;
-    const uint32_t ring = gsp_address + 0x800;
-    for (uint32_t control; ((control = mem.Read32(ring)) >> 8 & 0xFF) && stop.empty();) {
-        const uint32_t index = control & 0xFF, count = control >> 8 & 0xFF, entry = ring + 0x20 + index % 15 * 0x20;
-        uint32_t w[8];
-        mem.Read(entry, w, sizeof w);
-        mem.Write32(ring, (index + 1) % 15 | (count - 1) << 8);  // taken before it runs
-        const uint32_t id = w[0] & 0xFF, *d = w + 1;
-        Trace("gx command 0x%02X: [%08X, %08X, %08X, %08X, %08X]", id, d[0], d[1], d[2], d[3], d[4]);
-        if (id == 0x00) {  // RequestDma(source, destination, size)
-            std::vector<uint8_t> bytes(std::min(d[2], 0x1000000u));
-            mem.Read(d[0], bytes.data(), uint32_t(bytes.size()));
-            mem.Write(d[1], bytes.data(), uint32_t(bytes.size()), true);
-            GspInterrupt(kDma);
-        } else if (id == 0x01) {
-            GspInterrupt(kP3d);  // command list: drawn from milestone 1's GPU part on
-        } else if (id == 0x02) {  // memory fill, per bank that has one
-            if (d[0] && d[2] > d[0]) GspInterrupt(kPsc0);
-            if (d[3] && d[5] > d[3]) GspInterrupt(kPsc1);
-        } else if (id == 0x03 || id == 0x04) {
-            GspInterrupt(kPpf);  // display transfer / texture copy
-        } else if (id != 0x05) {
-            char b[48];
-            std::snprintf(b, sizeof b, "gx command 0x%02X is not implemented", id);
-            Stop(b);
-        }
     }
 }
 
@@ -574,44 +275,7 @@ void Runtime::EndFrame() {
         std::memcpy(page + slot + 0x10, &rate, 4);
         std::memcpy(page + slot + 0x14, zero, 12);
     }
-    // the screens take the pictures queued in GSP's shared memory, then a queue held for them runs
-    if (gsp_address) {
-        for (uint32_t s = 0; s < 2; ++s) {
-            const uint32_t record = gsp_address + 0x200 + s * 0x40, head = mem.Read32(record);
-            if ((head >> 8) & 0xFF) { mem.Write32(record, head & 0xFF); ++swaps; }
-        }
-    }
-    gsp_waiting_set[0] = gsp_waiting_set[1] = false;
-    if (gsp_held) { gsp_held = false; GspRunQueue(); }
-    GspInterrupt(kPdc0);
-    GspInterrupt(kPdc1);
-}
-
-void Runtime::AudioFrame() {
-    if (!dsp_running) return;
-    // shortcut: silent; the voices' statuses are not written yet (the audio part of milestone 1)
-    dsp_value = dsp_mask;
-    if (dsp_semaphore >= 0) SignalEvent(uint32_t(dsp_semaphore));
-    for (uint32_t o : dsp_interrupts) SignalEvent(o);
-}
-
-void Runtime::HidUpdate() {
-    if (!hid_paddr) return;
-    // shortcut: nothing pressed, nothing touched; input comes with src/input
-    uint8_t* base = mem.HostOf(hid_paddr);
-    hid_index = (hid_index + 1) % 8;
-    for (uint32_t section : {0x00u, 0xA8u}) {  // pad, touch screen
-        uint64_t* ticks = section ? hid_touch_ticks : hid_pad_ticks;
-        if (hid_index == 0) { ticks[1] = ticks[0]; ticks[0] = cycles & 0x7FFFFFFFFFFFFFFFull; }
-        std::memcpy(base + section, ticks, 16);
-        std::memcpy(base + section + 0x10, &hid_index, 4);
-    }
-    std::memset(base + 0x1C, 0, 4);                        // buttons held
-    std::memset(base + 0x28 + hid_index * 0x10, 0, 0x10);  // pad entry
-    std::memset(base + 0xA8 + 0x20 + hid_index * 8, 0, 8); // touch entry
-    SignalEvent(hid_events[0]);
-    SignalEvent(hid_events[1]);
-    if (hid_accelerometer) SignalEvent(hid_events[2]);
+    GspRefresh();  // gsp.cpp
 }
 
 } // namespace personarm::ctr

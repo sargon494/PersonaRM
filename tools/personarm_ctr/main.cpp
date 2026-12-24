@@ -3,7 +3,9 @@
 //   personarm_ctr extract <image> <outdir> [--code] [--romfs]
 //   personarm_ctr ls <image> [path]
 //   personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]   (the game's code as a library, src/ctr/prepare.h)
-//   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>]   (headless, src/ctr/runtime)
+//   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]
+//                     [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]...
+//                     [--mute] [--dump-audio <wav>]   (src/ctr/runtime; the window and sound need PRM_WITH_SDL3)
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
 #include <cstdio>
@@ -12,13 +14,23 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
 
+#ifdef PRM_CTR_WINDOW
+#include <SDL3/SDL.h>
+#endif
+
 #include "ctr/cartridge.h"
 #include "ctr/prepare.h"
 #include "ctr/runtime/runtime.h"
+#include "loader/png_codec.h"
+
+#ifdef PRM_HAVE_SDL3
+#include <SDL3/SDL.h>
+#endif
 
 using namespace personarm::ctr;
 namespace fs = std::filesystem;
@@ -143,28 +155,195 @@ static int Extract(Cartridge& c, const fs::path& out, bool code, bool romfs) {
     return 0;
 }
 
-// Runs the game headless for some frames and says where it stopped. Exit 0 when every frame ran.
+#ifdef PRM_CTR_SDL
+namespace personarm::ctr {
+bool SdlInputOpen();  // sdl_input.cpp
+HidInput SdlInputRead();
+}
+#endif
+
+// Where the game's sound goes: a WAV file (--dump-audio) and the speakers (SDL, which resamples to the device's
+// rate). Without --mute and with a device, the run is paced by the sound, a tenth of a second ahead at most.
+class AudioOut {
+public:
+    bool Open(const std::string& wav, bool mute) {
+        if (!wav.empty()) {
+            wav_ = std::fopen(wav.c_str(), "wb");
+            if (!wav_) return false;
+            Header(0);
+        }
+#ifdef PRM_HAVE_SDL3
+        if (!mute && SDL_Init(SDL_INIT_AUDIO)) {
+            const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, int(audio::kSampleRate)};
+            stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+            if (stream_) SDL_ResumeAudioStreamDevice(stream_);
+            else std::cerr << "no sound: " << SDL_GetError() << "\n";
+        }
+#else
+        (void)mute;
+#endif
+        return true;
+    }
+    void Put(std::vector<int16_t>& pcm) {
+        if (wav_ && !pcm.empty()) { std::fwrite(pcm.data(), 2, pcm.size(), wav_); bytes_ += uint32_t(pcm.size() * 2); }
+#ifdef PRM_HAVE_SDL3
+        if (stream_ && !pcm.empty()) {
+            SDL_PutAudioStreamData(stream_, pcm.data(), int(pcm.size() * 2));
+            for (int i = 0; i < 1000 && SDL_GetAudioStreamQueued(stream_) > int(audio::kSampleRate) * 4 / 10; ++i) SDL_Delay(1);
+        }
+#endif
+        pcm.clear();
+    }
+    ~AudioOut() {
+        if (wav_) { std::fseek(wav_, 0, SEEK_SET); Header(bytes_); std::fclose(wav_); }
+#ifdef PRM_HAVE_SDL3
+        if (stream_) { SDL_DestroyAudioStream(stream_); SDL_Quit(); }
+#endif
+    }
+
+private:
+    void Header(uint32_t data) {  // RIFF WAVE, PCM 16-bit stereo at the DSP's rate
+        auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, wav_); };
+        auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, wav_); };
+        std::fwrite("RIFF", 1, 4, wav_); u32(36 + data); std::fwrite("WAVEfmt ", 1, 8, wav_);
+        u32(16); u16(1); u16(2); u32(audio::kSampleRate); u32(audio::kSampleRate * 4); u16(4); u16(16);
+        std::fwrite("data", 1, 4, wav_); u32(data);
+    }
+    FILE* wav_ = nullptr;
+    uint32_t bytes_ = 0;
+#ifdef PRM_HAVE_SDL3
+    SDL_AudioStream* stream_ = nullptr;
+#endif
+};
+
+// Both screens as one picture: the top one over the bottom one, centered. 400x480, 0xAABBGGRR.
+static std::vector<uint32_t> Screens(Runtime& rt) {
+    std::vector<uint32_t> out(400 * 480, 0xFF000000);
+    const std::vector<uint32_t> top = rt.Screen(0), bottom = rt.Screen(1);
+    std::copy(top.begin(), top.end(), out.begin());
+    for (int y = 0; y < 240; ++y) std::copy_n(bottom.begin() + y * 320, 320, out.begin() + (240 + y) * 400 + 40);
+    return out;
+}
+
+// Runs the game for some frames and says where it stopped. Exit 0 when every frame ran.
+// Saves go to --save-dir, else <--data>/user (the launcher's per-title data folder, where Zakuro keeps them too),
+// else ./user.
 static int Run(int argc, char** argv) {
-    std::string native, trace;
-    long frames = 600;
+    std::string native, trace, script_path, save_dir, data, wav;
+    long frames = -1;  // headless 600, a window until it is closed
+    bool window = false, mute = false;
+    std::vector<std::pair<long, std::string>> dumps;  // (frame, png)
+    std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
+    static const char* const kButtons[12] = {"A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L", "X", "Y"};
     for (int i = 3; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--native") && i + 1 < argc) native = argv[++i];
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) trace = argv[++i];
         else if (!std::strcmp(argv[i], "--frames") && i + 1 < argc) frames = std::atol(argv[++i]);
+        else if (!std::strcmp(argv[i], "--input-script") && i + 1 < argc) script_path = argv[++i];
+        else if (!std::strcmp(argv[i], "--save-dir") && i + 1 < argc) save_dir = argv[++i];
+        else if (!std::strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
+        else if (!std::strcmp(argv[i], "--mute")) mute = true;
+        else if (!std::strcmp(argv[i], "--dump-audio") && i + 1 < argc) wav = argv[++i];
+        else if (!std::strcmp(argv[i], "--dump-frame") && i + 2 < argc) { dumps.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
+        else if (!std::strcmp(argv[i], "--press") && i + 2 < argc) {
+            const auto b = std::find_if(std::begin(kButtons), std::end(kButtons), [&](const char* k) { return !std::strcmp(k, argv[i + 1]); });
+            if (b == std::end(kButtons)) { std::cerr << "unknown button " << argv[i + 1] << " (A B X Y L R START SELECT UP DOWN LEFT RIGHT)\n"; return 2; }
+            presses.emplace_back(std::atol(argv[i + 2]), 1u << (b - std::begin(kButtons)));
+            i += 2;
+        }
+        else if (!std::strcmp(argv[i], "--window")) window = true;
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
     if (native.empty()) { std::cerr << "run needs --native <library>, which prepare makes\n"; return 2; }
+    std::vector<ScriptedInput> script;
+    if (!script_path.empty()) {
+        std::ifstream in(fs::u8path(script_path), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        size_t bad = 0;
+        if (!in.is_open() || !ParseInputScript(text, &script, &bad)) {
+            std::cerr << script_path << (in.is_open() ? ": bad line " + std::to_string(bad) : ": cannot read") << "\n";
+            return 2;
+        }
+    }
+    if (frames < 0 && !window) frames = 600;
+    for (auto& d : dumps) if (frames >= 0) frames = std::max(frames, d.first);
+#ifndef PRM_CTR_WINDOW
+    if (window) { std::cerr << "--window needs a build with PRM_WITH_SDL3=ON\n"; return 2; }
+#else
+    SDL_Window* win = nullptr;
+    SDL_Renderer* ren = nullptr;
+    SDL_Texture* tex = nullptr;
+    if (window) {
+        if (!SDL_Init(SDL_INIT_VIDEO) || !SDL_CreateWindowAndRenderer("PersonaRM", 800, 960, SDL_WINDOW_RESIZABLE, &win, &ren)) {
+            std::cerr << "cannot open a window: " << SDL_GetError() << "\n";
+            return 1;
+        }
+        SDL_SetRenderVSync(ren, 1);
+        SDL_SetRenderLogicalPresentation(ren, 400, 480, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+        tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, 400, 480);
+        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    }
+#endif
     Cartridge c;
     std::string err;
     if (!c.Open(argv[2], &err)) { std::cerr << argv[2] << ": " << err << "\n"; return 1; }
     auto rt = std::make_unique<Runtime>();
+    rt->save_dir = !save_dir.empty() ? save_dir : !data.empty() ? (fs::u8path(data) / "user").u8string() : "user";
     if (!OpenLibrary(native, &rt->library, &err) || !rt->Load(&c, &err)) { std::cerr << err << "\n"; return 1; }
     FILE* t = nullptr;
     if (!trace.empty() && !(t = std::fopen(trace.c_str(), "w"))) { std::cerr << "cannot write " << trace << "\n"; return 1; }
     rt->SetTrace(t);
-    while (long(rt->frames) < frames && rt->RunFrame()) {}
+    AudioOut sound;
+    if (!sound.Open(wav, mute)) { std::cerr << "cannot write " << wav << "\n"; return 1; }
+#ifdef PRM_CTR_SDL
+    const bool pads = SdlInputOpen();
+#endif
+    bool quit = false;
+    for (;;) {
+        rt->hid_input = ScriptedAt(script, rt->frames);
+        for (auto& p : presses)
+            if (long(rt->frames) >= p.first && long(rt->frames) < p.first + 8) rt->hid_input.buttons |= p.second;
+#ifdef PRM_CTR_SDL
+        if (pads) {  // the player's input on top of the script's
+            const HidInput live = SdlInputRead();
+            rt->hid_input.buttons |= live.buttons;
+            if (live.circle_x || live.circle_y) { rt->hid_input.circle_x = live.circle_x; rt->hid_input.circle_y = live.circle_y; }
+        }
+#endif
+        if ((frames >= 0 && long(rt->frames) >= frames) || quit || !rt->RunFrame()) break;
+        sound.Put(rt->audio_out);
+        for (auto& d : dumps) {
+            if (long(rt->frames) != d.first) continue;
+            const std::vector<uint32_t> px = Screens(*rt);
+            if (!personarm::PngCodec::EncodeToFile(d.second, 400, 480, reinterpret_cast<const uint8_t*>(px.data()))) {
+                std::cerr << "cannot write " << d.second << "\n";
+                return 1;
+            }
+        }
+#ifdef PRM_CTR_WINDOW
+        if (window) {
+            for (SDL_Event e; SDL_PollEvent(&e);)
+                if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE)) quit = true;
+            const std::vector<uint32_t> px = Screens(*rt);
+            SDL_UpdateTexture(tex, nullptr, px.data(), 400 * 4);
+            SDL_RenderClear(ren);
+            SDL_RenderTexture(ren, tex, nullptr, nullptr);
+            SDL_RenderPresent(ren);  // vsync paces the frames
+        }
+#endif
+    }
+#ifdef PRM_CTR_WINDOW
+    if (window) { SDL_DestroyTexture(tex); SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit(); }
+#endif
     if (t) std::fclose(t);
-    std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures\n";
+    std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures, "
+              << rt->interpreted << " instructions interpreted\n";
+    if (rt->pica) {
+        const personarm::ctr::gpu::Stats& g = rt->pica->stats;
+        std::cout << "gpu: " << g.lists << " lists, " << g.draws << " array draws, " << g.triangles << " triangles, " << g.pixels << " pixels, "
+                  << g.fills << " fills, " << g.transfers << " transfers, " << g.copies << " copies, texture formats 0x" << Hex(g.texture_formats, 0)
+                  << ", " << g.unknown << " not implemented\n";
+    }
     if (!rt->stop.empty()) {
         const Thread* th = rt->Current();
         std::cout << "stopped" << (th ? " in " + th->name : std::string()) << ": " << rt->stop << "\n";
@@ -180,7 +359,9 @@ int main(int argc, char** argv) {
                      "       personarm_ctr extract <image> <outdir> [--code] [--romfs]\n"
                      "       personarm_ctr ls <image> [path]\n"
                      "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
-                     "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>]\n";
+                     "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]\n"
+                     "                         [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]...\n"
+                     "                         [--mute] [--dump-audio <wav>]\n";
         return 2;
     }
     const std::string cmd = argv[1];

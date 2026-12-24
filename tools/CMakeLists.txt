@@ -22,7 +22,17 @@ add_executable(p2text p2text/main.cpp)
 target_link_libraries(p2text PRIVATE p2text_lib)
 
 add_executable(personarm_ctr personarm_ctr/main.cpp)
-target_link_libraries(personarm_ctr PRIVATE personarm_ctr_lib)
+target_link_libraries(personarm_ctr PRIVATE personarm_ctr_lib personarm_core)  # personarm_core: the PNG writer
+if(TARGET SDL3::SDL3)  # run --window, the game's sound and the player's keyboard and gamepads (-DPRM_WITH_SDL3=ON)
+    target_sources(personarm_ctr PRIVATE personarm_ctr/sdl_input.cpp)
+    target_link_libraries(personarm_ctr PRIVATE SDL3::SDL3)
+    target_compile_definitions(personarm_ctr PRIVATE PRM_CTR_SDL PRM_HAVE_SDL3 PRM_CTR_WINDOW)
+    if(WIN32)
+        add_custom_command(TARGET personarm_ctr POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:personarm_ctr> $<TARGET_FILE_DIR:personarm_ctr>
+            COMMAND_EXPAND_LISTS)
+    endif()
+endif()
 
 add_executable(trace_compare trace_compare/main.cpp)
 target_link_libraries(trace_compare PRIVATE personarm_core)
