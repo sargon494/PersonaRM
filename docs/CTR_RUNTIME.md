@@ -365,6 +365,18 @@ wait more or less, as in milestone 1. Hints are no longer needed.
 Not done yet in milestone 2: checking `recomp_origins` (stale functions to the interpreter), `--interpreter` (a run
 with no library), and the instruction-by-instruction check against the generated code.
 
+## All four parts together: the title menu
+
+With the interpreter, input and saves, audio and the GPU in one build, the library `prepare` makes (no hints) and an
+input script pressing A at frames 650, 900, 1200 and 1500 (`run --frames 2400 --mute --input-script ... --dump-frame ...`):
+
+- the game formats its save data, plays its opening, shows the title menu (New Game, Load Game, Audio Settings,
+  Add-On Content) and opens the Load screen, which says No Data;
+- 2,400 frames take 107 s on the owner's PC (about 22 frames a second), almost all of it in the software rasterizer
+  (786 million pixels); 785,762 instructions interpreted;
+- the bottom screen draws correctly; the top screen's title logo and the opening have scrambled textures, still to be
+  found (docs/CTR_GPU.md).
+
 ## Runtime layout (`src/ctr/`)
 
 Reuses the PS1 host layer: `src/host` (SDL window, settings, the main loop), `src/rendering` (the SDL_gpu device,
