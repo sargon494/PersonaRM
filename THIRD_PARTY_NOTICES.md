@@ -24,7 +24,8 @@ release archive.
   `abi/recomp.h`.
 - **Zakuro** (github.com/fearkov/zakuro), Copyright (c) 2026 fearkov: the 3DS runtime `smt4(.exe)` is built on.
   PersonaRM's own 3DS runtime in `src/ctr/runtime` (in `personarm_ctr`) adapts its kernel, scheduler, run loop
-  and services, and the RomFS builder for the system's bad word list.
+  and services (input and save data among them, keeping saves in its folder layout), and the RomFS builder for the
+  system's bad word list.
 - **smt4-recomp** (github.com/Invictus-potens/smt4-recomp), Copyright (c) 2026 felip: `games/smt4` (the program's
   crate and its `Cargo.lock`), the enhancements in `games/smt4/overrides` (widescreen, EXP and Macca multipliers,
   easy recruit), their code patches (`kCodePatches` in `src/ctr/prepare.cpp`) and their cheat codes (`smt4_cheats`

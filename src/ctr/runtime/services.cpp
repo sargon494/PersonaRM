@@ -13,9 +13,8 @@
 namespace personarm::ctr {
 
 namespace {
-constexpr uint32_t kNoParameter = 0xC8A0CFFC, kNotConnected = 0xC8809C0C, kFsAlreadyExists = 0xC82044B4;
-constexpr uint32_t kFsNotFormatted = 0xC8A04554, kSaveData = 4, kSharedExtData = 7, kNcchArchive = 0x2345678A, kPlayCoins = 0xF000000B;
-constexpr uint32_t kGspBlockSize = 0x1000, kHidBlockSize = 0x2B0;
+constexpr uint32_t kNoParameter = 0xC8A0CFFC, kNotConnected = 0xC8809C0C;
+constexpr uint32_t kGspBlockSize = 0x1000;
 enum Interrupt : uint8_t { kPsc0, kPsc1, kPdc0, kPdc1, kPpf, kP3d, kDma };
 
 uint32_t Handles(uint32_t n) { return (n - 1) << 26; }
@@ -122,17 +121,6 @@ void Runtime::Request(const Object& session) {
     };
     // the static buffer the caller set for receiving: (address, capacity)
     auto receive_buffer = [&]() { return std::make_pair(mem.Read32(t.tls + kStaticBuffersOffset + 4), (mem.Read32(t.tls + kStaticBuffersOffset) >> 14) & 0x3FFFF); };
-    // an fs path: ASCII (type 3) or UTF-16 (4), as text
-    auto read_path = [&](uint32_t type, uint32_t size, uint32_t ptr) {
-        std::string path;
-        const uint32_t step = type == 4 ? 2 : 1;
-        for (uint32_t i = 0; i + step <= std::min(size, 0x200u); i += step) {
-            uint8_t c = 0;
-            mem.Read(ptr + i, &c, 1);
-            if (c) path += char(c);
-        }
-        return path;
-    };
     bool handled = true;
 
     if (service == "srv:") {
@@ -254,124 +242,8 @@ void Runtime::Request(const Object& session) {
         case 0x0006: reply({1}); break;                       // not a 2DS
         default: handled = false;
         }
-    } else if (service == "fs:USER") {
-        auto open_file = [&](OpenFile f) {
-            const uint32_t id = next_file++;
-            files[id] = std::move(f);
-            const uint32_t o = NewObject(Kind::Session, "FSFile");
-            objects[o].sub = id;
-            reply_handle(NewHandle(o));
-        };
-        switch (cmd) {
-        case 0x0801: case 0x0861: reply({}); break;  // Initialize(WithSdkVersion)
-        case 0x0862: fs_priority = get(1); reply({}); break;
-        case 0x0863: reply({fs_priority}); break;
-        case 0x0803: {  // OpenFileDirectly(transaction, archive, archive path type/size, file path type/size, ...)
-            const uint32_t archive = get(2), apath_size = get(4), ftype = get(5), fsize = get(6), apath = get(10), fpath = get(12);
-            if (archive == 3) {  // the title's own NCCH; an empty path or kind 0 is its RomFS
-                const uint32_t kind = ftype == 2 && fsize >= 4 ? mem.Read32(fpath) : 0;
-                if (kind != 0 && kind != 5) { Stop("fs: SelfNCCH part " + std::to_string(kind) + " is not implemented"); return; }
-                if (!cart_ || !cart_->romfs_level3) { Stop("fs: the image has no RomFS"); return; }
-                OpenFile f;
-                f.path = "romfs:/";
-                f.in_image = true;
-                f.image_offset = cart_->romfs_level3;
-                f.size = cart_->romfs_level3_size;
-                open_file(std::move(f));
-            } else if (archive == kNcchArchive && ftype == 2 && fsize >= 12 && apath_size >= 12 && mem.Read32(fpath) == 0 &&
-                       mem.Read32(apath) == 0x00010302 && mem.Read32(apath + 4) == 0x000400DB) {
-                // the system's bad word list, one word nobody types per language (an empty list could match anything)
-                std::vector<std::pair<std::string, std::vector<uint8_t>>> list{{"badwordlist_ver.txt", std::vector<uint8_t>(8)}};
-                std::vector<uint8_t> words;
-                for (char c : std::string("\xFF\xFEq\0z\0x\0q\0z\0x\0q\0z\0x\0q\0z\0x\0\n\0", 28)) words.push_back(uint8_t(c));
-                for (int l = 0; l < 16; ++l) list.push_back({std::to_string(l) + ".txt", words});
-                OpenFile f;
-                f.path = "nand:/bad word list";
-                f.data = std::make_shared<std::vector<uint8_t>>(BuildRomFs(list));
-                open_file(std::move(f));
-            } else {
-                char b[96];
-                std::snprintf(b, sizeof b, "fs: OpenFileDirectly in archive 0x%08X is not implemented", archive);
-                Stop(b);
-                return;
-            }
-            break;
-        }
-        case 0x080C: {  // OpenArchive(id, path type, path size, path)
-            const uint32_t id = get(1), path = get(5);
-            if (id == kSaveData) { error(kFsNotFormatted); break; }  // shortcut: never saved yet; saves are milestone 5
-            // shortcut: only the play coins' shared extra data, kept in memory; save data comes with milestone 5
-            if (id != kSharedExtData || get(3) < 12 || mem.Read32(path + 4) != kPlayCoins) {
-                char b[80];
-                std::snprintf(b, sizeof b, "fs: archive 0x%08X is not implemented", id);
-                Stop(b);
-                return;
-            }
-            const uint64_t h = next_archive++;
-            archives[h] = id;
-            set(0, IpcHeader(cmd, 3, 0)); set(1, 0); set(2, uint32_t(h)); set(3, uint32_t(h >> 32));
-            break;
-        }
-        case 0x0802: case 0x0808: {  // OpenFile / CreateFile(transaction, archive, path type, path size, ..., path)
-            const uint64_t h = get(2) | uint64_t(get(3)) << 32;
-            const std::string path = read_path(get(4), get(5), get(cmd == 0x0802 ? 9 : 10));
-            if (!archives.count(h) || path != "/gamecoin.dat") {
-                Stop(std::string("fs: ") + (cmd == 0x0802 ? "OpenFile" : "CreateFile") + " '" + path + "' is not implemented");
-                return;
-            }
-            if (cmd == 0x0808) { error(kFsAlreadyExists); break; }  // every console has its play coins
-            if (!play_coins) {  // as on a console that never walked anywhere: a magic, 42 coins, no steps
-                play_coins = std::make_shared<std::vector<uint8_t>>(20);
-                const uint8_t coins[20] = {0x00, 0x4F, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xDE, 0x07, 12, 29};
-                std::memcpy(play_coins->data(), coins, 20);
-            }
-            OpenFile f;
-            f.path = path;
-            f.data = play_coins;
-            open_file(std::move(f));
-            break;
-        }
-        case 0x080E: archives.erase(get(1) | uint64_t(get(2)) << 32); reply({}); break;  // CloseArchive
-        default: handled = false;
-        }
-    } else if (service == "FSFile") {
-        auto it = files.find(sub);
-        if (it == files.end()) { Stop("fs: a request to a closed file"); return; }
-        OpenFile& f = it->second;
-        switch (cmd) {
-        case 0x0802: {  // Read(offset, size, buffer)
-            const uint64_t offset = get(1) | uint64_t(get(2)) << 32;
-            const uint32_t size = get(3), dest = get(5);
-            const uint64_t total = f.Size();
-            const uint32_t n = offset >= total ? 0 : uint32_t(std::min<uint64_t>(size, total - offset));
-            std::vector<uint8_t> bytes(n);
-            if (n && f.in_image && !cart_->Read(f.image_offset + offset, bytes.data(), n)) { Stop("fs: cannot read the image"); return; }
-            if (n && !f.in_image) std::memcpy(bytes.data(), f.data->data() + offset, n);
-            if (n && !mem.Write(dest, bytes.data(), n)) { Stop("fs: a read into unmapped memory"); return; }
-            set(0, IpcHeader(cmd, 2, 2)); set(1, 0); set(2, n); set(3, size << 4 | 0xC); set(4, dest);
-            // the thread waits as long as the card would take (Citra's measurements of an Old 3DS)
-            uint64_t& busy = fs_busy_until[f.data && f.data == play_coins ? 1 : 0];
-            busy = std::max(busy, cycles) + NanosToTicks(std::max<uint64_t>(uint64_t(n) * 94 + 582778, 663124));
-            SleepCurrent(busy - cycles);
-            break;
-        }
-        case 0x0803: {  // Write(offset, size, flags, buffer)
-            const uint64_t offset = get(1) | uint64_t(get(2)) << 32;
-            const uint32_t size = get(3), source = get(6);
-            uint32_t written = 0;
-            if (f.data && f.data == play_coins && offset + size <= 0x10000) {
-                // shortcut: the play coins live in memory for the run; save data comes with milestone 5
-                if (f.data->size() < offset + size) f.data->resize(size_t(offset + size));
-                mem.Read(source, f.data->data() + offset, size);
-                written = size;
-            }
-            set(0, IpcHeader(cmd, 2, 2)); set(1, 0); set(2, written); set(3, size << 4 | 0xA); set(4, source);
-            break;
-        }
-        case 0x0804: reply({uint32_t(f.Size()), uint32_t(f.Size() >> 32)}); break;  // GetSize
-        case 0x0808: files.erase(it); reply({}); break;                         // Close
-        default: handled = false;
-        }
+    } else if (service == "fs:USER" || service == "FSFile" || service == "FSDirectory") {
+        handled = FsRequest(service, sub, cmd);  // fs.cpp
     } else if (service == "gsp::Gpu") {
         switch (cmd) {
         case 0x0001: case 0x0002: case 0x0003: case 0x0008: case 0x0009: case 0x000A: case 0x000B: case 0x0010:
@@ -396,31 +268,7 @@ void Runtime::Request(const Object& session) {
         default: handled = false;
         }
     } else if (service == "hid:USER") {
-        switch (cmd) {
-        case 0x000A: {  // GetIPCHandles -> shared memory and five events
-            if (hid_block < 0) {
-                hid_block = int(block("HID", kHidBlockSize));
-                hid_paddr = objects[hid_block].paddr;
-                hid_handle = NewHandle(uint32_t(hid_block));
-                for (const char* n : {"HID:PadOrTouch1", "HID:PadOrTouch2", "HID:Accelerometer", "HID:Gyroscope", "HID:DebugPad"}) {
-                    const uint32_t o = event(Reset::OneShot, n);
-                    objects[o].refs++;  // signalled every frame, kept whatever the title does with its handle
-                    hid_event_handles.push_back(NewHandle(o));
-                    hid_events.push_back(o);
-                }
-            }
-            set(0, IpcHeader(cmd, 1, 7)); set(1, 0); set(2, Handles(6)); set(3, hid_handle);
-            for (uint32_t i = 0; i < 5; ++i) set(4 + i, hid_event_handles[i]);
-            break;
-        }
-        case 0x0011: ++hid_accelerometer; reply({}); break;
-        case 0x0012: hid_accelerometer -= hid_accelerometer > 0; reply({}); break;
-        case 0x0013: case 0x0014: reply({}); break;  // the gyroscope: never on yet
-        case 0x0015: { const float k = 14.375f; uint32_t b; std::memcpy(&b, &k, 4); reply({b}); break; }
-        case 0x0016: reply({0, 0, 0, 0, 0}); break;
-        case 0x0017: reply({0x3F}); break;  // GetSoundVolume
-        default: handled = false;
-        }
+        handled = HidRequest(cmd);  // hid.cpp
     } else if (service == "dsp::DSP") {
         auto signal_semaphore = [&] {
             dsp_value = dsp_mask;  // the firmware reports the mask it was given as satisfied
@@ -493,7 +341,10 @@ void Runtime::Request(const Object& session) {
         default: handled = false;
         }
     } else {
-        handled = false;  // am:app: no command yet
+        // am:app: no DLC is installed. ListDataTitleTicketInfos lists none; the rest say "title not found"
+        if (service == "am:app" && cmd == 0x1007) reply({0});
+        else if (service == "am:app" && ((cmd >= 0x1001 && cmd <= 0x1006) || cmd == 0x1009 || cmd == 0x100D)) error(0xD8A083FA);
+        else handled = false;
     }
     if (!handled) {
         char b[96];
@@ -593,25 +444,6 @@ void Runtime::AudioFrame() {
     dsp_value = dsp_mask;
     if (dsp_semaphore >= 0) SignalEvent(uint32_t(dsp_semaphore));
     for (uint32_t o : dsp_interrupts) SignalEvent(o);
-}
-
-void Runtime::HidUpdate() {
-    if (!hid_paddr) return;
-    // shortcut: nothing pressed, nothing touched; input comes with src/input
-    uint8_t* base = mem.HostOf(hid_paddr);
-    hid_index = (hid_index + 1) % 8;
-    for (uint32_t section : {0x00u, 0xA8u}) {  // pad, touch screen
-        uint64_t* ticks = section ? hid_touch_ticks : hid_pad_ticks;
-        if (hid_index == 0) { ticks[1] = ticks[0]; ticks[0] = cycles & 0x7FFFFFFFFFFFFFFFull; }
-        std::memcpy(base + section, ticks, 16);
-        std::memcpy(base + section + 0x10, &hid_index, 4);
-    }
-    std::memset(base + 0x1C, 0, 4);                        // buttons held
-    std::memset(base + 0x28 + hid_index * 0x10, 0, 0x10);  // pad entry
-    std::memset(base + 0xA8 + 0x20 + hid_index * 8, 0, 8); // touch entry
-    SignalEvent(hid_events[0]);
-    SignalEvent(hid_events[1]);
-    if (hid_accelerometer) SignalEvent(hid_events[2]);
 }
 
 } // namespace personarm::ctr
