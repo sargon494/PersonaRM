@@ -1,0 +1,676 @@
+// The PICA200's command lists, vertex pipeline and pixel pipeline in software (pica.h, docs/CTR_GPU.md).
+//
+// shortcut: no fragment lighting, fog, procedural textures, stencil, logic ops other than copy, cube or shadow
+// textures, mipmaps or geometry shaders; the title screen needs none. Each is a Stats::unknown count or a plain
+// fallback, upgrade when a scene past the title shows the gap.
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <unordered_map>
+
+#include "ctr/gpu/pica.h"
+
+namespace personarm::ctr::gpu {
+
+namespace {
+// internal registers (3dbrew.org, "GPU/Internal Registers")
+enum : uint32_t {
+    kCull = 0x040, kViewW = 0x041, kViewH = 0x043, kDepthScale = 0x04D, kDepthOffset = 0x04E, kOutTotal = 0x04F,
+    kOutMap = 0x050, kScissor = 0x065, kViewXY = 0x068, kDepthMap = 0x06D, kTexConfig = 0x080, kTevBuffer = 0x0E0,
+    kTevBufferColor = 0x0FD, kColorOp = 0x100, kBlend = 0x101, kBlendColor = 0x103, kAlphaTest = 0x104,
+    kDepthColorMask = 0x107, kColorWrite = 0x113, kDepthWrite = 0x115, kDepthFormat = 0x116, kColorFormat = 0x117,
+    kDepthAddr = 0x11C, kColorAddr = 0x11D, kFbSize = 0x11E, kAttribBase = 0x200, kAttribFmtLo = 0x201,
+    kAttribFmtHi = 0x202, kLoaders = 0x203, kIndex = 0x227, kCount = 0x228, kGeoStage = 0x229, kFirst = 0x22A,
+    kDrawArrays = 0x22E, kDrawElements = 0x22F, kFixedIndex = 0x232, kJumpSize = 0x238, kJumpAddr = 0x23A,
+    kJump = 0x23C, kInputs = 0x242, kTopology = 0x25E, kRestart = 0x25F, kVsBool = 0x2B0, kVsInt = 0x2B1,
+    kVsEntry = 0x2BA, kVsInMap = 0x2BB, kVsOutMask = 0x2BD, kVsUniformIndex = 0x2C0, kVsCodeIndex = 0x2CB,
+    kVsSwizzleIndex = 0x2D5,
+};
+const uint32_t kTevStage[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
+// per texture unit: border, size, parameters, address, format
+const uint32_t kTexRegs[3][5] = {{0x81, 0x82, 0x83, 0x85, 0x8E}, {0x91, 0x92, 0x93, 0x95, 0x96}, {0x99, 0x9A, 0x9B, 0x9D, 0x9E}};
+
+struct Rgba8 { int c[4]; };
+Rgba8 Unpack(uint32_t v) { return {{int(v & 0xFF), int(v >> 8 & 0xFF), int(v >> 16 & 0xFF), int(v >> 24)}}; }
+uint32_t Pack(const Rgba8& v) {
+    auto k = [](int x) { return uint32_t(std::clamp(x, 0, 255)); };
+    return k(v.c[0]) | k(v.c[1]) << 8 | k(v.c[2]) << 16 | k(v.c[3]) << 24;
+}
+
+bool Compare(uint32_t func, float a, float b) {
+    switch (func & 7) {
+    case 0: return false;
+    case 1: return true;
+    case 2: return a == b;
+    case 3: return a != b;
+    case 4: return a < b;
+    case 5: return a <= b;
+    case 6: return a > b;
+    default: return a >= b;
+    }
+}
+
+// a coordinate through a wrap mode, texels
+int Wrap(int i, int size, uint32_t mode) {
+    switch (mode & 3) {
+    case 2: return ((i % size) + size) % size;  // repeat
+    case 3: {                                    // mirrored repeat
+        int m = ((i % (2 * size)) + 2 * size) % (2 * size);
+        return m < size ? m : 2 * size - 1 - m;
+    }
+    default: return std::clamp(i, 0, size - 1);  // to the edge (and the border, sampled apart)
+    }
+}
+} // namespace
+
+void Pica::Reset() {
+    std::memset(regs, 0, sizeof regs);
+    for (auto& f : fixed_) { f[0] = f[1] = f[2] = 0; f[3] = 1; }
+    fixed_count_ = immediate_count_ = 0;
+    strip_count_ = strip_slot_ = list_count_ = 0;
+}
+
+void Pica::RunList(uint32_t paddr, uint32_t size) {
+    ++stats.lists;
+    std::vector<uint32_t> words;
+    for (int jumps = 0; jumps < 256; ++jumps) {
+        const uint8_t* p = host_(paddr, size);
+        if (!p || size < 8) return;
+        words.assign(size / 4, 0);
+        std::memcpy(words.data(), p, words.size() * 4);
+        jump_ = false;
+        for (size_t i = 0; i + 1 < words.size() && !jump_;) {
+            const uint32_t data = words[i], header = words[i + 1];
+            i += 2;
+            uint32_t id = header & 0xFFFF;
+            const uint32_t mask = header >> 16 & 0xF, extra = header >> 20 & 0xFF;
+            const bool consecutive = header >> 31;
+            if (id >= 0x300) return;  // out of step with the list: nothing real lives there
+            WriteRegister(id, data, mask);
+            for (uint32_t k = 0; k < extra && i < words.size(); ++k) {
+                if (consecutive) ++id;
+                if (id >= 0x300) return;
+                WriteRegister(id, words[i++], mask);
+            }
+            if (extra & 1) ++i;  // commands are padded to 8 bytes
+        }
+        if (!jump_) return;
+        paddr = jump_addr_;
+        size = jump_size_;
+    }
+}
+
+void Pica::WriteRegister(uint32_t id, uint32_t value, uint32_t mask) {
+    uint32_t m = 0;
+    for (int b = 0; b < 4; ++b)
+        if (mask >> b & 1) m |= 0xFFu << (8 * b);
+    value = regs[id] = (regs[id] & ~m) | (value & m);
+    switch (id) {
+    case kDrawArrays: Draw(false); break;
+    case kDrawElements: Draw(true); break;
+    case kFixedIndex: fixed_count_ = 0; immediate_count_ = 0; break;
+    case 0x233: case 0x234: case 0x235: FixedAttribute(value); break;
+    case kJump: case kJump + 1: {
+        const uint32_t c = id - kJump;
+        jump_ = true;
+        jump_addr_ = (regs[kJumpAddr + c] & 0x1FFFFFFF) << 3;
+        jump_size_ = (regs[kJumpSize + c] & 0x1FFFFF) << 3;
+        break;
+    }
+    case kRestart: strip_count_ = strip_slot_ = list_count_ = 0; break;
+    case kVsBool: vs.b = uint16_t(value); break;
+    case kVsInt: case kVsInt + 1: case kVsInt + 2: case kVsInt + 3:
+        for (int c = 0; c < 4; ++c) vs.i[id - kVsInt][c] = uint8_t(value >> (8 * c));
+        break;
+    case kVsUniformIndex: vs.uniform_at = value & 0xFF; vs.uniform_f32 = value >> 31; vs.uniform_words = 0; break;
+    case kVsCodeIndex: vs.code_at = value & 511; break;
+    case kVsSwizzleIndex: vs.swizzle_at = value & 127; break;
+    default:
+        if (id > kVsUniformIndex && id <= kVsUniformIndex + 8) {
+            vs.staging[vs.uniform_words++] = value;
+            if (vs.uniform_words < (vs.uniform_f32 ? 4u : 3u)) break;
+            vs.uniform_words = 0;
+            float v[4];
+            const uint32_t* w = vs.staging;
+            if (vs.uniform_f32) {
+                for (int c = 0; c < 4; ++c) std::memcpy(&v[3 - c], &w[c], 4);  // w, z, y, x
+            } else {
+                v[3] = F24(w[0] >> 8);
+                v[2] = F24((w[0] & 0xFF) << 16 | w[1] >> 16);
+                v[1] = F24((w[1] & 0xFFFF) << 8 | w[2] >> 24);
+                v[0] = F24(w[2]);
+            }
+            if (vs.uniform_at < 96) std::memcpy(vs.f[vs.uniform_at], v, 16);
+            ++vs.uniform_at;
+        } else if (id > kVsCodeIndex && id <= kVsCodeIndex + 8) {
+            vs.code[vs.code_at++ & 511] = value;
+        } else if (id > kVsSwizzleIndex && id <= kVsSwizzleIndex + 8) {
+            vs.swizzle[vs.swizzle_at++ & 127] = value;
+        }
+    }
+}
+
+void Pica::FixedAttribute(uint32_t word) {
+    fixed_words_[fixed_count_++] = word;
+    if (fixed_count_ < 3) return;
+    fixed_count_ = 0;
+    const uint32_t* w = fixed_words_;
+    const float v[4] = {F24(w[2]), F24((w[1] & 0xFFFF) << 8 | w[2] >> 24), F24((w[0] & 0xFF) << 16 | w[1] >> 16), F24(w[0] >> 8)};
+    const uint32_t index = regs[kFixedIndex] & 0xF;
+    if (index != 0xF) {
+        std::memcpy(fixed_[index], v, 16);
+        regs[kFixedIndex] = (regs[kFixedIndex] & ~0xFu) | ((index + 1) & 0xF);
+        return;
+    }
+    // immediate mode: attributes in order, each full set one vertex
+    std::memcpy(immediate_[immediate_count_], v, 16);
+    if (++immediate_count_ < (regs[kInputs] & 0xF) + 1) return;
+    immediate_count_ = 0;
+    float in[16][4] = {};
+    const uint64_t map = regs[kVsInMap] | uint64_t(regs[kVsInMap + 1]) << 32;
+    for (uint32_t a = 0; a <= (regs[kInputs] & 0xF); ++a) std::memcpy(in[map >> (4 * a) & 0xF], immediate_[a], 16);
+    Vertex vx;
+    Shade(in, &vx);
+    Assemble(vx);
+}
+
+void Pica::LoadVertex(uint32_t index, float in[16][4]) {
+    float attr[12][4];
+    for (int a = 0; a < 12; ++a) std::memcpy(attr[a], fixed_[a], 16);
+    const uint32_t base = (regs[kAttribBase] & 0x1FFFFFFE) << 3;
+    const uint64_t formats = regs[kAttribFmtLo] | uint64_t(regs[kAttribFmtHi] & 0xFFFF) << 32;
+    const uint32_t fixed = regs[kAttribFmtHi] >> 16 & 0xFFF;
+    static const uint32_t kSize[4] = {1, 1, 2, 4};
+    for (uint32_t l = 0; l < 12; ++l) {
+        const uint32_t* r = regs + kLoaders + 3 * l;
+        const uint32_t comps = r[2] >> 28, stride = r[2] >> 16 & 0xFF;
+        if (!comps) continue;
+        const uint64_t order = r[1] | uint64_t(r[2] & 0xFFFF) << 32;
+        const uint32_t start = base + r[0] + index * stride;
+        uint32_t offset = 0;
+        for (uint32_t c = 0; c < comps; ++c) {
+            const uint32_t a = order >> (4 * c) & 0xF;
+            if (a >= 12) { offset = ((offset + 3) & ~3u) + (a - 11) * 4; continue; }  // padding
+            const uint32_t f = formats >> (4 * a) & 0xF, type = f & 3, n = (f >> 2) + 1, size = kSize[type];
+            offset = (offset + size - 1) & ~(size - 1);
+            const uint8_t* p = (fixed >> a & 1) ? nullptr : host_(start + offset, n * size);
+            offset += n * size;
+            if (!p) continue;
+            float v[4] = {0, 0, 0, 1};
+            for (uint32_t k = 0; k < n; ++k) {
+                switch (type) {
+                case 0: v[k] = float(int8_t(p[k])); break;
+                case 1: v[k] = float(p[k]); break;
+                case 2: { int16_t s; std::memcpy(&s, p + 2 * k, 2); v[k] = float(s); break; }
+                default: std::memcpy(&v[k], p + 4 * k, 4);
+                }
+            }
+            std::memcpy(attr[a], v, 16);
+        }
+    }
+    const uint64_t map = regs[kVsInMap] | uint64_t(regs[kVsInMap + 1]) << 32;
+    for (uint32_t a = 0; a <= (regs[kInputs] & 0xF) && a < 12; ++a) std::memcpy(in[map >> (4 * a) & 0xF], attr[a], 16);
+}
+
+void Pica::Shade(const float attrs[16][4], Vertex* v) {
+    float out[16][4] = {};
+    if (!RunShader(vs, regs[kVsEntry] & 0xFFFF, attrs, out)) ++stats.unknown;
+    float sem[24] = {};
+    const uint32_t mask = regs[kVsOutMask], total = regs[kOutTotal] & 7;
+    for (uint32_t i = 0, k = 0; i < 16 && k < total; ++i) {
+        if (!(mask >> i & 1)) continue;
+        const uint32_t m = regs[kOutMap + k++];
+        for (int c = 0; c < 4; ++c) {
+            const uint32_t s = m >> (8 * c) & 0x1F;
+            if (s < 24) sem[s] = out[i][c];
+        }
+    }
+    std::memcpy(v->pos, sem, 16);
+    for (int c = 0; c < 4; ++c) v->color[c] = std::min(std::fabs(sem[8 + c]), 1.0f);  // as the PICA saturates them
+    v->uv[0][0] = sem[12]; v->uv[0][1] = sem[13];
+    v->uv[1][0] = sem[14]; v->uv[1][1] = sem[15];
+    v->uv[2][0] = sem[22]; v->uv[2][1] = sem[23];
+    v->uv0w = sem[16];
+}
+
+void Pica::Draw(bool indexed) {
+    ++stats.draws;
+    strip_count_ = strip_slot_ = list_count_ = 0;
+    if ((regs[kGeoStage] & 3) == 2) { ++stats.unknown; return; }  // a geometry shader
+    const uint32_t count = regs[kCount], base = (regs[kAttribBase] & 0x1FFFFFFE) << 3;
+    const bool wide = regs[kIndex] >> 31;
+    const uint32_t indices = base + (regs[kIndex] & 0x0FFFFFFF);
+    const uint8_t* ip = indexed ? host_(indices, count * (wide ? 2 : 1)) : nullptr;
+    if (indexed && !ip) return;
+    std::unordered_map<uint32_t, Vertex> cache;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t index = regs[kFirst] + i;
+        if (indexed) index = wide ? uint32_t(ip[2 * i] | ip[2 * i + 1] << 8) : ip[i];
+        auto it = cache.find(index);
+        if (it == cache.end()) {
+            float in[16][4] = {};
+            LoadVertex(index, in);
+            Vertex v;
+            Shade(in, &v);
+            it = cache.emplace(index, v).first;
+        }
+        Assemble(it->second);
+    }
+}
+
+void Pica::Assemble(const Vertex& v) {
+    const uint32_t topology = regs[kTopology] >> 8 & 3;
+    if (topology == 0 || topology == 3) {  // list (3: a geometry shader's, also a list)
+        list_[list_count_++] = v;
+        if (list_count_ == 3) { list_count_ = 0; Triangle(list_[0], list_[1], list_[2]); }
+        return;
+    }
+    if (strip_count_ >= 2) Triangle(strip_[0], strip_[1], v);
+    strip_[strip_slot_] = v;
+    ++strip_count_;
+    strip_slot_ = topology == 1 ? strip_slot_ ^ 1 : 1;  // a strip alternates, a fan keeps its first
+}
+
+void Pica::Triangle(const Vertex& a, const Vertex& b, const Vertex& c) {
+    // clipped to w > 0 and -w <= z <= 0, the volume the PICA draws; x and y are left to the scissor
+    auto dist = [](const Vertex& v, int plane) {
+        return plane == 0 ? v.pos[3] - 1e-5f : plane == 1 ? -v.pos[2] : v.pos[2] + v.pos[3];
+    };
+    auto held = [](Vertex v) {  // 2D on the near or far plane misses it only by rounding
+        const float zw = v.pos[2] / v.pos[3];
+        if (zw > 0 && zw < 1e-6f) v.pos[2] = 0;
+        else if (zw < -1 && zw > -1.00001f) v.pos[2] = -v.pos[3];
+        return v;
+    };
+    std::vector<Vertex> poly = {held(a), held(b), held(c)}, next;
+    for (int plane = 0; plane < 3 && !poly.empty(); ++plane) {
+        next.clear();
+        for (size_t i = 0; i < poly.size(); ++i) {
+            const Vertex &p = poly[i], &q = poly[(i + 1) % poly.size()];
+            const float dp = dist(p, plane), dq = dist(q, plane);
+            if (dp >= 0) next.push_back(p);
+            if ((dp >= 0) != (dq >= 0)) {
+                const float t = dp / (dp - dq);
+                Vertex m;
+                auto lerp = [t](const float* x, const float* y, float* o, int n) { for (int k = 0; k < n; ++k) o[k] = x[k] + (y[k] - x[k]) * t; };
+                lerp(p.pos, q.pos, m.pos, 4);
+                lerp(p.color, q.color, m.color, 4);
+                lerp(&p.uv[0][0], &q.uv[0][0], &m.uv[0][0], 6);
+                lerp(&p.uv0w, &q.uv0w, &m.uv0w, 1);
+                next.push_back(m);
+            }
+        }
+        poly.swap(next);
+    }
+    for (size_t i = 1; i + 1 < poly.size(); ++i) {
+        const Vertex t[3] = {poly[0], poly[i], poly[i + 1]};
+        Rasterize(t);
+    }
+}
+
+Pica::Texture Pica::Bind(int unit) {
+    const uint32_t* r = kTexRegs[unit];
+    Texture t;
+    const uint32_t size = regs[r[1]];
+    t.params = regs[r[2]];
+    t.format = regs[r[4]] & 0xF;
+    t.border = regs[r[0]];
+    t.h = int(size & 0x7FF);
+    t.w = int(size >> 16 & 0x7FF);
+    const int bits = TexelBits(t.format);
+    if (!t.w || !t.h || !bits) return t;
+    if (t.params >> 28 & 7) ++stats.unknown;  // cube, shadow, projection: sampled as 2D
+    t.data = host_((regs[r[3]] & 0x0FFFFFFF) << 3, uint32_t(t.w) * uint32_t(t.h) * uint32_t(bits) / 8);
+    if (t.data) stats.texture_formats |= 1u << t.format;
+    return t;
+}
+
+uint32_t Pica::Sample(const Texture& tex, float s, float t) {
+    if (!tex.data) return 0;
+    const int w = tex.w, h = tex.h;
+    const uint32_t params = tex.params, format = tex.format;
+    const uint8_t* data = tex.data;
+    const uint32_t ws = params >> 12 & 7, wt = params >> 8 & 7;
+    auto texel = [&](int x, int y) {
+        // clamped to the border, outside is the border color
+        if (((ws & 3) == 1 && (x < 0 || x >= w)) || ((wt & 3) == 1 && (y < 0 || y >= h))) return tex.border;
+        x = Wrap(x, w, ws);
+        y = Wrap(y, h, wt);
+        return DecodeTexel(format, data, uint32_t(w), uint32_t(x), uint32_t(h - 1 - y));  // stored from the bottom up
+    };
+    const float u = s * float(w), v = t * float(h);
+    if (!(params >> 1 & 1)) return texel(int(std::floor(u)), int(std::floor(v)));  // nearest
+    // shortcut: the magnification filter decides for minification too; mipmaps are not read
+    const float fu = u - 0.5f, fv = v - 0.5f;
+    const int x0 = int(std::floor(fu)), y0 = int(std::floor(fv));
+    const int ax = int((fu - float(x0)) * 256), ay = int((fv - float(y0)) * 256);
+    const Rgba8 p[4] = {Unpack(texel(x0, y0)), Unpack(texel(x0 + 1, y0)), Unpack(texel(x0, y0 + 1)), Unpack(texel(x0 + 1, y0 + 1))};
+    Rgba8 o;
+    for (int c = 0; c < 4; ++c) {
+        const int top = p[0].c[c] * (256 - ax) + p[1].c[c] * ax, bottom = p[2].c[c] * (256 - ax) + p[3].c[c] * ax;
+        o.c[c] = (top * (256 - ay) + bottom * ay + 32768) >> 16;
+    }
+    return Pack(o);
+}
+
+void Pica::Rasterize(const Vertex* v) {
+    const uint32_t fb = regs[kFbSize];
+    const int width = int(fb & 0x7FF), height = int((fb >> 12 & 0x3FF) + 1);
+    const Color format = BufferFormat(regs[kColorFormat] >> 16);
+    const int bpp = BytesPerPixel(format);
+    uint8_t* color = host_((regs[kColorAddr] & 0x0FFFFFFF) << 3, uint32_t(width * height * bpp));
+    if (!color || width < 8) return;
+    const uint32_t depth_format = regs[kDepthFormat] & 3;
+    const int dbpp = depth_format == 0 ? 2 : depth_format == 3 ? 4 : 3;
+    const uint32_t dcm = regs[kDepthColorMask];
+    const bool depth_test = dcm & 1, depth_write = (dcm >> 12 & 1) && (regs[kDepthWrite] & 3);
+    uint8_t* depth = depth_test || depth_write ? host_((regs[kDepthAddr] & 0x0FFFFFFF) << 3, uint32_t(width * height * dbpp)) : nullptr;
+
+    // to the window: y up from the bottom of the buffer, on a sixteenth of a pixel
+    auto signed10 = [](uint32_t x) { return float(int32_t(x << 22) >> 22); };
+    const float vx = signed10(regs[kViewXY]), vy = signed10(regs[kViewXY] >> 16);
+    const float vw = F24(regs[kViewW]), vh = F24(regs[kViewH]);
+    const bool flip = !(fb >> 24 & 1);
+    struct S { float x, y, z, iw; };
+    S s[3];
+    for (int i = 0; i < 3; ++i) {
+        const float iw = 1.0f / v[i].pos[3];
+        float x = vx + (v[i].pos[0] * iw + 1) * vw, y = vy + (v[i].pos[1] * iw + 1) * vh;
+        x = std::round(x * 16) / 16;
+        y = std::round(y * 16) / 16;
+        if (flip) y = float(height) - y;
+        s[i] = {x, y, v[i].pos[2] * iw, iw};
+    }
+    float area = (s[1].x - s[0].x) * (s[2].y - s[0].y) - (s[1].y - s[0].y) * (s[2].x - s[0].x);
+    if (area == 0) return;
+    const uint32_t cull = regs[kCull] & 3;
+    if (cull && ((area > 0) != flip) == (cull == 1)) return;
+    int order[3] = {0, 1, 2};
+    if (area < 0) { std::swap(order[1], order[2]); area = -area; }
+
+    int x0 = 0, y0 = 0, x1 = width - 1, y1 = height - 1;
+    if ((regs[kScissor] & 3) == 3) {  // inside the rectangle
+        x0 = std::max(x0, int(regs[kScissor + 1] & 0x3FF));
+        y0 = std::max(y0, int(regs[kScissor + 1] >> 16 & 0x3FF));
+        x1 = std::min(x1, int(regs[kScissor + 2] & 0x3FF));
+        y1 = std::min(y1, int(regs[kScissor + 2] >> 16 & 0x3FF));
+    }
+    x0 = std::max(x0, int(std::floor(std::min({s[0].x, s[1].x, s[2].x}))));
+    x1 = std::min(x1, int(std::ceil(std::max({s[0].x, s[1].x, s[2].x}))));
+    y0 = std::max(y0, int(std::floor(std::min({s[0].y, s[1].y, s[2].y}))));
+    y1 = std::min(y1, int(std::ceil(std::max({s[0].y, s[1].y, s[2].y}))));
+    if (x0 > x1 || y0 > y1) return;
+    ++stats.triangles;
+
+    // edges in sixteenths, exact: a pixel on an edge two triangles share is drawn by one of them
+    int64_t X[3], Y[3];
+    for (int i = 0; i < 3; ++i) { X[i] = std::llround(s[order[i]].x * 16); Y[i] = std::llround(s[order[i]].y * 16); }
+    const float depth_scale = F24(regs[kDepthScale]), depth_offset = F24(regs[kDepthOffset]);
+    const bool w_buffer = !(regs[kDepthMap] & 1);
+
+    // the texture combiners' stages, read once
+    struct Stage { uint32_t src, op, comb, konst, scale; };
+    Stage stages[6];
+    for (int i = 0; i < 6; ++i) {
+        const uint32_t* r = regs + kTevStage[i];
+        stages[i] = {r[0], r[1], r[2], r[3], r[4]};
+    }
+    // a stage that hands the previous one's output on untouched, and updates no buffer, can be skipped
+    bool passthrough[6];
+    for (int i = 0; i < 6; ++i) {
+        const Stage& st = stages[i];
+        passthrough[i] = (st.src & 0xF) == 0xF && (st.src >> 16 & 0xF) == 0xF && (st.op & 0xF00F) == 0 && (st.comb & 0xF000F) == 0
+                         && (st.scale & 0x30003) == 0 && !(i < 4 && (regs[kTevBuffer] >> (8 + i) & 0x11));
+    }
+    const uint32_t tex_config = regs[kTexConfig], update = regs[kTevBuffer];
+    const uint32_t alpha_test = regs[kAlphaTest], blend = regs[kBlend];
+    const bool blending = regs[kColorOp] >> 8 & 1, write_color = regs[kColorWrite] & 0xF;
+    const Rgba8 blend_color = Unpack(regs[kBlendColor]);
+    const uint32_t write_mask = dcm >> 8 & 0xF;
+    Texture textures[3];
+    for (int u = 0; u < 3; ++u)
+        if (tex_config >> u & 1) textures[u] = Bind(u);
+
+    for (int py = y0; py <= y1; ++py) {
+        for (int px = x0; px <= x1; ++px) {
+            const int64_t cx = px * 16 + 8, cy = py * 16 + 8;
+            int64_t e[3];
+            bool in = true;
+            for (int i = 0; i < 3 && in; ++i) {
+                const int j = (i + 1) % 3;
+                const int64_t dx = X[j] - X[i], dy = Y[j] - Y[i];
+                e[i] = dx * (cy - Y[i]) - dy * (cx - X[i]);
+                in = e[i] > 0 || (e[i] == 0 && (dy > 0 || (dy == 0 && dx < 0)));
+            }
+            if (!in) continue;
+            // e[i] weighs the vertex opposite edge i
+            const float tot = float(e[0] + e[1] + e[2]);
+            const float l[3] = {float(e[1]) / tot, float(e[2]) / tot, float(e[0]) / tot};
+            const Vertex* w[3] = {&v[order[0]], &v[order[1]], &v[order[2]]};
+            const S* sv[3] = {&s[order[0]], &s[order[1]], &s[order[2]]};
+            const float iw = l[0] * sv[0]->iw + l[1] * sv[1]->iw + l[2] * sv[2]->iw;
+            auto attr = [&](size_t off) {  // perspective-correct
+                float sum = 0;
+                for (int k = 0; k < 3; ++k) sum += l[k] * sv[k]->iw * *reinterpret_cast<const float*>(reinterpret_cast<const char*>(w[k]) + off);
+                return sum / iw;
+            };
+            const int row = height - 1 - py;
+            const uint32_t off = TiledOffset(uint32_t(px), uint32_t(row), uint32_t(width), 1);
+
+            float z = (l[0] * sv[0]->z + l[1] * sv[1]->z + l[2] * sv[2]->z) * depth_scale + depth_offset;
+            if (w_buffer) z /= iw;
+            z = std::clamp(z, 0.0f, 1.0f);
+            const uint32_t dmax = dbpp == 2 ? 0xFFFF : 0xFFFFFF, dz = uint32_t(z * float(dmax));
+            uint8_t* dp = depth ? depth + size_t(off) * size_t(dbpp) : nullptr;
+            if (dp && depth_test) {
+                uint32_t old = dp[0] | dp[1] << 8 | (dbpp > 2 ? dp[2] << 16 : 0);
+                if (!Compare(dcm >> 4, float(dz), float(old))) continue;
+            }
+
+            Rgba8 primary;
+            for (int c = 0; c < 4; ++c) primary.c[c] = int(attr(offsetof(Vertex, color) + 4 * c) * 255 + 0.5f);
+            Rgba8 tex[3] = {};
+            for (int u = 0; u < 3; ++u) {
+                if (!(tex_config >> u & 1)) continue;
+                const int set = u == 2 && (tex_config >> 13 & 1) ? 1 : u;
+                tex[u] = Unpack(Sample(textures[u], attr(offsetof(Vertex, uv) + 8 * set), attr(offsetof(Vertex, uv) + 8 * set + 4)));
+            }
+
+            // texture combiners
+            Rgba8 prev = primary, buffer = {}, next = Unpack(regs[kTevBufferColor]);
+            for (int i = 0; i < 6; ++i) {
+                const Stage& st = stages[i];
+                if (passthrough[i]) { buffer = next; continue; }  // stages 4 and 5 never update the buffer
+                auto pick = [&](uint32_t src) -> Rgba8 {
+                    switch (src & 0xF) {
+                    case 0: case 1: return primary;  // without fragment lighting, its color is the vertex's
+                    case 2: return Rgba8{{0, 0, 0, 255}};
+                    case 3: return tex[0];
+                    case 4: return tex[1];
+                    case 5: return tex[2];
+                    case 0xD: return buffer;
+                    case 0xE: return Unpack(st.konst);
+                    case 0xF: return prev;
+                    default: return Rgba8{};
+                    }
+                };
+                int rgb[3][3], al[3];
+                for (int k = 0; k < 3; ++k) {
+                    const Rgba8 c = pick(st.src >> (4 * k)), a = pick(st.src >> (16 + 4 * k));
+                    const uint32_t o = st.op >> (4 * k) & 0xF;
+                    int ch[3];
+                    switch (o >> 1) {
+                    case 0: ch[0] = c.c[0]; ch[1] = c.c[1]; ch[2] = c.c[2]; break;
+                    case 1: ch[0] = ch[1] = ch[2] = c.c[3]; break;
+                    case 2: ch[0] = ch[1] = ch[2] = c.c[0]; break;
+                    case 4: ch[0] = ch[1] = ch[2] = c.c[1]; break;
+                    case 6: ch[0] = ch[1] = ch[2] = c.c[2]; break;
+                    default: ch[0] = ch[1] = ch[2] = 0;
+                    }
+                    for (int q = 0; q < 3; ++q) rgb[k][q] = o & 1 ? 255 - ch[q] : ch[q];
+                    const uint32_t ao = st.op >> (12 + 4 * k) & 7;
+                    const int av = a.c[ao >> 1 == 0 ? 3 : (ao >> 1) - 1];
+                    al[k] = ao & 1 ? 255 - av : av;
+                }
+                auto combine = [](uint32_t op, int x, int y, int z) {
+                    switch (op) {
+                    case 0: return x;
+                    case 1: return x * y / 255;
+                    case 2: return std::min(x + y, 255);
+                    case 3: return std::clamp(x + y - 128, 0, 255);
+                    case 4: return (x * z + y * (255 - z)) / 255;
+                    case 5: return std::max(x - y, 0);
+                    case 8: return std::min(x * y / 255 + z, 255);
+                    case 9: return std::min(x + y, 255) * z / 255;
+                    default: return x;
+                    }
+                };
+                const uint32_t cop = st.comb & 0xF, aop = st.comb >> 16 & 0xF;
+                const int cs = 1 << std::min(st.scale & 3, 2u), as = 1 << std::min(st.scale >> 16 & 3, 2u);
+                Rgba8 out;
+                if (cop == 6 || cop == 7) {  // dot3
+                    int d = 0;
+                    for (int q = 0; q < 3; ++q) d += ((rgb[0][q] * 2 - 255) * (rgb[1][q] * 2 - 255) + 128) / 256;
+                    d = std::clamp(d, 0, 255);
+                    out.c[0] = out.c[1] = out.c[2] = d;
+                } else {
+                    for (int q = 0; q < 3; ++q) out.c[q] = combine(cop, rgb[0][q], rgb[1][q], rgb[2][q]);
+                }
+                out.c[3] = cop == 7 ? out.c[0] : combine(aop, al[0], al[1], al[2]);  // dot3 in alpha passes its first input
+                for (int q = 0; q < 3; ++q) out.c[q] = std::min(out.c[q] * cs, 255);
+                out.c[3] = std::min(out.c[3] * as, 255);
+                prev = out;
+                buffer = next;
+                if (i < 4) {
+                    if (update >> (8 + i) & 1) for (int q = 0; q < 3; ++q) next.c[q] = out.c[q];
+                    if (update >> (12 + i) & 1) next.c[3] = out.c[3];
+                }
+            }
+
+            if ((alpha_test & 1) && !Compare(alpha_test >> 4, float(prev.c[3]), float(alpha_test >> 8 & 0xFF))) continue;
+            if (dp && depth_write) {
+                dp[0] = uint8_t(dz);
+                dp[1] = uint8_t(dz >> 8);
+                if (dbpp > 2) dp[2] = uint8_t(dz >> 16);
+            }
+            if (!write_color || !write_mask) continue;
+            uint8_t* cp = color + size_t(off) * size_t(bpp);
+            const Rgba8 dst = Unpack(DecodeColor(format, cp));
+            Rgba8 res = prev;
+            if (blending) {
+                auto factor = [&](uint32_t f, int c) {
+                    const bool a = c == 3;
+                    switch (f & 0xF) {
+                    case 0: return 0;
+                    case 1: return 255;
+                    case 2: return prev.c[c];
+                    case 3: return 255 - prev.c[c];
+                    case 4: return dst.c[c];
+                    case 5: return 255 - dst.c[c];
+                    case 6: return prev.c[3];
+                    case 7: return 255 - prev.c[3];
+                    case 8: return dst.c[3];
+                    case 9: return 255 - dst.c[3];
+                    case 10: return blend_color.c[c];
+                    case 11: return 255 - blend_color.c[c];
+                    case 12: return blend_color.c[3];
+                    case 13: return 255 - blend_color.c[3];
+                    default: return a ? 255 : std::min(prev.c[3], 255 - dst.c[3]);  // source alpha saturate
+                    }
+                };
+                for (int c = 0; c < 4; ++c) {
+                    const bool a = c == 3;
+                    const uint32_t eq = a ? blend >> 8 & 7 : blend & 7;
+                    const int sf = factor(a ? blend >> 24 : blend >> 16, c), df = factor(a ? blend >> 28 : blend >> 20, c);
+                    const int src_part = prev.c[c] * sf, dst_part = dst.c[c] * df;
+                    int r;
+                    switch (eq) {
+                    case 1: r = (src_part - dst_part) / 255; break;
+                    case 2: r = (dst_part - src_part) / 255; break;
+                    case 3: r = std::min(prev.c[c], dst.c[c]); break;
+                    case 4: r = std::max(prev.c[c], dst.c[c]); break;
+                    default: r = (src_part + dst_part) / 255;
+                    }
+                    res.c[c] = std::clamp(r, 0, 255);
+                }
+            }
+            for (int c = 0; c < 4; ++c)
+                if (!(write_mask >> c & 1)) res.c[c] = dst.c[c];
+            EncodeColor(format, Pack(res), cp);
+            ++stats.pixels;
+        }
+    }
+}
+
+// -- the engines GSP drives ---------------------------------------------------------------------------------------
+
+void Pica::MemoryFill(uint32_t start, uint32_t end, uint32_t value, uint32_t control) {
+    if (end <= start) return;
+    uint8_t* p = host_(start, end - start);
+    if (!p) return;
+    ++stats.fills;
+    const uint32_t width = (control & 0x300) == 0 ? 2 : (control & 0x300) == 0x100 ? 3 : 4;
+    const uint32_t n = end - start;
+    std::memcpy(p, &value, std::min(width, n));
+    for (uint32_t done = std::min(width, n); done < n;) {  // the pattern doubled until it fills the range
+        const uint32_t k = std::min(done, n - done);
+        std::memcpy(p + done, p, k);
+        done += k;
+    }
+}
+
+void Pica::DisplayTransfer(uint32_t in, uint32_t out, uint32_t in_size, uint32_t out_size, uint32_t flags) {
+    // flags: 0 flip, 1 linear in (tiled out), 2 crop, 3 raw copy, 5 keep the layout, 8-10 input format,
+    // 12-14 output format, 24-25 downscale
+    const uint32_t iw = in_size & 0xFFFF, ih = in_size >> 16;
+    const bool flipv = flags & 1, in_linear = flags >> 1 & 1, out_tiled = in_linear != bool(flags >> 5 & 1);
+    const Color fi = ScreenFormat(flags >> 8), fo = ScreenFormat(flags >> 12);
+    const uint32_t ib = uint32_t(BytesPerPixel(fi)), ob = uint32_t(BytesPerPixel(fo));
+    const uint32_t down = flags >> 24 & 3, sx = down ? 2 : 1, sy = down == 2 ? 2 : 1;
+    const uint32_t ow = (out_size & 0xFFFF) / sx, oh = (out_size >> 16) / sy;
+    const uint32_t cw = std::min(ow, iw / sx), ch = std::min(oh, ih / sy);
+    if (flipv && (flags >> 2 & 1)) out += (iw - std::min(iw, out_size & 0xFFFF)) * (oh ? oh - 1 : 0) * ob;
+    const uint8_t* src = host_(in, iw * ih * ib);
+    uint8_t* dst = host_(out, ow * oh * ob);
+    if (!src || !dst || !cw || !ch) return;
+    ++stats.transfers;
+    for (uint32_t y = 0; y < ch; ++y) {
+        const uint32_t oy = flipv ? oh - 1 - y : y;
+        for (uint32_t x = 0; x < cw; ++x) {
+            const uint32_t d = out_tiled ? TiledOffset(x, oy, ow, ob) : (oy * ow + x) * ob;
+            int sum[4] = {};
+            for (uint32_t dy = 0; dy < sy; ++dy)
+                for (uint32_t dx = 0; dx < sx; ++dx) {
+                    const uint32_t X = x * sx + dx, Y = y * sy + dy;
+                    const uint32_t o = in_linear ? (Y * iw + X) * ib : TiledOffset(X, Y, iw, ib);
+                    const Rgba8 p = Unpack(DecodeColor(fi, src + o));
+                    for (int c = 0; c < 4; ++c) sum[c] += p.c[c];
+                }
+            const int n = int(sx * sy);
+            const Rgba8 avg = {{(sum[0] + n / 2) / n, (sum[1] + n / 2) / n, (sum[2] + n / 2) / n, (sum[3] + n / 2) / n}};
+            EncodeColor(fo, Pack(avg), dst + d);
+        }
+    }
+}
+
+void Pica::TextureCopy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap, uint32_t out_gap) {
+    const uint32_t iw = (in_gap & 0xFFFF) * 16, is = (in_gap >> 16) * 16, ow = (out_gap & 0xFFFF) * 16, os = (out_gap >> 16) * 16;
+    ++stats.copies;
+    if (!iw || !ow) {
+        const uint8_t* s = host_(in, size);
+        uint8_t* d = host_(out, size);
+        if (s && d) std::memmove(d, s, size);
+        return;
+    }
+    const uint32_t chunk = std::min(iw, ow);
+    for (uint32_t done = 0; done + chunk <= size; done += chunk, in += iw + is, out += ow + os) {
+        const uint8_t* s = host_(in, chunk);
+        uint8_t* d = host_(out, chunk);
+        if (!s || !d) return;
+        std::memmove(d, s, chunk);
+    }
+}
+
+} // namespace personarm::ctr::gpu

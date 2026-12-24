@@ -27,7 +27,9 @@ release archive.
   and services (input and save data among them, keeping saves in its folder layout), and the RomFS builder for the
   system's bad word list; its ARM11 interpreter there follows the behaviour of Zakuro's CPU (zakuro-cpu) and of
   3dsrecomp's `recomp.h` helpers; `src/ctr/audio` and `src/ctr/runtime/dsp.cpp` adapt its audio DSP (voices,
-  mixer, the dsp::DSP service).
+  mixer, the dsp::DSP service);
+  its GPU (`src/ctr/gpu`, `src/ctr/runtime/gsp.cpp`) follows Zakuro's GSP service and software rasterizer (display
+  transfer, buffer orientation, clipping, texture combiners).
 - **smt4-recomp** (github.com/Invictus-potens/smt4-recomp), Copyright (c) 2026 felip: `games/smt4` (the program's
   crate and its `Cargo.lock`), the enhancements in `games/smt4/overrides` (widescreen, EXP and Macca multipliers,
   easy recruit), their code patches (`kCodePatches` in `src/ctr/prepare.cpp`) and their cheat codes (`smt4_cheats`

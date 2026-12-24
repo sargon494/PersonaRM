@@ -257,6 +257,8 @@ milestone 1.
 
 Audio: the DSP at a high level (voices, mixes, output to SDL), docs/CTR_AUDIO.md.
 
+**Milestone 3 has its first part** (docs/CTR_GPU.md): a software PICA200 draws both screens in `personarm_ctr run --window` / `--dump-frame`.
+
 For milestone 3 (GPU for play): texture replacement reads the Citra/Azahar custom texture pack format (PNG files named
 by the texture hash, `pack.json`), so the community HD packs for SMT IV work when the player installs one; we never
 ship or download packs.
