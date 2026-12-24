@@ -8,6 +8,7 @@
 #include <cstdarg>
 #include <cstring>
 
+#include "ctr/runtime/interpreter.h"
 #include "ctr/runtime/runtime.h"
 
 namespace personarm::ctr {
@@ -38,12 +39,20 @@ template <typename T> T HostRead(Context* ctx, uint32_t a) {
 template <typename T> void HostWrite(Context* ctx, uint32_t a, T v) {
     if (!Of(ctx)->mem.Write(a, &v, sizeof v)) Fault(ctx, a, true);
 }
-void Interpret(Context* ctx, uint32_t address, uint32_t opcode) {
-    char b[120];
-    std::snprintf(b, sizeof b, "the code hands instruction 0x%08X at 0x%08X to the interpreter (milestone 2)", opcode, address);
-    Of(ctx)->Stop(b);
-    ctx->budget = 0;
-    ctx->exit = EXIT_UNWIND;
+// One instruction the recompiled code left (recomp.h's INTERPRET); the code's budget already counts it. An svc
+// leaves as the code's own do; a branch unwinds to r15.
+void Interpret(Context* ctx, uint32_t address, uint32_t) {
+    Runtime* rt = Of(ctx);
+    ++rt->interpreted;
+    ctx->r[15] = address;
+    std::string err;
+    if (!InterpretOne(ctx, &err)) {
+        rt->Stop(err);
+        ctx->budget = 0;
+        ctx->exit = EXIT_UNWIND;
+        return;
+    }
+    if (!ctx->exit && ctx->r[15] != address + (ctx->thumb ? 2 : 4)) ctx->exit = EXIT_UNWIND;
 }
 Code Lookup(Context* ctx, uint32_t address) { return Of(ctx)->library.Lookup(address); }
 } // namespace
@@ -53,7 +62,7 @@ Code Library::Lookup(uint32_t address) {
     if (slot.first == address) return slot.second;
     const Entry* end = entries + count;
     const Entry* e = std::lower_bound(entries, end, address, [](const Entry& x, uint32_t a) { return x.address < a; });
-    // shortcut: recomp_origins is not checked, so code changed in memory (mods) still runs recompiled; with the interpreter (milestone 2)
+    // shortcut: recomp_origins is not checked, so code changed in memory (mods) still runs recompiled; check it to send stale functions to the interpreter
     slot = {address, e != end && e->address == address ? e->code : nullptr};
     return slot.second;
 }
@@ -400,13 +409,6 @@ void Runtime::Step(uint64_t deadline) {
 void Runtime::RunCode(uint64_t deadline) {
     Context& ctx = Current()->ctx;
     ctx.exit = EXIT_NONE;
-    if (!library.Lookup(ctx.r[15] | ctx.thumb)) {
-        char b[96];
-        std::snprintf(b, sizeof b, "no recompiled code at 0x%08X%s (lr 0x%08X); the interpreter is milestone 2",
-                      ctx.r[15], ctx.thumb ? " (Thumb)" : "", ctx.r[14]);
-        Stop(b);
-        return;
-    }
     uint64_t limit = std::min({next_frame_, next_audio_, deadline});
     const uint64_t event = NextEvent();
     if (event != kNever) {
@@ -414,25 +416,30 @@ void Runtime::RunCode(uint64_t deadline) {
         limit = std::min(limit, event);
     }
     if (OthersRunnable()) limit = std::min(limit, next_preempt_);
-    uint64_t budget = std::max<uint64_t>(limit - std::min(limit, cycles), 1);
-    for (;;) {
-        ctx.budget = int32_t(std::min<uint64_t>(budget, 0x7FFFFFFF));
+    const uint64_t budget = std::max<uint64_t>(limit - std::min(limit, cycles), 1);
+    ctx.budget = int32_t(std::min<uint64_t>(budget, 0x7FFFFFFF));
+    // recompiled code where the library has an entry, else the interpreter one instruction at a time until r15
+    // reaches one; and, as Zakuro, the interpreter too when the budget left is short of a whole block
+    bool declined = false;
+    std::string err;
+    while (ctx.budget > 0 && stop.empty() && ctx.r[15] != kThreadExit) {
+        Code code = declined ? nullptr : library.Lookup(ctx.r[15] | ctx.thumb);
+        declined = false;
         ctx.exit = EXIT_NONE;
-        while (ctx.budget > 0 && stop.empty()) {
-            Code code = library.Lookup(ctx.r[15] | ctx.thumb);
-            if (!code) break;
-            ctx.exit = EXIT_NONE;
+        if (code) {
+            const int32_t before = ctx.budget;
             ctx.depth = 0;
             code(&ctx);
-            if (ctx.exit == EXIT_SVC || ctx.exit == EXIT_BUDGET) break;
+            if (ctx.exit == EXIT_SVC) break;
+            declined = ctx.exit == EXIT_BUDGET && ctx.budget == before;
+            continue;
         }
-        const uint64_t ran = budget - uint64_t(std::max<int32_t>(ctx.budget, 0));
-        cycles += ran;
-        // too little budget for a whole block: Zakuro interprets single instructions up to the boundary.
-        // shortcut: run the block anyway, overshooting by up to one block; goes with the interpreter (milestone 2)
-        if (ran == 0 && ctx.exit == EXIT_BUDGET && stop.empty() && budget < (1u << 20)) { budget *= 16; continue; }
-        break;
+        ++interpreted;
+        --ctx.budget;
+        if (!InterpretOne(&ctx, &err)) { Stop(err); break; }
+        if (ctx.exit == EXIT_SVC) break;
     }
+    cycles += budget - uint64_t(std::max<int32_t>(ctx.budget, 0));
     if (event != kNever && cycles >= event) reschedule = true;
 }
 

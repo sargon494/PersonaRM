@@ -246,8 +246,12 @@ describe the pipeline before it.
 
 **Milestone 1 has its first part** (docs/CTR_RUNTIME.md, "Milestone 1, first part"): `src/ctr/runtime` loads the
 prepared library and runs SMT IV headless (`personarm_ctr run`) through the kernel and the title-screen services, 600
-frames with the same service calls as Zakuro, given a library prepared with the places Zakuro interpreted. Next: the
-GPU and audio parts of milestone 1, then the interpreter (milestone 2).
+frames with the same service calls as Zakuro.
+
+**Milestone 2 has its first part** (docs/CTR_RUNTIME.md, "Milestone 2, first part"): our own ARM11 interpreter (ARM,
+Thumb, VFPv2) runs the code 3dsrecomp did not find, so the library `prepare` makes with no hints runs those 600 frames
+in 0.6 s with the same service calls as Zakuro (614,669 instructions interpreted). Next: the GPU and audio parts of
+milestone 1.
 
 For milestone 3 (GPU for play): texture replacement reads the Citra/Azahar custom texture pack format (PNG files named
 by the texture hash, `pack.json`), so the community HD packs for SMT IV work when the player installs one; we never

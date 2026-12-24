@@ -3,7 +3,7 @@
 //   personarm_ctr extract <image> <outdir> [--code] [--romfs]
 //   personarm_ctr ls <image> [path]
 //   personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]   (the game's code as a library, src/ctr/prepare.h)
-//   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>]   (headless, src/ctr/runtime)
+//   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--mute]   (headless, src/ctr/runtime)
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
 #include <cstdio>
@@ -151,6 +151,7 @@ static int Run(int argc, char** argv) {
         if (!std::strcmp(argv[i], "--native") && i + 1 < argc) native = argv[++i];
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) trace = argv[++i];
         else if (!std::strcmp(argv[i], "--frames") && i + 1 < argc) frames = std::atol(argv[++i]);
+        else if (!std::strcmp(argv[i], "--mute")) {}  // headless: no audio yet, accepted so every game run can say it
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
     if (native.empty()) { std::cerr << "run needs --native <library>, which prepare makes\n"; return 2; }
@@ -164,7 +165,8 @@ static int Run(int argc, char** argv) {
     rt->SetTrace(t);
     while (long(rt->frames) < frames && rt->RunFrame()) {}
     if (t) std::fclose(t);
-    std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures\n";
+    std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures, "
+              << rt->interpreted << " instructions interpreted\n";
     if (!rt->stop.empty()) {
         const Thread* th = rt->Current();
         std::cout << "stopped" << (th ? " in " + th->name : std::string()) << ": " << rt->stop << "\n";
@@ -180,7 +182,7 @@ int main(int argc, char** argv) {
                      "       personarm_ctr extract <image> <outdir> [--code] [--romfs]\n"
                      "       personarm_ctr ls <image> [path]\n"
                      "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
-                     "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>]\n";
+                     "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--mute]\n";
         return 2;
     }
     const std::string cmd = argv[1];

@@ -163,14 +163,14 @@ static void TestKernel() {
     CHECK(log.find("srv:GetServiceHandle(\"fs:USER\") -> 0x10002") != std::string::npos);
     CHECK(log.find("[thread1] svc 0x0A") != std::string::npos);
 
-    // a jump to code the library does not have stops the run and names the address
+    // a jump to code the library does not have goes to the interpreter, which stops on an unmapped page
     auto rt2 = std::make_unique<Runtime>();
     g_rt = rt2.get();
     rt2->library.entries = entries;
     rt2->library.count = 1;
     rt2->CreateThread("main", 0x100000, kStackTop, 0, 0x30);
     for (int i = 0; i < 3 && rt2->RunFrame();) ++i;
-    CHECK(rt2->stop.find("no recompiled code at 0x00100004") == 0);
+    CHECK(rt2->stop.find("branch to unmapped 0x00100004") == 0);
 }
 
 int main() {

@@ -105,6 +105,7 @@ public:
     Memory mem;
     std::string stop;  // why the run stopped, empty while it runs
     uint64_t cycles = 0, frames = 0, svcs = 0, requests = 0, swaps = 0;
+    uint64_t interpreted = 0;  // instructions run by the interpreter (interpreter.h)
 
     // kernel (kernel.cpp)
     std::vector<Object> objects;
