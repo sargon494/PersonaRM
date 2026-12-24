@@ -22,7 +22,11 @@ add_executable(p2text p2text/main.cpp)
 target_link_libraries(p2text PRIVATE p2text_lib)
 
 add_executable(personarm_ctr personarm_ctr/main.cpp)
-target_link_libraries(personarm_ctr PRIVATE personarm_ctr_lib)
+target_link_libraries(personarm_ctr PRIVATE personarm_ctr_lib personarm_core)  # personarm_core: the PNG writer
+if(TARGET SDL3::SDL3)  # run --window (PRM_WITH_SDL3)
+    target_link_libraries(personarm_ctr PRIVATE SDL3::SDL3)
+    target_compile_definitions(personarm_ctr PRIVATE PRM_CTR_WINDOW)
+endif()
 
 add_executable(trace_compare trace_compare/main.cpp)
 target_link_libraries(trace_compare PRIVATE personarm_core)

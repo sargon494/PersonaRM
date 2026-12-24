@@ -1,5 +1,5 @@
 // The services the title screen asks for (docs/CTR_RUNTIME.md, "What SMT IV asks for"): srv:, APT:U, fs:USER and
-// its file sessions, gsp::Gpu (commands accepted, interrupts raised, nothing drawn yet), hid:USER, dsp::DSP
+// its file sessions, gsp::Gpu (gsp.cpp), hid:USER, dsp::DSP
 // (silent), cfg:u, ptm:u, ndm:u, ac:u, am:app and nim:aoc. Commands and replies from 3dbrew.org; what each answers
 // follows Zakuro's services (crates/zakuro-core/src/services; Copyright (c) fearkov, MIT, see
 // THIRD_PARTY_NOTICES.md). A command not here stops the run with its service and number.
@@ -15,8 +15,7 @@ namespace personarm::ctr {
 namespace {
 constexpr uint32_t kNoParameter = 0xC8A0CFFC, kNotConnected = 0xC8809C0C, kFsAlreadyExists = 0xC82044B4;
 constexpr uint32_t kFsNotFormatted = 0xC8A04554, kSaveData = 4, kSharedExtData = 7, kNcchArchive = 0x2345678A, kPlayCoins = 0xF000000B;
-constexpr uint32_t kGspBlockSize = 0x1000, kHidBlockSize = 0x2B0;
-enum Interrupt : uint8_t { kPsc0, kPsc1, kPdc0, kPdc1, kPpf, kP3d, kDma };
+constexpr uint32_t kHidBlockSize = 0x2B0;
 
 uint32_t Handles(uint32_t n) { return (n - 1) << 26; }
 uint32_t MoveHandles(uint32_t n) { return (n - 1) << 26 | 0x10; }
@@ -373,28 +372,7 @@ void Runtime::Request(const Object& session) {
         default: handled = false;
         }
     } else if (service == "gsp::Gpu") {
-        switch (cmd) {
-        case 0x0001: case 0x0002: case 0x0003: case 0x0008: case 0x0009: case 0x000A: case 0x000B: case 0x0010:
-        case 0x0011: case 0x0016: case 0x0015: case 0x0017: case 0x001C: case 0x001E: case 0x001F:
-            // register writes, cache maintenance, rights, LCD and LED switches: no GPU to tell yet
-            reply({});
-            break;
-        case 0x0005: ++swaps; reply({}); break;  // SetBufferSwap
-        case 0x000C:  // TriggerCmdReqQueue
-            if (!GspOutdrawn()) GspRunQueue();
-            reply({});
-            break;
-        case 0x0013: {  // RegisterInterruptRelayQueue(flags, event) -> index, shared memory
-            const int e = Resolve(get(3));
-            if (e >= 0) objects[e].refs++;  // kept while registered
-            gsp_event = e;
-            if (gsp_block < 0) { gsp_block = int(block("GSP", kGspBlockSize)); gsp_handle = NewHandle(uint32_t(gsp_block)); }
-            // 0x2A07: the GPU was already initialized, so the caller skips its own setup
-            set(0, IpcHeader(cmd, 2, 2)); set(1, 0x2A07); set(2, 0); set(3, Handles(1)); set(4, gsp_handle);
-            break;
-        }
-        default: handled = false;
-        }
+        handled = GspRequest(cmd);  // gsp.cpp
     } else if (service == "hid:USER") {
         switch (cmd) {
         case 0x000A: {  // GetIPCHandles -> shared memory and five events
@@ -502,64 +480,6 @@ void Runtime::Request(const Object& session) {
     }
 }
 
-// -- GSP: the command queue in its shared memory, the interrupts it relays ---------------------------------------
-
-void Runtime::GspInterrupt(uint8_t id) {
-    if (!gsp_address) return;
-    const uint32_t q = gsp_address;  // client 0's queue
-    uint8_t head[2];
-    mem.Read(q, head, 2);
-    if (head[1] >= 0x34) { const uint8_t one = 1; mem.Write(q + 2, &one, 1); return; }  // full: dropped
-    const uint8_t count = uint8_t(head[1] + 1);
-    mem.Write(q + 0xC + (head[0] + head[1]) % 0x34, &id, 1);
-    mem.Write(q + 1, &count, 1);
-    if (gsp_event >= 0) SignalEvent(uint32_t(gsp_event));
-}
-
-bool Runtime::GspOutdrawn() {
-    // a picture set over one the screens have not shown yet holds the queue until the next refresh, as a GPU
-    // that takes its time would (a title that waits for each refresh is never held)
-    if (!gsp_address || gsp_held) return gsp_held;
-    for (int s = 0; s < 2; ++s) {
-        const uint32_t record = gsp_address + 0x200 + uint32_t(s) * 0x40, head = mem.Read32(record);
-        if (!((head >> 8) & 0xFF)) continue;
-        const uint32_t index = head & 0xFF, left = mem.Read32(record + 4 + index * 0x1C + 4);
-        if (!gsp_waiting_set[s]) { gsp_waiting_set[s] = true; gsp_waiting[s] = {index, left}; }
-        else if (gsp_waiting[s] != std::make_pair(index, left)) gsp_held = true;
-    }
-    return gsp_held;
-}
-
-void Runtime::GspRunQueue() {
-    if (!gsp_address) return;
-    const uint32_t ring = gsp_address + 0x800;
-    for (uint32_t control; ((control = mem.Read32(ring)) >> 8 & 0xFF) && stop.empty();) {
-        const uint32_t index = control & 0xFF, count = control >> 8 & 0xFF, entry = ring + 0x20 + index % 15 * 0x20;
-        uint32_t w[8];
-        mem.Read(entry, w, sizeof w);
-        mem.Write32(ring, (index + 1) % 15 | (count - 1) << 8);  // taken before it runs
-        const uint32_t id = w[0] & 0xFF, *d = w + 1;
-        Trace("gx command 0x%02X: [%08X, %08X, %08X, %08X, %08X]", id, d[0], d[1], d[2], d[3], d[4]);
-        if (id == 0x00) {  // RequestDma(source, destination, size)
-            std::vector<uint8_t> bytes(std::min(d[2], 0x1000000u));
-            mem.Read(d[0], bytes.data(), uint32_t(bytes.size()));
-            mem.Write(d[1], bytes.data(), uint32_t(bytes.size()), true);
-            GspInterrupt(kDma);
-        } else if (id == 0x01) {
-            GspInterrupt(kP3d);  // command list: drawn from milestone 1's GPU part on
-        } else if (id == 0x02) {  // memory fill, per bank that has one
-            if (d[0] && d[2] > d[0]) GspInterrupt(kPsc0);
-            if (d[3] && d[5] > d[3]) GspInterrupt(kPsc1);
-        } else if (id == 0x03 || id == 0x04) {
-            GspInterrupt(kPpf);  // display transfer / texture copy
-        } else if (id != 0x05) {
-            char b[48];
-            std::snprintf(b, sizeof b, "gx command 0x%02X is not implemented", id);
-            Stop(b);
-        }
-    }
-}
-
 // -- each frame ---------------------------------------------------------------------------------------------------
 
 void Runtime::EndFrame() {
@@ -574,17 +494,7 @@ void Runtime::EndFrame() {
         std::memcpy(page + slot + 0x10, &rate, 4);
         std::memcpy(page + slot + 0x14, zero, 12);
     }
-    // the screens take the pictures queued in GSP's shared memory, then a queue held for them runs
-    if (gsp_address) {
-        for (uint32_t s = 0; s < 2; ++s) {
-            const uint32_t record = gsp_address + 0x200 + s * 0x40, head = mem.Read32(record);
-            if ((head >> 8) & 0xFF) { mem.Write32(record, head & 0xFF); ++swaps; }
-        }
-    }
-    gsp_waiting_set[0] = gsp_waiting_set[1] = false;
-    if (gsp_held) { gsp_held = false; GspRunQueue(); }
-    GspInterrupt(kPdc0);
-    GspInterrupt(kPdc1);
+    GspRefresh();  // gsp.cpp
 }
 
 void Runtime::AudioFrame() {
@@ -597,7 +507,7 @@ void Runtime::AudioFrame() {
 
 void Runtime::HidUpdate() {
     if (!hid_paddr) return;
-    // shortcut: nothing pressed, nothing touched; input comes with src/input
+    // shortcut: nothing touched
     uint8_t* base = mem.HostOf(hid_paddr);
     hid_index = (hid_index + 1) % 8;
     for (uint32_t section : {0x00u, 0xA8u}) {  // pad, touch screen
@@ -606,8 +516,11 @@ void Runtime::HidUpdate() {
         std::memcpy(base + section, ticks, 16);
         std::memcpy(base + section + 0x10, &hid_index, 4);
     }
-    std::memset(base + 0x1C, 0, 4);                        // buttons held
-    std::memset(base + 0x28 + hid_index * 0x10, 0, 0x10);  // pad entry
+    // shortcut: the buttons a run's --press holds, no circle pad; input comes with src/input
+    const uint32_t pad[4] = {hid_buttons, hid_buttons & ~hid_last, hid_last & ~hid_buttons, 0};  // held, pressed, released
+    hid_last = hid_buttons;
+    std::memcpy(base + 0x1C, pad, 4);
+    std::memcpy(base + 0x28 + hid_index * 0x10, pad, 0x10);
     std::memset(base + 0xA8 + 0x20 + hid_index * 8, 0, 8); // touch entry
     SignalEvent(hid_events[0]);
     SignalEvent(hid_events[1]);

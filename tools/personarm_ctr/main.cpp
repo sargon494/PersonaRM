@@ -3,7 +3,8 @@
 //   personarm_ctr extract <image> <outdir> [--code] [--romfs]
 //   personarm_ctr ls <image> [path]
 //   personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]   (the game's code as a library, src/ctr/prepare.h)
-//   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>]   (headless, src/ctr/runtime)
+//   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--window] [--dump-frame N <png>]...
+//                     [--press <button> <frame>]... [--mute]   (src/ctr/runtime; the window needs PRM_WITH_SDL3)
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
 #include <cstdio>
@@ -16,9 +17,14 @@
 #include <string>
 #include <vector>
 
+#ifdef PRM_CTR_WINDOW
+#include <SDL3/SDL.h>
+#endif
+
 #include "ctr/cartridge.h"
 #include "ctr/prepare.h"
 #include "ctr/runtime/runtime.h"
+#include "loader/png_codec.h"
 
 using namespace personarm::ctr;
 namespace fs = std::filesystem;
@@ -143,17 +149,58 @@ static int Extract(Cartridge& c, const fs::path& out, bool code, bool romfs) {
     return 0;
 }
 
-// Runs the game headless for some frames and says where it stopped. Exit 0 when every frame ran.
+// Both screens as one picture: the top one over the bottom one, centered. 400x480, 0xAABBGGRR.
+static std::vector<uint32_t> Screens(Runtime& rt) {
+    std::vector<uint32_t> out(400 * 480, 0xFF000000);
+    const std::vector<uint32_t> top = rt.Screen(0), bottom = rt.Screen(1);
+    std::copy(top.begin(), top.end(), out.begin());
+    for (int y = 0; y < 240; ++y) std::copy_n(bottom.begin() + y * 320, 320, out.begin() + (240 + y) * 400 + 40);
+    return out;
+}
+
+// Runs the game for some frames and says where it stopped. Exit 0 when every frame ran.
 static int Run(int argc, char** argv) {
     std::string native, trace;
-    long frames = 600;
+    long frames = -1;  // headless 600, a window until it is closed
+    bool window = false;
+    std::vector<std::pair<long, std::string>> dumps;  // (frame, png)
+    std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
+    static const char* const kButtons[12] = {"A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L", "X", "Y"};
     for (int i = 3; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--native") && i + 1 < argc) native = argv[++i];
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) trace = argv[++i];
         else if (!std::strcmp(argv[i], "--frames") && i + 1 < argc) frames = std::atol(argv[++i]);
+        else if (!std::strcmp(argv[i], "--dump-frame") && i + 2 < argc) { dumps.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
+        else if (!std::strcmp(argv[i], "--press") && i + 2 < argc) {
+            const auto b = std::find_if(std::begin(kButtons), std::end(kButtons), [&](const char* k) { return !std::strcmp(k, argv[i + 1]); });
+            if (b == std::end(kButtons)) { std::cerr << "unknown button " << argv[i + 1] << " (A B X Y L R START SELECT UP DOWN LEFT RIGHT)\n"; return 2; }
+            presses.emplace_back(std::atol(argv[i + 2]), 1u << (b - std::begin(kButtons)));
+            i += 2;
+        }
+        else if (!std::strcmp(argv[i], "--window")) window = true;
+        else if (!std::strcmp(argv[i], "--mute")) {}  // no sound yet: the runtime is silent
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
     if (native.empty()) { std::cerr << "run needs --native <library>, which prepare makes\n"; return 2; }
+    if (frames < 0 && !window) frames = 600;
+    for (auto& d : dumps) if (frames >= 0) frames = std::max(frames, d.first);
+#ifndef PRM_CTR_WINDOW
+    if (window) { std::cerr << "--window needs a build with PRM_WITH_SDL3=ON\n"; return 2; }
+#else
+    SDL_Window* win = nullptr;
+    SDL_Renderer* ren = nullptr;
+    SDL_Texture* tex = nullptr;
+    if (window) {
+        if (!SDL_Init(SDL_INIT_VIDEO) || !SDL_CreateWindowAndRenderer("PersonaRM", 800, 960, SDL_WINDOW_RESIZABLE, &win, &ren)) {
+            std::cerr << "cannot open a window: " << SDL_GetError() << "\n";
+            return 1;
+        }
+        SDL_SetRenderVSync(ren, 1);
+        SDL_SetRenderLogicalPresentation(ren, 400, 480, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+        tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, 400, 480);
+        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    }
+#endif
     Cartridge c;
     std::string err;
     if (!c.Open(argv[2], &err)) { std::cerr << argv[2] << ": " << err << "\n"; return 1; }
@@ -162,9 +209,43 @@ static int Run(int argc, char** argv) {
     FILE* t = nullptr;
     if (!trace.empty() && !(t = std::fopen(trace.c_str(), "w"))) { std::cerr << "cannot write " << trace << "\n"; return 1; }
     rt->SetTrace(t);
-    while (long(rt->frames) < frames && rt->RunFrame()) {}
+    bool quit = false;
+    for (;;) {
+        rt->hid_buttons = 0;
+        for (auto& p : presses)
+            if (long(rt->frames) >= p.first && long(rt->frames) < p.first + 8) rt->hid_buttons |= p.second;
+        if ((frames >= 0 && long(rt->frames) >= frames) || quit || !rt->RunFrame()) break;
+        for (auto& d : dumps) {
+            if (long(rt->frames) != d.first) continue;
+            const std::vector<uint32_t> px = Screens(*rt);
+            if (!personarm::PngCodec::EncodeToFile(d.second, 400, 480, reinterpret_cast<const uint8_t*>(px.data()))) {
+                std::cerr << "cannot write " << d.second << "\n";
+                return 1;
+            }
+        }
+#ifdef PRM_CTR_WINDOW
+        if (window) {
+            for (SDL_Event e; SDL_PollEvent(&e);)
+                if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE)) quit = true;
+            const std::vector<uint32_t> px = Screens(*rt);
+            SDL_UpdateTexture(tex, nullptr, px.data(), 400 * 4);
+            SDL_RenderClear(ren);
+            SDL_RenderTexture(ren, tex, nullptr, nullptr);
+            SDL_RenderPresent(ren);  // vsync paces the frames
+        }
+#endif
+    }
+#ifdef PRM_CTR_WINDOW
+    if (window) { SDL_DestroyTexture(tex); SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit(); }
+#endif
     if (t) std::fclose(t);
     std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures\n";
+    if (rt->pica) {
+        const personarm::ctr::gpu::Stats& g = rt->pica->stats;
+        std::cout << "gpu: " << g.lists << " lists, " << g.draws << " array draws, " << g.triangles << " triangles, " << g.pixels << " pixels, "
+                  << g.fills << " fills, " << g.transfers << " transfers, " << g.copies << " copies, texture formats 0x" << Hex(g.texture_formats, 0)
+                  << ", " << g.unknown << " not implemented\n";
+    }
     if (!rt->stop.empty()) {
         const Thread* th = rt->Current();
         std::cout << "stopped" << (th ? " in " + th->name : std::string()) << ": " << rt->stop << "\n";
@@ -180,7 +261,8 @@ int main(int argc, char** argv) {
                      "       personarm_ctr extract <image> <outdir> [--code] [--romfs]\n"
                      "       personarm_ctr ls <image> [path]\n"
                      "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
-                     "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>]\n";
+                     "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--window] [--dump-frame N <png>]...\n"
+                     "                         [--press <button> <frame>]... [--mute]\n";
         return 2;
     }
     const std::string cmd = argv[1];

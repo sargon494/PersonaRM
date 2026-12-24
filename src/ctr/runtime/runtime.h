@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "ctr/gpu/pica.h"
 #include "ctr/runtime/abi.h"
 #include "ctr/runtime/memory.h"
 
@@ -133,9 +134,15 @@ public:
     void EndFrame();
     void AudioFrame();
     void HidUpdate();
+    // GSP and the GPU (gsp.cpp)
+    bool GspRequest(uint32_t cmd);  // a gsp::Gpu command, false when it is not implemented
     void GspInterrupt(uint8_t id);
     bool GspOutdrawn();
     void GspRunQueue();
+    void GspRefresh();  // the screens take the pictures set for them
+    gpu::Pica& Gpu();
+    /// What a screen (0 top 400x240, 1 bottom 320x240) shows, upright, 0xAABBGGRR per pixel, row by row.
+    std::vector<uint32_t> Screen(int screen);
 
     /// Stops the run with a message; the first stop wins.
     void Stop(const std::string& why);
@@ -191,11 +198,14 @@ public:
     int gsp_block = -1, gsp_event = -1;
     uint32_t gsp_address = 0, gsp_handle = 0;
     std::pair<uint32_t, uint32_t> gsp_waiting[2] = {};
-    bool gsp_waiting_set[2] = {}, gsp_held = false;
+    bool gsp_waiting_set[2] = {}, gsp_held = false, lcd_black = false;
+    std::unique_ptr<gpu::Pica> pica;
+    std::vector<uint32_t> lcd = std::vector<uint32_t>(0x1000);  // the registers at 0x1EF00000, the screens' among them
     int hid_block = -1;
     std::vector<uint32_t> hid_events, hid_event_handles;  // objects, and the handles GetIPCHandles gives out
     uint32_t hid_paddr = 0, hid_index = 0, hid_accelerometer = 0, hid_handle = 0;
     uint64_t hid_pad_ticks[2] = {}, hid_touch_ticks[2] = {};
+    uint32_t hid_buttons = 0, hid_last = 0;  // held now (3dbrew.org, "HID Shared Memory": A bit 0, B 1, ...), at the last update
     int dsp_semaphore = -1;
     std::vector<uint32_t> dsp_interrupts;
     std::vector<uint8_t> dsp_pipe[8];

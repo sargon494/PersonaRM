@@ -297,6 +297,10 @@ add_executable(unit_test_ctr_runtime test_ctr_runtime.cpp)
 target_link_libraries(unit_test_ctr_runtime PRIVATE personarm_ctr_lib)
 add_test(NAME unit_test_ctr_runtime COMMAND unit_test_ctr_runtime)
 set_tests_properties(unit_test_ctr_runtime PROPERTIES LABELS "unit" TIMEOUT 60)
+add_executable(unit_test_ctr_gpu test_ctr_gpu.cpp)
+target_link_libraries(unit_test_ctr_gpu PRIVATE personarm_ctr_lib)
+add_test(NAME unit_test_ctr_gpu COMMAND unit_test_ctr_gpu)
+set_tests_properties(unit_test_ctr_gpu PROPERTIES LABELS "unit" TIMEOUT 60)
 
 # The release's file rules (scripts/check-release-files.*): synthetic files, no game data.
 if(WIN32)
