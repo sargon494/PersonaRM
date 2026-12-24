@@ -248,6 +248,7 @@ describe the pipeline before it.
 prepared library and runs SMT IV headless (`personarm_ctr run`) through the kernel and the title-screen services, 600
 frames with the same service calls as Zakuro, given a library prepared with the places Zakuro interpreted. Next: the
 GPU and audio parts of milestone 1, then the interpreter (milestone 2).
+Audio: the DSP at a high level (voices, mixes, output to SDL), docs/CTR_AUDIO.md.
 
 For milestone 3 (GPU for play): texture replacement reads the Citra/Azahar custom texture pack format (PNG files named
 by the texture hash, `pack.json`), so the community HD packs for SMT IV work when the player installs one; we never

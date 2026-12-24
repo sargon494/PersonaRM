@@ -23,6 +23,15 @@ target_link_libraries(p2text PRIVATE p2text_lib)
 
 add_executable(personarm_ctr personarm_ctr/main.cpp)
 target_link_libraries(personarm_ctr PRIVATE personarm_ctr_lib)
+if(TARGET SDL3::SDL3)  # the game's sound (PRM_WITH_SDL3)
+    target_link_libraries(personarm_ctr PRIVATE SDL3::SDL3)
+    target_compile_definitions(personarm_ctr PRIVATE PRM_HAVE_SDL3)
+    if(WIN32)
+        add_custom_command(TARGET personarm_ctr POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:personarm_ctr> $<TARGET_FILE_DIR:personarm_ctr>
+            COMMAND_EXPAND_LISTS)
+    endif()
+endif()
 
 add_executable(trace_compare trace_compare/main.cpp)
 target_link_libraries(trace_compare PRIVATE personarm_core)

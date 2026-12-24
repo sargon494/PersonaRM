@@ -280,6 +280,7 @@ traces compare line for line):
 | `loader.cpp` | opens the prepared library (`LoadLibrary`/`dlopen`, refuses an ABI other than 4), maps .text/.rodata/.data/BSS from the exheader and the decompressed `.code`, the stack, the config and shared pages, and makes the main thread at the entry |
 | `kernel.cpp` | objects and handles, threads (one Context each, switched on svcs by priority, with Zakuro's starvation relief and costs), waits with timeouts, the run loop (frames, audio frames, preemption) and the svcs below |
 | `services.cpp` | `srv:` and the IPC command buffer, then the title-screen services below; the RomFS builder for the system's bad word list |
+| `dsp.cpp` | `dsp::DSP` and the audio frames; the firmware itself is `src/ctr/audio` (docs/CTR_AUDIO.md) |
 | `runtime.h` | the Runtime, its threads and objects, and the service state |
 
 **svcs (30):** ControlMemory 0x01, CreateThread 0x08, ExitThread 0x09, SleepThread 0x0A, Get/SetThreadPriority
@@ -293,15 +294,15 @@ SendSyncRequest 0x32, GetProcessId 0x35, GetThreadId 0x37, GetResourceLimit 0x38
 `fs:USER` (the RomFS read from the image through `cartridge`, the system's bad word list built in memory, the play
 coins' extra data in memory, save data answered "not formatted") and its file sessions; `gsp::Gpu` (the command queue
 in shared memory taken and answered with the interrupts a GPU would raise, the frame interrupts, nothing drawn);
-`hid:USER` (shared memory and events, nothing pressed); `dsp::DSP` (the pipes and the semaphore, silent); `cfg:u`,
+`hid:USER` (shared memory and events, nothing pressed); `dsp::DSP` (the pipes and the semaphore; the voices played and mixed, docs/CTR_AUDIO.md); `cfg:u`,
 `ptm:u`, `ndm:u`, `ac:u`, `nim:aoc`; `am:app` has no command yet. Anything else stops the run with a message naming
 it: an svc, a service, a command, a GX command, an unmapped access, or code the library does not have.
 
-**How to run it** (headless, nothing on screen or speakers):
+**How to run it** (nothing on screen; `--mute` for no sound, `--dump-audio <wav>` to keep it):
 
 ```
 personarm_ctr prepare <image> --out <dir>
-personarm_ctr run <image> --native <dir>/smt4.dll --frames 600 --trace ours.log
+personarm_ctr run <image> --native <dir>/smt4.dll --frames 600 --trace ours.log --mute
 scripts/ctr-trace-summary.sh ours.log                    # the same summary as Zakuro's trace
 scripts/ctr-trace-diff.sh zakuro-trace.log ours.log      # each thread's first call that differs
 ```
@@ -316,8 +317,8 @@ frames run in under a second**: the same 11 services opened the same number of t
 with the same counts, the same svcs, each count within 3 of Zakuro's (ArbitrateAddress 6,726 against 6,723,
 SleepThread 1,200 against 1,198...). Per thread, the order matches Zakuro's for the first 1,360 calls of the main
 thread and 1,848 of thread3; the first difference is timing, not a wrong answer: the sound thread (thread6) at its
-345th call goes to its next audio frame one wait earlier, because our silent DSP does not write the frame counters and
-voice statuses Zakuro's does (the audio part of milestone 1). The other threads' first differences are of the same
+345th call goes to its next audio frame one wait earlier, because our audio frames fall elsewhere than Zakuro's: a
+block's overshoot at the boundaries, which Zakuro interprets up to (docs/CTR_AUDIO.md, "The sound thread's divergence"). The other threads' first differences are of the same
 kind, a lock wait more or less in a loop that then goes on the same.
 
 Shortcuts, each marked `shortcut:` in the code: no interpreter (milestone 2), so `recomp_origins` is not checked and a
