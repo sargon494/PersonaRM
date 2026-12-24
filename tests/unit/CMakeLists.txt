@@ -293,6 +293,10 @@ target_link_libraries(unit_test_ctr PRIVATE personarm_ctr_lib ${CMAKE_DL_LIBS})
 target_compile_definitions(unit_test_ctr PRIVATE PERSONARM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME unit_test_ctr COMMAND unit_test_ctr)
 set_tests_properties(unit_test_ctr PROPERTIES LABELS "unit" TIMEOUT 120)
+add_executable(unit_test_ctr_runtime test_ctr_runtime.cpp)
+target_link_libraries(unit_test_ctr_runtime PRIVATE personarm_ctr_lib)
+add_test(NAME unit_test_ctr_runtime COMMAND unit_test_ctr_runtime)
+set_tests_properties(unit_test_ctr_runtime PROPERTIES LABELS "unit" TIMEOUT 60)
 
 # The release's file rules (scripts/check-release-files.*): synthetic files, no game data.
 if(WIN32)
