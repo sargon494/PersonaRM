@@ -255,6 +255,8 @@ milestone 1.
 
 **Milestone 5 has its first part** (docs/CTR_IO.md): input (script, keyboard, gamepads) and save data on disk, in Zakuro's layout.
 
+Audio: the DSP at a high level (voices, mixes, output to SDL), docs/CTR_AUDIO.md.
+
 For milestone 3 (GPU for play): texture replacement reads the Citra/Azahar custom texture pack format (PNG files named
 by the texture hash, `pack.json`), so the community HD packs for SMT IV work when the player installs one; we never
 ship or download packs.

@@ -4,7 +4,7 @@
 //   personarm_ctr ls <image> [path]
 //   personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]   (the game's code as a library, src/ctr/prepare.h)
 //   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]
-//                     [--save-dir <dir> | --data <dir>] [--mute]   (headless, src/ctr/runtime)
+//                     [--save-dir <dir> | --data <dir>] [--mute] [--dump-audio <wav>]   (headless, src/ctr/runtime)
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
 #include <cstdio>
@@ -21,6 +21,10 @@
 #include "ctr/cartridge.h"
 #include "ctr/prepare.h"
 #include "ctr/runtime/runtime.h"
+
+#ifdef PRM_HAVE_SDL3
+#include <SDL3/SDL.h>
+#endif
 
 using namespace personarm::ctr;
 namespace fs = std::filesystem;
@@ -152,12 +156,67 @@ HidInput SdlInputRead();
 }
 #endif
 
+// Where the game's sound goes: a WAV file (--dump-audio) and the speakers (SDL, which resamples to the device's
+// rate). Without --mute and with a device, the run is paced by the sound, a tenth of a second ahead at most.
+class AudioOut {
+public:
+    bool Open(const std::string& wav, bool mute) {
+        if (!wav.empty()) {
+            wav_ = std::fopen(wav.c_str(), "wb");
+            if (!wav_) return false;
+            Header(0);
+        }
+#ifdef PRM_HAVE_SDL3
+        if (!mute && SDL_Init(SDL_INIT_AUDIO)) {
+            const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, int(audio::kSampleRate)};
+            stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+            if (stream_) SDL_ResumeAudioStreamDevice(stream_);
+            else std::cerr << "no sound: " << SDL_GetError() << "\n";
+        }
+#else
+        (void)mute;
+#endif
+        return true;
+    }
+    void Put(std::vector<int16_t>& pcm) {
+        if (wav_ && !pcm.empty()) { std::fwrite(pcm.data(), 2, pcm.size(), wav_); bytes_ += uint32_t(pcm.size() * 2); }
+#ifdef PRM_HAVE_SDL3
+        if (stream_ && !pcm.empty()) {
+            SDL_PutAudioStreamData(stream_, pcm.data(), int(pcm.size() * 2));
+            for (int i = 0; i < 1000 && SDL_GetAudioStreamQueued(stream_) > int(audio::kSampleRate) * 4 / 10; ++i) SDL_Delay(1);
+        }
+#endif
+        pcm.clear();
+    }
+    ~AudioOut() {
+        if (wav_) { std::fseek(wav_, 0, SEEK_SET); Header(bytes_); std::fclose(wav_); }
+#ifdef PRM_HAVE_SDL3
+        if (stream_) { SDL_DestroyAudioStream(stream_); SDL_Quit(); }
+#endif
+    }
+
+private:
+    void Header(uint32_t data) {  // RIFF WAVE, PCM 16-bit stereo at the DSP's rate
+        auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, wav_); };
+        auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, wav_); };
+        std::fwrite("RIFF", 1, 4, wav_); u32(36 + data); std::fwrite("WAVEfmt ", 1, 8, wav_);
+        u32(16); u16(1); u16(2); u32(audio::kSampleRate); u32(audio::kSampleRate * 4); u16(4); u16(16);
+        std::fwrite("data", 1, 4, wav_); u32(data);
+    }
+    FILE* wav_ = nullptr;
+    uint32_t bytes_ = 0;
+#ifdef PRM_HAVE_SDL3
+    SDL_AudioStream* stream_ = nullptr;
+#endif
+};
+
 // Runs the game headless for some frames and says where it stopped. Exit 0 when every frame ran.
 // Saves go to --save-dir, else <--data>/user (the launcher's per-title data folder, where Zakuro keeps them too),
-// else ./user. --mute is taken for the launcher's sake: nothing is played yet.
+// else ./user.
 static int Run(int argc, char** argv) {
-    std::string native, trace, script_path, save_dir, data;
+    std::string native, trace, script_path, save_dir, data, wav;
     long frames = 600;
+    bool mute = false;
     for (int i = 3; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--native") && i + 1 < argc) native = argv[++i];
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) trace = argv[++i];
@@ -165,7 +224,8 @@ static int Run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--input-script") && i + 1 < argc) script_path = argv[++i];
         else if (!std::strcmp(argv[i], "--save-dir") && i + 1 < argc) save_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
-        else if (!std::strcmp(argv[i], "--mute")) {}
+        else if (!std::strcmp(argv[i], "--mute")) mute = true;
+        else if (!std::strcmp(argv[i], "--dump-audio") && i + 1 < argc) wav = argv[++i];
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
     if (native.empty()) { std::cerr << "run needs --native <library>, which prepare makes\n"; return 2; }
@@ -188,6 +248,8 @@ static int Run(int argc, char** argv) {
     FILE* t = nullptr;
     if (!trace.empty() && !(t = std::fopen(trace.c_str(), "w"))) { std::cerr << "cannot write " << trace << "\n"; return 1; }
     rt->SetTrace(t);
+    AudioOut sound;
+    if (!sound.Open(wav, mute)) { std::cerr << "cannot write " << wav << "\n"; return 1; }
 #ifdef PRM_CTR_SDL
     const bool pads = SdlInputOpen();
 #endif
@@ -201,6 +263,7 @@ static int Run(int argc, char** argv) {
         }
 #endif
         if (!rt->RunFrame()) break;
+        sound.Put(rt->audio_out);
     }
     if (t) std::fclose(t);
     std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures, "
@@ -221,7 +284,7 @@ int main(int argc, char** argv) {
                      "       personarm_ctr ls <image> [path]\n"
                      "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
                      "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]\n"
-                     "                         [--save-dir <dir> | --data <dir>] [--mute]\n";
+                     "                         [--save-dir <dir> | --data <dir>] [--mute] [--dump-audio <wav>]\n";
         return 2;
     }
     const std::string cmd = argv[1];

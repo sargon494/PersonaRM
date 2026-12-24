@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "ctr/audio/dsp_hle.h"
 #include "ctr/runtime/abi.h"
 #include "ctr/runtime/memory.h"
 
@@ -152,7 +153,8 @@ public:
     // services (services.cpp)
     void Request(const Object& session);
     void EndFrame();
-    void AudioFrame();
+    void AudioFrame();  // dsp.cpp
+    bool DspRequest();  // dsp.cpp; false for a command it does not know
     void HidUpdate();  // hid.cpp
     void GspInterrupt(uint8_t id);
     bool GspOutdrawn();
@@ -232,6 +234,8 @@ public:
     std::vector<uint8_t> dsp_pipe[8];
     bool dsp_running = false;
     uint32_t dsp_mask = 0, dsp_value = 0;
+    audio::Dsp dsp_hle;
+    std::vector<int16_t> audio_out;  // what the speakers played since the host took it: stereo at audio::kSampleRate
 };
 
 /// A RomFS level 3 image holding `files` (name, bytes) in a nameless directory under the root, as the system's

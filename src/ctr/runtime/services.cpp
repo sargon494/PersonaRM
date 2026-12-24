@@ -1,6 +1,6 @@
 // The services the title screen asks for (docs/CTR_RUNTIME.md, "What SMT IV asks for"): srv:, APT:U, fs:USER and
 // its file sessions, gsp::Gpu (commands accepted, interrupts raised, nothing drawn yet), hid:USER, dsp::DSP
-// (silent), cfg:u, ptm:u, ndm:u, ac:u, am:app and nim:aoc. Commands and replies from 3dbrew.org; what each answers
+// (in dsp.cpp), cfg:u, ptm:u, ndm:u, ac:u, am:app and nim:aoc. Commands and replies from 3dbrew.org; what each answers
 // follows Zakuro's services (crates/zakuro-core/src/services; Copyright (c) fearkov, MIT, see
 // THIRD_PARTY_NOTICES.md). A command not here stops the run with its service and number.
 
@@ -270,76 +270,7 @@ void Runtime::Request(const Object& session) {
     } else if (service == "hid:USER") {
         handled = HidRequest(cmd);  // hid.cpp
     } else if (service == "dsp::DSP") {
-        auto signal_semaphore = [&] {
-            dsp_value = dsp_mask;  // the firmware reports the mask it was given as satisfied
-            if (dsp_semaphore >= 0) SignalEvent(uint32_t(dsp_semaphore));
-            for (uint32_t o : dsp_interrupts) SignalEvent(o);
-        };
-        switch (cmd) {
-        case 0x0001: reply({dsp_running ? 0u : 1u}); break;  // RecvData
-        case 0x0002: case 0x0004: case 0x000B: reply({1}); break;
-        case 0x0003: case 0x0005: case 0x0007: case 0x0009: case 0x000A: case 0x0012: case 0x0013: case 0x0014: case 0x0020:
-            if (cmd == 0x0012) dsp_running = false;
-            reply({});
-            break;
-        case 0x0006: case 0x001F: case 0x0021: reply({0}); break;
-        case 0x0008: reply({dsp_value}); break;
-        case 0x000C: reply({kDspVaddr + (get(1) << 1) + 0x40000}); break;  // ConvertProcessAddressFromDspDram
-        case 0x000D: {  // WriteProcessPipe(channel, size, buffer)
-            const uint32_t channel = get(1);
-            std::vector<uint8_t> d(std::min(get(2), 0x1000u));
-            mem.Read(get(4), d.data(), uint32_t(d.size()));
-            if (channel == 3 && !d.empty()) { Stop("dsp: the AAC decoder is not implemented"); return; }
-            if (channel == 2 && !d.empty()) {
-                if (d[0] == 0) {  // initialize: the firmware answers with where its structures are
-                    for (auto& p : dsp_pipe) p.clear();
-                    static const uint16_t kAddresses[15] = {0xBFFF, 0x9E92, 0x8680, 0xA792, 0x9430, 0x8400, 0x8540, 0x9492,
-                                                            0x8710, 0x8410, 0xA912, 0xAA12, 0xAAD2, 0xAC52, 0xAC5C};
-                    dsp_pipe[2] = {15, 0};
-                    for (uint16_t a : kAddresses) { dsp_pipe[2].push_back(uint8_t(a)); dsp_pipe[2].push_back(uint8_t(a >> 8)); }
-                    dsp_running = true;
-                } else if (d[0] == 1) {
-                    for (auto& p : dsp_pipe) p.clear();
-                    dsp_running = false;
-                } else if (d[0] == 2 || d[0] == 3) {
-                    dsp_running = d[0] == 2;
-                }
-                signal_semaphore();
-            }
-            reply({});
-            break;
-        }
-        case 0x000E: case 0x0010: {  // ReadPipe / ReadPipeIfPossible(channel, peer, size)
-            std::vector<uint8_t>& p = dsp_pipe[get(1) & 7];
-            const uint32_t size = get(3) & 0xFFFF, dest = receive_buffer().first;
-            const uint32_t n = std::min<uint32_t>(size, uint32_t(p.size()));
-            if (n && dest) mem.Write(dest, p.data(), n);
-            p.erase(p.begin(), p.begin() + n);
-            set(0, IpcHeader(cmd, 2, 2)); set(1, 0); set(2, n); set(3, StaticBuffer(n, 0)); set(4, dest);
-            break;
-        }
-        case 0x000F: reply({uint32_t(dsp_pipe[get(1) & 7].size())}); break;
-        case 0x0011:  // LoadComponent: accepted; the audio is high level (silent for now)
-            set(0, IpcHeader(cmd, 2, 2)); set(1, 0); set(2, 1); set(3, 0x100000 << 4 | 0xA); set(4, 0);
-            break;
-        case 0x0015: {  // RegisterInterruptEvents(interrupt, channel, event)
-            const int o = Resolve(get(4));
-            if (o >= 0 && !std::count(dsp_interrupts.begin(), dsp_interrupts.end(), uint32_t(o))) {
-                objects[o].refs++;
-                dsp_interrupts.push_back(uint32_t(o));
-            }
-            reply({});
-            break;
-        }
-        case 0x0016: {  // GetSemaphoreEventHandle: a handle of the caller's own each time
-            if (dsp_semaphore < 0) { dsp_semaphore = int(event(Reset::OneShot, "DSP:semaphore")); objects[dsp_semaphore].refs++; }
-            const uint32_t h = NewHandle(uint32_t(dsp_semaphore));
-            set(0, IpcHeader(cmd, 1, 2)); set(1, 0); set(2, Handles(1)); set(3, h);
-            break;
-        }
-        case 0x0017: dsp_mask = get(1); reply({}); break;
-        default: handled = false;
-        }
+        handled = DspRequest();  // dsp.cpp
     } else {
         // am:app: no DLC is installed. ListDataTitleTicketInfos lists none; the rest say "title not found"
         if (service == "am:app" && cmd == 0x1007) reply({0});
@@ -436,14 +367,6 @@ void Runtime::EndFrame() {
     if (gsp_held) { gsp_held = false; GspRunQueue(); }
     GspInterrupt(kPdc0);
     GspInterrupt(kPdc1);
-}
-
-void Runtime::AudioFrame() {
-    if (!dsp_running) return;
-    // shortcut: silent; the voices' statuses are not written yet (the audio part of milestone 1)
-    dsp_value = dsp_mask;
-    if (dsp_semaphore >= 0) SignalEvent(uint32_t(dsp_semaphore));
-    for (uint32_t o : dsp_interrupts) SignalEvent(o);
 }
 
 } // namespace personarm::ctr
