@@ -52,6 +52,26 @@ struct Library {
 /// Opens a library prepare made and checks its ABI. False with a message.
 bool OpenLibrary(const std::string& path, Library* lib, std::string* err);
 
+/// The console's buttons as hid:USER reports them (3dbrew.org, "HID Shared Memory").
+constexpr uint32_t
+    kHidA = 1u << 0, kHidB = 1u << 1, kHidSelect = 1u << 2, kHidStart = 1u << 3, kHidRight = 1u << 4,
+    kHidLeft = 1u << 5, kHidUp = 1u << 6, kHidDown = 1u << 7, kHidR = 1u << 8, kHidL = 1u << 9, kHidX = 1u << 10,
+    kHidY = 1u << 11, kHidCircleRight = 1u << 28, kHidCircleLeft = 1u << 29, kHidCircleUp = 1u << 30,
+    kHidCircleDown = 1u << 31;
+/// One frame's input: buttons (kHid...), the circle pad (-1..1, up and right positive), the bottom screen's touch.
+struct HidInput {
+    uint32_t buttons = 0;
+    float circle_x = 0, circle_y = 0;
+    bool touch = false;
+    uint16_t touch_x = 0, touch_y = 0;
+};
+/// --input-script: a line "<frame> <A+START...|touch x y|circle x y> [<frames held, default 5>]", # comments.
+struct ScriptedInput { uint64_t frame = 0, frames = 5; HidInput input; };
+/// False at the first bad line, numbered in *bad_line.
+bool ParseInputScript(const std::string& text, std::vector<ScriptedInput>* out, size_t* bad_line);
+/// Every scripted input held at `frame`, merged.
+HidInput ScriptedAt(const std::vector<ScriptedInput>& script, uint64_t frame);
+
 enum class Kind { Thread, Event, Mutex, Semaphore, Arbiter, SharedMemory, Session, Port, Process, ResourceLimit };
 enum class Reset { OneShot, Sticky, Pulse };
 
@@ -133,7 +153,7 @@ public:
     void Request(const Object& session);
     void EndFrame();
     void AudioFrame();
-    void HidUpdate();
+    void HidUpdate();  // hid.cpp
     void GspInterrupt(uint8_t id);
     bool GspOutdrawn();
     void GspRunQueue();
@@ -170,17 +190,23 @@ private:
     uint64_t boot_ms_ = 0;
 
 public:
-    // service state (services.cpp)
+    // fs:USER (fs.cpp): read-only files from the image or the runtime, writable archives as host folders under
+    // save_dir, laid out as Zakuro lays out its "user" folder (docs/CTR_IO.md)
+    bool FsRequest(const std::string& service, uint32_t sub, uint32_t cmd);
+    std::string save_dir = "user";  // the frontend sets it before Load
     struct OpenFile {
         std::string path;
         uint64_t image_offset = 0, size = 0;  // a window into the image
-        std::shared_ptr<std::vector<uint8_t>> data;  // or bytes of the runtime's (a system archive, the play coins)
+        std::shared_ptr<std::vector<uint8_t>> data;  // or bytes of the runtime's (a system archive)
+        std::string host;                     // or a file on the host (a writable archive's)
         bool in_image = false;
-        uint64_t Size() const { return in_image ? size : data->size(); }
+        uint64_t Size() const;
     };
-    std::shared_ptr<std::vector<uint8_t>> play_coins;
+    struct DirEntry { std::string name; bool directory = false; uint64_t size = 0; };
+    struct OpenDir { std::vector<DirEntry> entries; size_t cursor = 0; };
     std::map<uint32_t, OpenFile> files;
-    std::map<uint64_t, uint32_t> archives;  // handle -> archive id
+    std::map<uint32_t, OpenDir> dirs;
+    std::map<uint64_t, std::pair<uint32_t, std::string>> archives;  // handle -> archive id, host folder ("" read-only)
     uint32_t next_file = 1;
     uint64_t next_archive = 1;
     uint64_t fs_busy_until[2] = {};  // the card, the SD card
@@ -193,10 +219,14 @@ public:
     uint32_t gsp_address = 0, gsp_handle = 0;
     std::pair<uint32_t, uint32_t> gsp_waiting[2] = {};
     bool gsp_waiting_set[2] = {}, gsp_held = false;
+    // hid:USER (hid.cpp): the frontend sets hid_input before each RunFrame
+    bool HidRequest(uint32_t cmd);
+    HidInput hid_input;
     int hid_block = -1;
     std::vector<uint32_t> hid_events, hid_event_handles;  // objects, and the handles GetIPCHandles gives out
-    uint32_t hid_paddr = 0, hid_index = 0, hid_accelerometer = 0, hid_handle = 0;
-    uint64_t hid_pad_ticks[2] = {}, hid_touch_ticks[2] = {};
+    uint32_t hid_paddr = 0, hid_index = 0, hid_handle = 0, hid_previous = 0;
+    uint32_t hid_accelerometer = 0, hid_gyroscope = 0, hid_motion_index[2] = {};  // users, ring positions
+    uint64_t hid_ticks[4][2] = {};  // pad, touch, accelerometer, gyroscope: the ring's last two restarts
     int dsp_semaphore = -1;
     std::vector<uint32_t> dsp_interrupts;
     std::vector<uint8_t> dsp_pipe[8];

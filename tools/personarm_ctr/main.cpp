@@ -3,7 +3,8 @@
 //   personarm_ctr extract <image> <outdir> [--code] [--romfs]
 //   personarm_ctr ls <image> [path]
 //   personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]   (the game's code as a library, src/ctr/prepare.h)
-//   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--mute]   (headless, src/ctr/runtime)
+//   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]
+//                     [--save-dir <dir> | --data <dir>] [--mute]   (headless, src/ctr/runtime)
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
 #include <cstdio>
@@ -12,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -143,27 +145,63 @@ static int Extract(Cartridge& c, const fs::path& out, bool code, bool romfs) {
     return 0;
 }
 
+#ifdef PRM_CTR_SDL
+namespace personarm::ctr {
+bool SdlInputOpen();  // sdl_input.cpp
+HidInput SdlInputRead();
+}
+#endif
+
 // Runs the game headless for some frames and says where it stopped. Exit 0 when every frame ran.
+// Saves go to --save-dir, else <--data>/user (the launcher's per-title data folder, where Zakuro keeps them too),
+// else ./user. --mute is taken for the launcher's sake: nothing is played yet.
 static int Run(int argc, char** argv) {
-    std::string native, trace;
+    std::string native, trace, script_path, save_dir, data;
     long frames = 600;
     for (int i = 3; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--native") && i + 1 < argc) native = argv[++i];
         else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) trace = argv[++i];
         else if (!std::strcmp(argv[i], "--frames") && i + 1 < argc) frames = std::atol(argv[++i]);
-        else if (!std::strcmp(argv[i], "--mute")) {}  // headless: no audio yet, accepted so every game run can say it
+        else if (!std::strcmp(argv[i], "--input-script") && i + 1 < argc) script_path = argv[++i];
+        else if (!std::strcmp(argv[i], "--save-dir") && i + 1 < argc) save_dir = argv[++i];
+        else if (!std::strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
+        else if (!std::strcmp(argv[i], "--mute")) {}
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
     if (native.empty()) { std::cerr << "run needs --native <library>, which prepare makes\n"; return 2; }
+    std::vector<ScriptedInput> script;
+    if (!script_path.empty()) {
+        std::ifstream in(fs::u8path(script_path), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        size_t bad = 0;
+        if (!in.is_open() || !ParseInputScript(text, &script, &bad)) {
+            std::cerr << script_path << (in.is_open() ? ": bad line " + std::to_string(bad) : ": cannot read") << "\n";
+            return 2;
+        }
+    }
     Cartridge c;
     std::string err;
     if (!c.Open(argv[2], &err)) { std::cerr << argv[2] << ": " << err << "\n"; return 1; }
     auto rt = std::make_unique<Runtime>();
+    rt->save_dir = !save_dir.empty() ? save_dir : !data.empty() ? (fs::u8path(data) / "user").u8string() : "user";
     if (!OpenLibrary(native, &rt->library, &err) || !rt->Load(&c, &err)) { std::cerr << err << "\n"; return 1; }
     FILE* t = nullptr;
     if (!trace.empty() && !(t = std::fopen(trace.c_str(), "w"))) { std::cerr << "cannot write " << trace << "\n"; return 1; }
     rt->SetTrace(t);
-    while (long(rt->frames) < frames && rt->RunFrame()) {}
+#ifdef PRM_CTR_SDL
+    const bool pads = SdlInputOpen();
+#endif
+    while (long(rt->frames) < frames) {
+        rt->hid_input = ScriptedAt(script, rt->frames);
+#ifdef PRM_CTR_SDL
+        if (pads) {  // the player's input on top of the script's
+            const HidInput live = SdlInputRead();
+            rt->hid_input.buttons |= live.buttons;
+            if (live.circle_x || live.circle_y) { rt->hid_input.circle_x = live.circle_x; rt->hid_input.circle_y = live.circle_y; }
+        }
+#endif
+        if (!rt->RunFrame()) break;
+    }
     if (t) std::fclose(t);
     std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures, "
               << rt->interpreted << " instructions interpreted\n";
@@ -182,7 +220,8 @@ int main(int argc, char** argv) {
                      "       personarm_ctr extract <image> <outdir> [--code] [--romfs]\n"
                      "       personarm_ctr ls <image> [path]\n"
                      "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
-                     "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--mute]\n";
+                     "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]\n"
+                     "                         [--save-dir <dir> | --data <dir>] [--mute]\n";
         return 2;
     }
     const std::string cmd = argv[1];
