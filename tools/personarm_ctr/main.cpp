@@ -3,6 +3,7 @@
 //   personarm_ctr extract <image> <outdir> [--code] [--romfs]
 //   personarm_ctr ls <image> [path]
 //   personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]   (the game's code as a library, src/ctr/prepare.h)
+//   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>]   (headless, src/ctr/runtime)
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
 #include <cstdio>
@@ -11,11 +12,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "ctr/cartridge.h"
 #include "ctr/prepare.h"
+#include "ctr/runtime/runtime.h"
 
 using namespace personarm::ctr;
 namespace fs = std::filesystem;
@@ -140,13 +143,44 @@ static int Extract(Cartridge& c, const fs::path& out, bool code, bool romfs) {
     return 0;
 }
 
+// Runs the game headless for some frames and says where it stopped. Exit 0 when every frame ran.
+static int Run(int argc, char** argv) {
+    std::string native, trace;
+    long frames = 600;
+    for (int i = 3; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--native") && i + 1 < argc) native = argv[++i];
+        else if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) trace = argv[++i];
+        else if (!std::strcmp(argv[i], "--frames") && i + 1 < argc) frames = std::atol(argv[++i]);
+        else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
+    }
+    if (native.empty()) { std::cerr << "run needs --native <library>, which prepare makes\n"; return 2; }
+    Cartridge c;
+    std::string err;
+    if (!c.Open(argv[2], &err)) { std::cerr << argv[2] << ": " << err << "\n"; return 1; }
+    auto rt = std::make_unique<Runtime>();
+    if (!OpenLibrary(native, &rt->library, &err) || !rt->Load(&c, &err)) { std::cerr << err << "\n"; return 1; }
+    FILE* t = nullptr;
+    if (!trace.empty() && !(t = std::fopen(trace.c_str(), "w"))) { std::cerr << "cannot write " << trace << "\n"; return 1; }
+    rt->SetTrace(t);
+    while (long(rt->frames) < frames && rt->RunFrame()) {}
+    if (t) std::fclose(t);
+    std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures\n";
+    if (!rt->stop.empty()) {
+        const Thread* th = rt->Current();
+        std::cout << "stopped" << (th ? " in " + th->name : std::string()) << ": " << rt->stop << "\n";
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (std::getenv("PRM_CTR_NO_CC")) return NoCompiler(argc, argv);  // run by the recompiler as its C compiler (prepare.h)
     if (argc < 3) {
         std::cerr << "usage: personarm_ctr info <image> [--json]\n"
                      "       personarm_ctr extract <image> <outdir> [--code] [--romfs]\n"
                      "       personarm_ctr ls <image> [path]\n"
-                     "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n";
+                     "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
+                     "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>]\n";
         return 2;
     }
     const std::string cmd = argv[1];
@@ -163,6 +197,7 @@ int main(int argc, char** argv) {
         if (o.out.empty()) { std::cerr << "prepare needs --out <dir>\n"; return 2; }
         return Prepare(o);
     }
+    if (cmd == "run") return Run(argc, argv);
     bool json = false, code = false, romfs = false;
     std::vector<std::string> args;
     for (int i = 3; i < argc; ++i) {

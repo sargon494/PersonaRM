@@ -86,6 +86,7 @@ public:
     ExHeader exheader;
     std::vector<ExeFsFile> exefs;
     std::vector<RomFsFile> romfs;
+    uint64_t romfs_level3 = 0, romfs_level3_size = 0;  // the RomFS from its level 3 header to its end, as fs reads it
 
 private:
     bool ParseExeFs(uint64_t off, std::string* err);

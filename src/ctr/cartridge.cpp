@@ -295,6 +295,8 @@ bool Cartridge::ParseRomFs(uint64_t off, uint64_t size, std::string* err) {
     const uint64_t l3 = off + (0x60 + master_hash + l3_block - 1) / l3_block * l3_block;
     uint8_t h[0x28];
     if (l3 + sizeof h > off + size || !Read(l3, h, sizeof h) || U32(h) != 0x28) { *err = "RomFS: bad level 3 header"; return false; }
+    romfs_level3 = l3;
+    romfs_level3_size = off + size - l3;
     std::vector<uint8_t> dirs(U32(h + 0x10)), files(U32(h + 0x20));
     const uint64_t data = l3 + U32(h + 0x24);
     if (!Read(l3 + U32(h + 0x0C), dirs.data(), dirs.size()) || !Read(l3 + U32(h + 0x1C), files.data(), files.size())) {

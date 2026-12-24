@@ -1,0 +1,739 @@
+// The kernel of docs/CTR_RUNTIME.md's runtime: objects and handles, threads and their scheduling, the svcs, and
+// the run loop that calls the recompiled code. Adapted from Zakuro's kernel (crates/zakuro-core/src/kernel and
+// lib.rs; Copyright (c) fearkov, MIT, see THIRD_PARTY_NOTICES.md), which SMT IV runs on today: the same
+// priorities, wake-ups and costs, so that the two runs make the same calls in the same order.
+// svc numbers and arguments: 3dbrew.org, "SVC".
+
+#include <algorithm>
+#include <cstdarg>
+#include <cstring>
+
+#include "ctr/runtime/runtime.h"
+
+namespace personarm::ctr {
+
+namespace {
+constexpr uint32_t kResultTimeout = 0x09401BFE, kInvalidHandle = 0xD8E007F7, kOutOfMemory = 0xD86007F3;
+constexpr uint32_t kMisalignedSize = 0xE0E01BF2, kInvalidAddress = 0xE0E01BF5, kInvalidEnum = 0xE0E01BED;
+constexpr uint64_t kStarvation = 4 * kCyclesPerFrame;  // a thread running this long without waiting shares the core
+constexpr uint64_t kYieldTicks = 20000;                // a zero sleep while others are ready steps aside this long
+constexpr uint64_t kSystemTickCost = 150;              // two GetSystemTick in a row on the console
+const uint64_t kRequestTicks = NanosToTicks(39000);    // a service request keeps its thread waiting this long
+
+Runtime* Of(Context* ctx) { return static_cast<Runtime*>(ctx->user); }
+
+// Accesses the page tables send here: an unmapped or read-only page (I/O is not mapped for an application).
+void Fault(Context* ctx, uint32_t address, bool write) {
+    char b[96];
+    std::snprintf(b, sizeof b, "%s unmapped or read-only 0x%08X (lr 0x%08X)", write ? "write to" : "read of", address, ctx->r[14]);
+    Of(ctx)->Stop(b);
+    ctx->budget = 0;
+    ctx->exit = EXIT_UNWIND;
+}
+template <typename T> T HostRead(Context* ctx, uint32_t a) {
+    T v{};
+    if (!Of(ctx)->mem.Read(a, &v, sizeof v)) Fault(ctx, a, false);
+    return v;
+}
+template <typename T> void HostWrite(Context* ctx, uint32_t a, T v) {
+    if (!Of(ctx)->mem.Write(a, &v, sizeof v)) Fault(ctx, a, true);
+}
+void Interpret(Context* ctx, uint32_t address, uint32_t opcode) {
+    char b[120];
+    std::snprintf(b, sizeof b, "the code hands instruction 0x%08X at 0x%08X to the interpreter (milestone 2)", opcode, address);
+    Of(ctx)->Stop(b);
+    ctx->budget = 0;
+    ctx->exit = EXIT_UNWIND;
+}
+Code Lookup(Context* ctx, uint32_t address) { return Of(ctx)->library.Lookup(address); }
+} // namespace
+
+Code Library::Lookup(uint32_t address) {
+    auto& slot = cache[(address * 0x9E3779B1u) >> 16];
+    if (slot.first == address) return slot.second;
+    const Entry* end = entries + count;
+    const Entry* e = std::lower_bound(entries, end, address, [](const Entry& x, uint32_t a) { return x.address < a; });
+    // shortcut: recomp_origins is not checked, so code changed in memory (mods) still runs recompiled; with the interpreter (milestone 2)
+    slot = {address, e != end && e->address == address ? e->code : nullptr};
+    return slot.second;
+}
+
+Runtime::Runtime() {
+    host_ = {HostRead<uint8_t>, HostRead<uint16_t>, HostRead<uint32_t>, HostWrite<uint8_t>, HostWrite<uint16_t>,
+             HostWrite<uint32_t>, Interpret, Lookup};
+}
+
+Runtime::~Runtime() = default;
+
+void Runtime::Stop(const std::string& why) {
+    if (stop.empty()) stop = why;
+}
+
+void Runtime::Trace(const char* fmt, ...) {
+    if (!trace_) return;
+    va_list a;
+    va_start(a, fmt);
+    std::vfprintf(trace_, fmt, a);
+    va_end(a);
+    std::fputc('\n', trace_);
+}
+
+// -- objects and handles --------------------------------------------------------------------------------------
+
+uint32_t Runtime::NewObject(Kind kind, const std::string& name) {
+    Object o;
+    o.kind = kind;
+    o.name = name;
+    objects.push_back(std::move(o));
+    return uint32_t(objects.size() - 1);
+}
+
+uint32_t Runtime::NewHandle(uint32_t object) {
+    objects[object].refs++;
+    handles[next_handle] = object;
+    return next_handle++;
+}
+
+int Runtime::Resolve(uint32_t handle) {
+    if (handle == kCurrentThread) {
+        return current < 0 ? -1 : int(ThreadObject(uint32_t(current)));
+    }
+    if (handle == kCurrentProcess) {
+        if (process_object_ < 0) { process_object_ = int(NewObject(Kind::Process, "Process")); objects[process_object_].refs++; }
+        return process_object_;
+    }
+    auto it = handles.find(handle);
+    return it == handles.end() ? -1 : int(it->second);
+}
+
+uint32_t Runtime::ThreadObject(uint32_t id) {
+    auto it = thread_objects_.find(id);
+    if (it != thread_objects_.end()) return it->second;
+    const uint32_t o = NewObject(Kind::Thread, "Thread");
+    objects[o].thread = id;
+    objects[o].refs++;  // kept for every handle after, so every handle to a thread names the same object
+    thread_objects_[id] = o;
+    return o;
+}
+
+void Runtime::Release(uint32_t object) {
+    if (objects[object].refs) objects[object].refs--;
+}
+
+void Runtime::CloseHandle(uint32_t handle) {
+    auto it = handles.find(handle);
+    if (it == handles.end()) return;
+    Release(it->second);
+    handles.erase(it);
+}
+
+// -- threads and scheduling -----------------------------------------------------------------------------------
+
+int Runtime::CreateThread(const std::string& name, uint32_t entry, uint32_t stack, uint32_t arg, uint32_t priority) {
+    // shortcut: an ended thread's slot is never reused (Zakuro reuses it); fine while titles make few threads
+    auto t = std::make_unique<Thread>();
+    t->name = name;
+    t->priority = std::min(priority, 0x3Fu);
+    t->guest_id = next_guest_id_++;
+    if (!free_tls_.empty()) {
+        auto low = std::min_element(free_tls_.begin(), free_tls_.end());
+        t->tls = *low;
+        free_tls_.erase(low);
+    } else {
+        t->tls = kTlsVaddr + next_tls_++ * kTlsSize;
+    }
+    Context& c = t->ctx;
+    c.r[0] = arg;
+    c.r[13] = stack;
+    c.r[14] = kThreadExit;
+    c.thumb = entry & 1;
+    c.r[15] = entry & ~1u;
+    c.tls = t->tls;
+    c.read_pages = mem.read_pages();
+    c.write_pages = mem.write_pages();
+    c.vfp = t->vfp;
+    c.fpscr = &t->fpscr;
+    c.host = &host_;
+    c.user = this;
+    MapTls(*t);
+    threads.push_back(std::move(t));
+    reschedule = true;
+    return int(threads.size() - 1);
+}
+
+void Runtime::MapTls(Thread& t) {
+    const uint32_t page = t.tls & ~0xFFFu;
+    if (!mem.IsMapped(page)) {
+        uint32_t pa = 0;
+        if (!mem.Allocate(Region::Base, kPageSize, false, &pa)) { Stop("out of memory for a TLS page"); return; }
+        mem.Map(page, pa, kPageSize, true);
+    }
+    const uint8_t zero[kTlsSize] = {};
+    mem.Write(t.tls, zero, kTlsSize);  // the IPC command buffer is in it
+}
+
+bool Runtime::OthersRunnable() const {
+    for (size_t i = 0; i < threads.size(); ++i)
+        if (int(i) != current && threads[i]->Runnable()) return true;
+    return false;
+}
+
+bool Runtime::IsSignaled(uint32_t object, uint32_t thread) const {
+    const Object& o = objects[object];
+    switch (o.kind) {
+    case Kind::Event: return o.signaled;
+    case Kind::Semaphore: return o.count > 0;
+    case Kind::Mutex: return o.owner < 0 || o.owner == int(thread);
+    case Kind::Thread: return threads[o.thread]->status == Status::Dead;
+    default: return true;  // services answer before the svc returns, so a session is never waited on
+    }
+}
+
+void Runtime::Acquire(uint32_t object, uint32_t thread) {
+    Object& o = objects[object];
+    if (o.kind == Kind::Event && o.reset == Reset::OneShot) o.signaled = false;
+    else if (o.kind == Kind::Semaphore) o.count--;
+    else if (o.kind == Kind::Mutex) { o.owner = int(thread); o.locks++; }
+}
+
+void Runtime::BeginWait(std::vector<uint32_t> list, bool all, uint64_t timeout) {
+    Thread& t = *Current();
+    for (uint32_t o : list) objects[o].refs++;  // kept while it waits, whatever happens to the handles
+    t.wait_objects = std::move(list);
+    t.wait_all = all;
+    t.wakeup_at = timeout == kNever ? kNever : cycles + timeout;
+    t.wait_result = -1;
+    t.status = Status::WaitSync;
+    reschedule = true;
+}
+
+void Runtime::EndWait(uint32_t id) {
+    Thread& t = *threads[id];
+    for (uint32_t o : t.wait_objects) Release(o);
+    t.wait_objects.clear();
+    t.wait_all = false;
+    t.wakeup_at = kNever;
+    t.on_address = false;
+}
+
+void Runtime::SleepCurrent(uint64_t ticks) {
+    Thread& t = *Current();
+    EndWait(uint32_t(current));
+    t.wakeup_at = cycles + ticks;
+    t.status = Status::Sleeping;
+    reschedule = true;
+}
+
+void Runtime::SignalEvent(uint32_t object) {
+    Object& o = objects[object];
+    if (o.kind != Kind::Event) return;
+    if (o.reset == Reset::Pulse) {
+        // a pulse wakes what waits on it now and is gone after, lost when nothing does
+        bool waited = false;
+        for (auto& t : threads)
+            if (t->status == Status::WaitSync && std::count(t->wait_objects.begin(), t->wait_objects.end(), object)) waited = true;
+        if (!waited) return;
+        pulsed_.push_back(object);
+    }
+    o.signaled = true;
+    reschedule = true;
+}
+
+bool Runtime::TrySatisfy(uint32_t id) {
+    Thread& t = *threads[id];
+    if (!t.Blocked()) return false;
+    const bool timed_out = t.wakeup_at != kNever && cycles >= t.wakeup_at;
+    if (t.status == Status::Sleeping) {
+        if (!timed_out) return false;
+        EndWait(id);
+        t.status = Status::Ready;
+        return true;
+    }
+    if (t.status == Status::WaitSync) {
+        int index = -1;
+        if (t.wait_all) {
+            bool all = true;
+            for (uint32_t o : t.wait_objects) all = all && IsSignaled(o, id);
+            if (all) index = 0;
+        } else {
+            for (size_t k = 0; k < t.wait_objects.size() && index < 0; ++k)
+                if (IsSignaled(t.wait_objects[k], id)) index = int(k);
+        }
+        if (index >= 0) {
+            if (t.wait_all) for (uint32_t o : t.wait_objects) Acquire(o, id);
+            else Acquire(t.wait_objects[size_t(index)], id);
+            EndWait(id);
+            t.wait_result = index;
+            t.status = Status::Ready;
+            return true;
+        }
+    }
+    if (timed_out) {  // WaitSync or WaitArbiter (an arbiter's waiters are woken by whoever signals it)
+        EndWait(id);
+        t.wait_result = -2;
+        t.status = Status::Ready;
+        return true;
+    }
+    return false;
+}
+
+int Runtime::PickNext() const {
+    uint32_t best = ~0u;
+    for (auto& t : threads)
+        if (t->Runnable()) best = std::min(best, t->priority);
+    if (best == ~0u) return -1;
+    // the running thread keeps the core unless something strictly more urgent is ready
+    if (current >= 0 && threads[current]->status == Status::Running && threads[current]->priority <= best) return current;
+    const size_t n = threads.size(), start = current >= 0 ? size_t(current) + 1 : 0;
+    for (size_t k = 0; k < n; ++k) {
+        const size_t i = (start + k) % n;
+        if (threads[i]->Runnable() && threads[i]->priority == best) return int(i);
+    }
+    return -1;
+}
+
+bool Runtime::Schedule() {
+    for (uint32_t i = 0; i < threads.size(); ++i) TrySatisfy(i);
+    for (uint32_t o : pulsed_) objects[o].signaled = false;
+    pulsed_.clear();
+    if (current >= 0 && !threads[current]->Runnable()) threads[current]->waited = true;
+    int next = PickNext();
+    // the console runs strictly by priority, but a thread spinning on work another does (where ours answer at
+    // once) would hang: one that runs this long without waiting shares the core with the others ready
+    if (next >= 0) {
+        Thread& t = *threads[next];
+        if (t.waited) { t.waited = false; t.running_since = cycles; }
+        if (cycles - std::min(cycles, t.running_since) > kStarvation) {
+            relief_ = !relief_;
+            if (relief_) {
+                int other = -1;
+                for (size_t i = 0; i < threads.size(); ++i)
+                    if (int(i) != next && threads[i]->Runnable() && threads[i]->priority >= t.priority &&
+                        (other < 0 || threads[i]->priority < threads[other]->priority)) other = int(i);
+                if (other >= 0) next = other;
+            }
+        }
+    }
+    if (next >= 0) {
+        Thread& t = *threads[next];
+        if (t.waited) { t.waited = false; t.running_since = cycles; }
+    }
+    if (next >= 0 && next == current) { threads[current]->status = Status::Running; return false; }
+    if (current >= 0 && threads[current]->status == Status::Running) threads[current]->status = Status::Ready;
+    if (next >= 0) {
+        threads[next]->status = Status::Running;
+        threads[next]->ctx.exclusive = 0;  // a reservation never survives a switch
+    }
+    const bool switched = next != current;
+    current = next;
+    return switched;
+}
+
+uint64_t Runtime::NextEvent() const {
+    uint64_t best = kNever;
+    for (auto& t : threads)
+        if (t->Blocked()) best = std::min(best, t->wakeup_at);
+    return best;
+}
+
+void Runtime::EndThread(uint32_t id) {
+    EndWait(id);
+    Thread& t = *threads[id];
+    t.status = Status::Dead;
+    t.wait_result = -1;
+    t.wait_svc = 0;
+    free_tls_.push_back(t.tls);
+    for (Object& o : objects)  // its mutexes go to whoever waits on them
+        if (o.kind == Kind::Mutex && o.owner == int(id)) { o.owner = -1; o.locks = 0; }
+    if (current == int(id)) current = -1;
+    reschedule = true;
+}
+
+void Runtime::ApplyWaitResult() {
+    Thread* t = Current();
+    if (!t || t->wait_result == -1 || !t->wait_svc) return;
+    if (t->wait_result == -2) t->ctx.r[0] = kResultTimeout;
+    else {
+        t->ctx.r[0] = 0;
+        if (t->wait_svc == 0x25) t->ctx.r[1] = uint32_t(t->wait_result);
+    }
+    t->wait_result = -1;
+    t->wait_svc = 0;
+}
+
+// -- the run loop ---------------------------------------------------------------------------------------------
+
+bool Runtime::RunFrame() {
+    HidUpdate();
+    const uint64_t deadline = next_frame_;
+    while (cycles < deadline && stop.empty()) Step(deadline);
+    if (!stop.empty()) return false;
+    next_frame_ = cycles + kCyclesPerFrame;
+    EndFrame();
+    return stop.empty();
+}
+
+void Runtime::Step(uint64_t deadline) {
+    if (cycles >= next_frame_) { next_frame_ = cycles + kCyclesPerFrame; EndFrame(); }
+    if (cycles >= next_audio_) { next_audio_ = cycles + kCyclesPerAudioFrame; AudioFrame(); }
+    if (reschedule || current < 0) {
+        reschedule = false;
+        Schedule();
+        ApplyWaitResult();
+    }
+    if (current < 0) {  // every thread waits: on to the next thing due
+        uint64_t limit = deadline;
+        if (dsp_running) limit = std::min(limit, next_audio_);
+        const uint64_t event = NextEvent();
+        cycles = event != kNever && event > cycles ? std::min(event, limit) : limit;
+        reschedule = true;
+        return;
+    }
+    Thread& t = *Current();
+    if (t.ctx.r[15] == kThreadExit) { EndThread(uint32_t(current)); return; }
+    RunCode(deadline);
+    if (!stop.empty()) return;
+    if (t.ctx.exit == EXIT_SVC) Svc(t.ctx.svc);
+    if (cycles >= next_preempt_) { next_preempt_ = cycles + kPreemptInterval; reschedule = true; }
+}
+
+void Runtime::RunCode(uint64_t deadline) {
+    Context& ctx = Current()->ctx;
+    ctx.exit = EXIT_NONE;
+    if (!library.Lookup(ctx.r[15] | ctx.thumb)) {
+        char b[96];
+        std::snprintf(b, sizeof b, "no recompiled code at 0x%08X%s (lr 0x%08X); the interpreter is milestone 2",
+                      ctx.r[15], ctx.thumb ? " (Thumb)" : "", ctx.r[14]);
+        Stop(b);
+        return;
+    }
+    uint64_t limit = std::min({next_frame_, next_audio_, deadline});
+    const uint64_t event = NextEvent();
+    if (event != kNever) {
+        if (event <= cycles) { reschedule = true; return; }
+        limit = std::min(limit, event);
+    }
+    if (OthersRunnable()) limit = std::min(limit, next_preempt_);
+    uint64_t budget = std::max<uint64_t>(limit - std::min(limit, cycles), 1);
+    for (;;) {
+        ctx.budget = int32_t(std::min<uint64_t>(budget, 0x7FFFFFFF));
+        ctx.exit = EXIT_NONE;
+        while (ctx.budget > 0 && stop.empty()) {
+            Code code = library.Lookup(ctx.r[15] | ctx.thumb);
+            if (!code) break;
+            ctx.exit = EXIT_NONE;
+            ctx.depth = 0;
+            code(&ctx);
+            if (ctx.exit == EXIT_SVC || ctx.exit == EXIT_BUDGET) break;
+        }
+        const uint64_t ran = budget - uint64_t(std::max<int32_t>(ctx.budget, 0));
+        cycles += ran;
+        // too little budget for a whole block: Zakuro interprets single instructions up to the boundary.
+        // shortcut: run the block anyway, overshooting by up to one block; goes with the interpreter (milestone 2)
+        if (ran == 0 && ctx.exit == EXIT_BUDGET && stop.empty() && budget < (1u << 20)) { budget *= 16; continue; }
+        break;
+    }
+    if (event != kNever && cycles >= event) reschedule = true;
+}
+
+// -- svcs -------------------------------------------------------------------------------------------------------
+
+void Runtime::Svc(uint32_t n) {
+    Thread& t = *Current();
+    uint32_t* r = t.ctx.r;
+    ++svcs;
+    Trace("[%s] svc 0x%02X r0=%08X r1=%08X r2=%08X r3=%08X @0x%08X lr 0x%08X", t.name.c_str(), n, r[0], r[1], r[2], r[3],
+          r[15] - (t.ctx.thumb ? 4 : 8), r[14]);
+    auto bad_handle = [&](uint32_t h) { r[0] = kInvalidHandle; (void)h; };
+    auto make = [&](Kind k, const char* name) { r[0] = 0; r[1] = NewHandle(NewObject(k, name)); return r[1]; };
+    switch (n) {
+    case 0x01: {  // ControlMemory(op, addr0, addr1, size, permission) -> address
+        const uint32_t op = r[0] & 0xFF, a0 = r[1], a1 = r[2], size = r[3];
+        const bool linear = r[0] & 0x10000;
+        if (size & 0xFFF) { r[0] = kMisalignedSize; break; }
+        uint32_t pa = 0;
+        if (op == 3 && linear) {  // the linear heap: virtual = physical - FCRAM + 0x14000000, which titles rely on
+            if (!mem.Allocate(Region::Application, size, false, &pa)) { r[0] = kOutOfMemory; break; }
+            const uint32_t va = kLinearVaddr + (pa - kFcramPaddr);
+            mem.Map(va, pa, size, true);
+            r[0] = 0; r[1] = va;
+        } else if (op == 3) {
+            const uint32_t va = a0 ? a0 : heap_top;
+            if (!mem.Allocate(Region::Application, size, true, &pa)) { r[0] = kOutOfMemory; break; }
+            mem.Map(va, pa, size, true);
+            heap_top = std::max(heap_top, va + size);
+            r[0] = 0; r[1] = va;
+        } else if (op == 1) {  // free: the pages behind the range go back
+            for (uint32_t off = 0; off < size; off += kPageSize)
+                if (uint32_t p = mem.PhysicalOf(a0 + off)) mem.Free(p, kPageSize);
+            mem.Unmap(a0, size);
+            r[0] = 0; r[1] = a0;
+        } else if (op == 4) {  // map: mirror the pages behind addr1 at addr0
+            r[0] = 0;
+            for (uint32_t off = 0; off < size && !r[0]; off += kPageSize) {
+                const uint32_t p = mem.PhysicalOf(a1 + off);
+                if (p) mem.Map(a0 + off, p, kPageSize, true);
+                else r[0] = kInvalidAddress;
+            }
+            r[1] = a0;
+        } else if (op == 5) {
+            mem.Unmap(a0, size);
+            r[0] = 0; r[1] = a0;
+        } else if (op == 6 || op == 2) {  // protect / reserve: nothing enforces permissions
+            r[0] = 0; r[1] = a0;
+        } else {
+            r[0] = kInvalidEnum;
+        }
+        break;
+    }
+    case 0x08: {  // CreateThread(priority, entry, arg, stack top, processor) -> handle
+        char name[24];
+        std::snprintf(name, sizeof name, "thread%u", next_guest_id_);
+        const int id = CreateThread(name, r[1], r[3], r[2], r[0]);
+        r[0] = 0;
+        r[1] = NewHandle(ThreadObject(uint32_t(id)));
+        break;
+    }
+    case 0x09: EndThread(uint32_t(current)); break;
+    case 0x0A: {  // SleepThread(ns)
+        const uint64_t ns = r[0] | uint64_t(r[1]) << 32;
+        uint64_t ticks = ns ? NanosToTicks(ns) : 0;
+        r[0] = 0;
+        if (!ns) {
+            if (OthersRunnable()) ticks = kYieldTicks;
+            else if (NextEvent() <= cycles) ticks = 0;
+            else { t.running_since = cycles; break; }  // nobody else can take the core: a no-op
+        }
+        SleepCurrent(ticks);
+        break;
+    }
+    case 0x0B: case 0x0C: {  // Get/SetThreadPriority
+        const uint32_t h = n == 0x0B ? r[1] : r[0];
+        const int o = Resolve(h);
+        if (o < 0 || objects[o].kind != Kind::Thread) { bad_handle(h); break; }
+        if (n == 0x0B) r[1] = threads[objects[o].thread]->priority;
+        else { threads[objects[o].thread]->priority = std::min(r[1], 0x3Fu); reschedule = true; }
+        r[0] = 0;
+        break;
+    }
+    case 0x13: {  // CreateMutex(locked)
+        const bool locked = r[1] != 0;
+        const uint32_t h = make(Kind::Mutex, "Mutex");
+        if (locked) { Object& o = objects[handles[h]]; o.owner = current; o.locks = 1; }
+        break;
+    }
+    case 0x14: {  // ReleaseMutex
+        const int o = Resolve(r[0]);
+        if (o < 0 || objects[o].kind != Kind::Mutex) { bad_handle(r[0]); break; }
+        Object& m = objects[o];
+        if (m.locks) m.locks--;
+        if (!m.locks) { m.owner = -1; reschedule = true; }
+        r[0] = 0;
+        break;
+    }
+    case 0x15: {  // CreateSemaphore(initial, max)
+        const int32_t initial = int32_t(r[1]), max = int32_t(r[2]);
+        const uint32_t h = make(Kind::Semaphore, "Semaphore");
+        objects[handles[h]].count = initial;
+        objects[handles[h]].max = max;
+        break;
+    }
+    case 0x16: {  // ReleaseSemaphore(handle, count) -> previous count
+        const int o = Resolve(r[1]);
+        if (o < 0 || objects[o].kind != Kind::Semaphore) { bad_handle(r[1]); break; }
+        Object& s = objects[o];
+        const int32_t previous = s.count;
+        s.count = std::min(s.count + int32_t(r[2]), s.max);
+        reschedule = true;
+        r[0] = 0; r[1] = uint32_t(previous);
+        break;
+    }
+    case 0x17: {  // CreateEvent(reset type)
+        const uint32_t type = r[1];
+        const uint32_t h = make(Kind::Event, "Event");
+        objects[handles[h]].reset = type == 1 ? Reset::Sticky : type == 2 ? Reset::Pulse : Reset::OneShot;
+        break;
+    }
+    case 0x18: case 0x19: {  // SignalEvent / ClearEvent
+        const int o = Resolve(r[0]);
+        if (o < 0) { bad_handle(r[0]); break; }
+        if (n == 0x18) SignalEvent(uint32_t(o));
+        else if (objects[o].kind == Kind::Event) objects[o].signaled = false;
+        r[0] = 0;
+        break;
+    }
+    case 0x1F: {  // MapMemoryBlock(handle, address, permission, other permission)
+        const int o = Resolve(r[0]);
+        if (o < 0 || objects[o].kind != Kind::SharedMemory) { bad_handle(r[0]); break; }
+        Object& b = objects[o];
+        uint32_t va = r[1];
+        if (!va && b.address) va = b.address;
+        if (!va) {  // the kernel picks: the first place in the shared region the whole block fits
+            va = kSharedMemoryVaddr;
+            for (bool free = false; !free; va += free ? 0 : kPageSize) {
+                free = true;
+                for (uint32_t off = 0; off < b.size && free; off += kPageSize) free = !mem.IsMapped(va + off);
+            }
+        }
+        mem.Map(va, b.paddr, (b.size + 0xFFF) & ~0xFFFu, true);
+        if (int(o) == gsp_block) gsp_address = va;
+        r[0] = 0;
+        break;
+    }
+    case 0x21: make(Kind::Arbiter, "AddressArbiter"); break;
+    case 0x22: {  // ArbitrateAddress(arbiter, address, type, value, timeout)
+        const int o = Resolve(r[0]);
+        const uint32_t address = r[1], type = r[2];
+        const int32_t value = int32_t(r[3]);
+        const int64_t timeout = int64_t(r[4] | uint64_t(r[5]) << 32);
+        if (type > 4) { r[0] = kInvalidEnum; break; }
+        if (o < 0 || objects[o].kind != Kind::Arbiter) { bad_handle(r[0]); break; }
+        r[0] = 0;
+        auto& waiters = objects[o].waiters;
+        if (type == 0) {  // signal: wake up to `value` threads parked on the address, all when negative
+            int woken = 0;
+            std::vector<uint32_t> wake;
+            for (auto it = waiters.begin(); it != waiters.end();) {
+                if (it->second != address) { ++it; continue; }
+                Thread& p = *threads[it->first];
+                // a thread whose wait timed out, or that ended, left its entry behind; it goes without counting
+                if (p.status != Status::WaitArbiter || !p.on_address || p.wait_address != address ||
+                    std::count(wake.begin(), wake.end(), it->first)) { it = waiters.erase(it); continue; }
+                if (value < 0 || woken < value) { ++woken; wake.push_back(it->first); it = waiters.erase(it); }
+                else ++it;
+            }
+            for (uint32_t w : wake) {
+                EndWait(w);
+                threads[w]->wait_result = 0;
+                threads[w]->status = Status::Ready;
+            }
+            reschedule = true;
+            break;
+        }
+        // the waits compare the word at the address with the value and only wait when it is smaller
+        const int32_t now = int32_t(mem.Read32(address));
+        if (now >= value) break;
+        if (type == 2 || type == 4) mem.Write32(address, uint32_t(now - 1));
+        waiters.push_back({uint32_t(current), address});
+        EndWait(uint32_t(current));
+        t.wait_address = address;
+        t.on_address = true;
+        t.wakeup_at = (type >= 3 && timeout >= 0) ? cycles + NanosToTicks(uint64_t(timeout)) : kNever;
+        t.status = Status::WaitArbiter;
+        t.wait_svc = 0x22;
+        reschedule = true;
+        break;
+    }
+    case 0x23: CloseHandle(r[0]); r[0] = 0; break;
+    case 0x24: case 0x25: {  // WaitSynchronization1(handle, timeout) / N(timeout lo, handles, count, all, timeout hi)
+        std::vector<uint32_t> list;
+        const uint32_t count = n == 0x24 ? 1 : r[2];
+        const bool all = n == 0x25 && r[3];
+        const int64_t timeout = int64_t(n == 0x24 ? r[2] | uint64_t(r[3]) << 32 : r[0] | uint64_t(r[4]) << 32);
+        bool ok = true;
+        for (uint32_t i = 0; i < count && ok; ++i) {
+            const uint32_t h = n == 0x24 ? r[0] : mem.Read32(r[1] + i * 4);
+            const int o = Resolve(h);
+            if (o < 0) ok = false;
+            else list.push_back(uint32_t(o));
+        }
+        if (!ok) { r[0] = kInvalidHandle; break; }
+        int index = -1;
+        if (all) {
+            bool every = true;
+            for (uint32_t o : list) every = every && IsSignaled(o, uint32_t(current));
+            if (every) index = 0;
+        } else {
+            for (size_t k = 0; k < list.size() && index < 0; ++k)
+                if (IsSignaled(list[k], uint32_t(current))) index = int(k);
+        }
+        if (index >= 0) {
+            if (all) for (uint32_t o : list) Acquire(o, uint32_t(current));
+            else Acquire(list[size_t(index)], uint32_t(current));
+            r[0] = 0;
+            if (n == 0x25) r[1] = uint32_t(index);
+            break;
+        }
+        if (timeout == 0) { r[0] = kResultTimeout; break; }
+        BeginWait(std::move(list), all, timeout > 0 ? NanosToTicks(uint64_t(timeout)) : kNever);
+        t.wait_svc = n;
+        break;
+    }
+    case 0x27: {  // DuplicateHandle(handle)
+        const int o = Resolve(r[1]);
+        if (o < 0) { bad_handle(r[1]); break; }
+        r[0] = 0;
+        r[1] = NewHandle(uint32_t(o));
+        break;
+    }
+    case 0x28:  // GetSystemTick; the call itself takes as long as on the console
+        r[0] = uint32_t(cycles);
+        r[1] = uint32_t(cycles >> 32);
+        cycles += kSystemTickCost;
+        break;
+    case 0x2D: {  // ConnectToPort(name)
+        const std::string name = mem.ReadCString(r[1], 12);
+        if (name != "srv:") { Stop("ConnectToPort(\"" + name + "\") is not implemented"); break; }
+        make(Kind::Port, name.c_str());
+        break;
+    }
+    case 0x32: {  // SendSyncRequest(session)
+        const int o = Resolve(r[0]);
+        if (o < 0 || (objects[o].kind != Kind::Session && objects[o].kind != Kind::Port)) { bad_handle(r[0]); break; }
+        r[0] = 0;
+        ++requests;
+        Request(objects[uint32_t(o)]);
+        // on the console the service runs elsewhere while the thread waits for its reply
+        if (stop.empty() && Current() == &t && t.status == Status::Running) SleepCurrent(kRequestTicks);
+        break;
+    }
+    case 0x35: r[0] = 0; r[1] = 0x22; break;  // GetProcessId
+    case 0x37: {  // GetThreadId(handle)
+        const int o = Resolve(r[1]);
+        if (o < 0 || objects[o].kind != Kind::Thread) { bad_handle(r[1]); break; }
+        r[0] = 0;
+        r[1] = threads[objects[o].thread]->guest_id;
+        break;
+    }
+    case 0x38: make(Kind::ResourceLimit, "ResourceLimit"); break;
+    case 0x39: case 0x3A: {  // GetResourceLimitLimitValues / CurrentValues(values, handle, names, count)
+        const bool cur = n == 0x3A;
+        for (uint32_t i = 0; i < r[3]; ++i) {
+            const uint32_t name = mem.Read32(r[2] + i * 4);
+            uint64_t live = 0;
+            for (auto& th : threads) live += th->status != Status::Dead;
+            int64_t v = 0;
+            switch (name) {
+            case 0: v = 0x18; break;
+            case 1: v = cur ? mem.RegionUsed(Region::Application) : mem.RegionSize(Region::Application); break;
+            case 2: v = cur ? int64_t(live) : 128; break;
+            case 3: v = cur ? 0 : 128; break;
+            case 4: v = cur ? 0 : 64; break;
+            case 5: v = cur ? 0 : 32; break;
+            case 6: v = cur ? 0 : 16; break;
+            case 7: v = cur ? 0 : 32; break;
+            case 8: v = cur ? 0 : 8; break;
+            }
+            mem.Write32(r[0] + i * 8, uint32_t(v));
+            mem.Write32(r[0] + i * 8 + 4, uint32_t(uint64_t(v) >> 32));
+        }
+        r[0] = 0;
+        break;
+    }
+    case 0x3C: Stop("the game called svcBreak (" + std::to_string(r[0]) + ")"); break;
+    case 0x3D: {  // OutputDebugString(text, length)
+        std::vector<char> s(std::min(r[1], 0x1000u));
+        mem.Read(r[0], s.data(), uint32_t(s.size()));
+        Trace("[guest] %.*s", int(s.size()), s.data());
+        r[0] = 0;
+        break;
+    }
+    default: {
+        char b[64];
+        std::snprintf(b, sizeof b, "svc 0x%02X is not implemented", n);
+        Stop(b);
+    }
+    }
+}
+
+} // namespace personarm::ctr

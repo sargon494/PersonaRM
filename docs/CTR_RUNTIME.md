@@ -25,6 +25,9 @@ Step 4 of docs/CTR_ROADMAP.md.
   there; the interpreter is still needed for the code 3dsrecomp could not see.
 - To the title screen SMT IV opens **11 services, uses 20 svcs and 47 service commands**: the first milestone of our
   runtime is much smaller than the 30 services of the exheader suggest.
+- **Milestone 1, first part (headless): our runtime runs SMT IV's first 600 frames with the same services, the same
+  service commands and the same svc counts (within 3) as Zakuro**, with no GPU or audio yet (below). It needs a
+  library prepared with the places Zakuro interpreted until the interpreter (milestone 2) exists.
 
 ## What was measured
 
@@ -265,6 +268,62 @@ have; the release workflow installs `libclang-dev`.
 Not done in milestone 0: the reference svc/IPC traces of the migration plan (below) were not saved again; they come
 with milestone 1, where they are compared.
 
+## Milestone 1, first part: the headless runtime
+
+What exists, in `src/ctr/runtime/` (in `personarm_ctr_lib`, about 2,000 lines; behaviour follows Zakuro, MIT, so the
+traces compare line for line):
+
+| File | What |
+|---|---|
+| `abi.h` | `recomp.h`'s Context, Host and Entry as C++ sees them (recomp.h itself is C for TinyCC), offsets checked at build time |
+| `memory.*` | FCRAM (128 MiB; application, system and base regions, pages taken from the bottom or the top), VRAM, DSP RAM, AXI WRAM with the config and shared pages; the two page tables of the Context and a table of physical pages |
+| `loader.cpp` | opens the prepared library (`LoadLibrary`/`dlopen`, refuses an ABI other than 4), maps .text/.rodata/.data/BSS from the exheader and the decompressed `.code`, the stack, the config and shared pages, and makes the main thread at the entry |
+| `kernel.cpp` | objects and handles, threads (one Context each, switched on svcs by priority, with Zakuro's starvation relief and costs), waits with timeouts, the run loop (frames, audio frames, preemption) and the svcs below |
+| `services.cpp` | `srv:` and the IPC command buffer, then the title-screen services below; the RomFS builder for the system's bad word list |
+| `runtime.h` | the Runtime, its threads and objects, and the service state |
+
+**svcs (30):** ControlMemory 0x01, CreateThread 0x08, ExitThread 0x09, SleepThread 0x0A, Get/SetThreadPriority
+0x0B/0x0C, CreateMutex 0x13, ReleaseMutex 0x14, CreateSemaphore 0x15, ReleaseSemaphore 0x16, CreateEvent 0x17,
+SignalEvent 0x18, ClearEvent 0x19, MapMemoryBlock 0x1F, CreateAddressArbiter 0x21, ArbitrateAddress 0x22, CloseHandle
+0x23, WaitSynchronization1/N 0x24/0x25, DuplicateHandle 0x27, GetSystemTick 0x28, ConnectToPort 0x2D (`srv:` only),
+SendSyncRequest 0x32, GetProcessId 0x35, GetThreadId 0x37, GetResourceLimit 0x38, its limit and current values
+0x39/0x3A, Break 0x3C, OutputDebugString 0x3D. Timers are not there yet (SMT IV does not use them to the title).
+
+**Services:** `srv:`; `APT:U` (lock, Initialize with the Wakeup parameter, Receive/GlanceParameter, AppletUtility...);
+`fs:USER` (the RomFS read from the image through `cartridge`, the system's bad word list built in memory, the play
+coins' extra data in memory, save data answered "not formatted") and its file sessions; `gsp::Gpu` (the command queue
+in shared memory taken and answered with the interrupts a GPU would raise, the frame interrupts, nothing drawn);
+`hid:USER` (shared memory and events, nothing pressed); `dsp::DSP` (the pipes and the semaphore, silent); `cfg:u`,
+`ptm:u`, `ndm:u`, `ac:u`, `nim:aoc`; `am:app` has no command yet. Anything else stops the run with a message naming
+it: an svc, a service, a command, a GX command, an unmapped access, or code the library does not have.
+
+**How to run it** (headless, nothing on screen or speakers):
+
+```
+personarm_ctr prepare <image> --out <dir>
+personarm_ctr run <image> --native <dir>/smt4.dll --frames 600 --trace ours.log
+scripts/ctr-trace-summary.sh ours.log                    # the same summary as Zakuro's trace
+scripts/ctr-trace-diff.sh zakuro-trace.log ours.log      # each thread's first call that differs
+```
+
+**How far it gets.** With the library `prepare` makes today the run stops after 6 svcs: the game's start-up calls a
+constructor through a function pointer (`blx r0` to 0x003F19B0) that 3dsrecomp's analysis did not find, and Zakuro
+interprets (0.30% of the first 600 frames). Without an interpreter we stop there. 3dsrecomp takes such places as
+"hints" (`%APPDATA%\3dsrecomp\<title id>.hints`, `$XDG_DATA_HOME/3dsrecomp` on Linux, an address a line); the 520
+places Zakuro interpreted in the measurement runs give 63 new functions, and with that library (prepared with
+`APPDATA` pointing at a folder holding them; nothing of it in the repository, `.hints` files never ship) **all 600
+frames run in under a second**: the same 11 services opened the same number of times (APT:U 206), the same 47 service commands
+with the same counts, the same svcs, each count within 3 of Zakuro's (ArbitrateAddress 6,726 against 6,723,
+SleepThread 1,200 against 1,198...). Per thread, the order matches Zakuro's for the first 1,360 calls of the main
+thread and 1,848 of thread3; the first difference is timing, not a wrong answer: the sound thread (thread6) at its
+345th call goes to its next audio frame one wait earlier, because our silent DSP does not write the frame counters and
+voice statuses Zakuro's does (the audio part of milestone 1). The other threads' first differences are of the same
+kind, a lock wait more or less in a loop that then goes on the same.
+
+Shortcuts, each marked `shortcut:` in the code: no interpreter (milestone 2), so `recomp_origins` is not checked and a
+block left without budget runs anyway (a block's overshoot); the play coins and save data are not kept between runs
+(milestone 5); no input; thread slots are not reused.
+
 ## Runtime layout (`src/ctr/`)
 
 Reuses the PS1 host layer: `src/host` (SDL window, settings, the main loop), `src/rendering` (the SDL_gpu device,
@@ -305,11 +364,12 @@ Internal resolution, widescreen shape). Shaders generated per game state, at run
 ## Migration: the game keeps working at every step
 
 The launcher keeps running SMT IV on Zakuro until milestone 5. Our runtime is a developer run (`personarm_ctr run
-<image> --headless N --mute`) until then, and Zakuro stays the reference: the same image, the same DLL, the same inputs.
+<image> --native <library> --frames N`) until then, and Zakuro stays the reference: the same image, the same DLL, the same inputs.
 
 - **Traces.** Zakuro logs every svc (`RUST_LOG=zakuro_core=trace`: `svc 0xNN r0..r3 @pc`) and every service command
-  (`IPC <service> cmd 0xNNNN`). Ours writes the same lines with `--trace-svc`; `scripts/ctr-trace-summary.sh` sums
-  each, and a diff of the two runs, per thread and in order, finds the first call we answer differently. The same
+  (`IPC <service> cmd 0xNNNN`). Ours writes the same lines with `--trace <file>`; `scripts/ctr-trace-summary.sh` sums
+  each, and `scripts/ctr-trace-diff.sh` compares the two runs per thread and in order and names the first call that
+  differs. The same
   idea as Persona 2's docs/TRACE_FORMAT.md.
 - **Frames.** Both write both screens to PNG at given frames; the counts of draws, transfers and fills Zakuro prints
   after `--headless` are a first check.
@@ -318,9 +378,9 @@ The launcher keeps running SMT IV on Zakuro until milestone 5. Our runtime is a 
 | # | Milestone | Done when | Rough size |
 |---|---|---|---|
 | 0 | **First PLAY without Rust, git or gcc**, still on Zakuro: prepare runs the prebuilt 3dsrecomp, compiles with libtcc into a DLL, and the release ships a prebuilt Zakuro program that loads it (`--recompiled`). Save the reference traces. | the launcher's first PLAY takes under a minute on the owner's PC; the release has no Rust project. **Done** (14-15.5 s, above; traces left to milestone 1) | `prepare.cpp`, release workflow; days |
-| 1 | **Title screen on our runtime:** `code`, `memory`, `loader`, the kernel for the 20 svcs, `srv:` + IPC, the 11 services (`dsp::DSP` silent, the small ones answering what Zakuro answers), `gsp::Gpu` and the PICA200 path the title screen draws with, presented through `src/rendering` | the title screen on screen; svc/IPC traces match Zakuro's for 600 frames | 8-12k lines C++, the largest milestone |
+| 1 | **Title screen on our runtime:** `code`, `memory`, `loader`, the kernel for the 20 svcs, `srv:` + IPC, the 11 services (`dsp::DSP` silent, the small ones answering what Zakuro answers), `gsp::Gpu` and the PICA200 path the title screen draws with, presented through `src/rendering` | the title screen on screen; svc/IPC traces match Zakuro's for 600 frames. **First part done** (headless, above): the same services, commands and svc counts for 600 frames; the GPU and audio parts are next | 8-12k lines C++, the largest milestone |
 | 2 | ARM interpreter (fallback, stale functions, `--interpreter`), checked instruction by instruction against the generated code, as 3dsrecomp's `verify` does against Zakuro's | the title screen in both modes, same frames | 4-5k lines |
-| 3 | GPU for play: all TEV modes, fog, fragment lighting, texture formats (ETC1, A4, L4...), depth/stencil, the screen layouts, internal resolution, widescreen | new game to the first battle, frames close to Zakuro's | 8-12k lines |
+| 3 | GPU for play: all TEV modes, fog, fragment lighting, texture formats (ETC1, A4, L4...), depth/stencil, the screen layouts, internal resolution, widescreen. Texture replacement reads the Citra/Azahar custom texture pack format (PNG files named by the texture hash, `pack.json`), so the community HD packs for SMT IV work when the player installs one; we never ship or download packs | new game to the first battle, frames close to Zakuro's | 8-12k lines |
 | 4 | Audio: DSP voices, ADPCM, mixer, AAC if used, on `src/audio` | music and effects match | 2-3k lines |
 | 5 | Saves (save data and extdata; a save made on Zakuro loads), settings and enhancements (the same overrides and patches), report a problem; the launcher switches to our runtime | every SMT IV setting works; a Zakuro save continues | ~2k lines |
 | 6 | Remove Zakuro from the release and prepare; Linux checked in WSL | `check-release-files` lists no Zakuro or Rust game crate | small |

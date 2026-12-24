@@ -244,6 +244,15 @@ library the second loads (`--recompiled`), and the launcher has nothing to insta
 PC (was about 13 minutes), later PLAYs 0.1 s, 151 MB on disk (was 1.8 GB), the same frames. Steps 1 and 2 above
 describe the pipeline before it.
 
+**Milestone 1 has its first part** (docs/CTR_RUNTIME.md, "Milestone 1, first part"): `src/ctr/runtime` loads the
+prepared library and runs SMT IV headless (`personarm_ctr run`) through the kernel and the title-screen services, 600
+frames with the same service calls as Zakuro, given a library prepared with the places Zakuro interpreted. Next: the
+GPU and audio parts of milestone 1, then the interpreter (milestone 2).
+
+For milestone 3 (GPU for play): texture replacement reads the Citra/Azahar custom texture pack format (PNG files named
+by the texture hash, `pack.json`), so the community HD packs for SMT IV work when the player installs one; we never
+ship or download packs.
+
 Done when: SMT IV USA plays from the launcher on our runtime, with a first PLAY under a minute and no Rust project in
 the release.
 
