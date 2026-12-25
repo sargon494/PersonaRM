@@ -100,7 +100,7 @@ bool Runtime::Load(Cartridge* cart, std::string* err) {
     shared[0x66] = 3;           // full wifi signal
     shared[0x67] = 2;           // connected
     shared[0x85] = 1 | 5 << 2;  // on the adapter, battery full
-    boot_ms_ = LocalClockMs();
+    boot_ms_ = clock_ms ? clock_ms : LocalClockMs();
     mem.Map(kConfigVaddr, kAxiPaddr, kPageSize, false);
     mem.Map(kSharedPageVaddr, kAxiPaddr + 0x1000, kPageSize, false);
     mem.Map(kVramVaddr, kVramPaddr, kVramSize, true);

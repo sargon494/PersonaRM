@@ -1,5 +1,5 @@
 // Tests for src/ctr/gpu: texel and pixel formats, the command-list decoder, the vertex shader interpreter, and one
-// draw and one display transfer end to end, on a few KiB of fake guest memory. No game data.
+// draw (and a textured one on several threads) and one display transfer end to end, on a few KiB of fake guest memory. No game data.
 #undef NDEBUG
 #include <cstdio>
 #include <cstdlib>
@@ -263,12 +263,76 @@ static void TestDraw() {
     CHECK(g_mem[0x3000] == 0x11 && g_mem[0x3003] == 0x11 && g_mem[0x3008] == 0x33 && g_mem[0x3009] == 0);
 }
 
+// A textured quad big enough to be drawn on several threads: every pixel once, the texture mirrored across, and the
+// texture's new bytes seen by the next draw (the decoded copy is compared again).
+static void TestTexturedDraw() {
+    std::fill(g_mem.begin(), g_mem.end(), 0);
+    Pica p(HostOf);
+    p.vs.swizzle[0] = kDesc;
+    p.vs.code[0] = Op(0x13, 0x00, 0x00);  // mov o0, v0
+    p.vs.code[1] = Op(0x13, 0x01, 0x01);  // mov o1, v1
+    p.vs.code[2] = Flow(0x22, 0, 0, 0);
+    Write(p, 0x2BB, 0x10);
+    Write(p, 0x242, 1);
+    Write(p, 0x2BD, 3);
+    Write(p, 0x04F, 2);
+    Write(p, 0x050, 0x03020100);          // o0: position
+    Write(p, 0x051, 0x1F1F0D0C);          // o1: texture coordinates 0
+    Write(p, 0x041, ToF24(64));           // viewport 128x64
+    Write(p, 0x043, ToF24(32));
+    Write(p, 0x11E, 128 | 63 << 12 | 1 << 24);
+    Write(p, 0x117, 0);                   // RGBA8, 32 KiB at 0x4000
+    Write(p, 0x11D, (kBase + 0x4000) >> 3);
+    Write(p, 0x113, 0xF);
+    Write(p, 0x107, 0xF00);
+    for (uint32_t st : {0xC0u, 0xC8u, 0xD0u, 0xD8u, 0xF0u, 0xF8u}) Write(p, st, 0x000F000F);
+    Write(p, 0xC0, 0x00030003);           // stage 0: texture 0, replaced
+    Write(p, 0x080, 1);                   // texture unit 0: 8x8 RGBA8 at 0xC000, nearest, mirrored across
+    Write(p, 0x082, 8 << 16 | 8);
+    Write(p, 0x083, 3 << 12);
+    Write(p, 0x085, (kBase + 0xC000) >> 3);
+    Write(p, 0x08E, 0);
+    auto texture = [&](uint32_t (*rgba)(uint32_t x)) {
+        for (uint32_t y = 0; y < 8; ++y)
+            for (uint32_t x = 0; x < 8; ++x) EncodeColor(Color::RGBA8, rgba(x), &g_mem[0xC000 + TiledOffset(x, y, 8, 4)]);
+    };
+    auto quad = [&] {
+        Write(p, 0x25E, 1 << 8);
+        Write(p, 0x232, 0xF);
+        static const float kCorners[4][3] = {{-1, -1, 0}, {1, -1, 2}, {-1, 1, 0}, {1, 1, 2}};  // x, y, s
+        for (const auto& v : kCorners) {
+            const float pos[4] = {v[0], v[1], 0, 1}, uv[4] = {v[2], 0.5f, 0, 1};
+            for (const float* a : {pos, uv}) {
+                const uint32_t X = ToF24(a[0]), Y = ToF24(a[1]), Z = ToF24(a[2]), W = ToF24(a[3]);
+                Write(p, 0x233, W << 8 | Z >> 16);
+                Write(p, 0x234, (Z & 0xFFFF) << 16 | Y >> 8);
+                Write(p, 0x235, (Y & 0xFF) << 24 | X);
+            }
+        }
+    };
+    auto pixel = [&](uint32_t x, uint32_t y) { return DecodeColor(Color::RGBA8, &g_mem[0x4000 + TiledOffset(x, y, 128, 4)]); };
+    texture([](uint32_t x) { return 0xFF000000 | x * 16; });  // red rising across
+    quad();
+    CHECK(p.stats.triangles == 2 && p.stats.pixels == 128 * 64);
+    bool ok = true;
+    for (uint32_t y = 0; y < 64; ++y)
+        for (uint32_t x = 0; x < 128; ++x) {
+            const uint32_t m = x / 8, texel = m < 8 ? m : 15 - m;  // s 0..2 is 16 texels, the second 8 mirrored
+            ok = ok && pixel(x, y) == (0xFF000000 | texel * 16);
+        }
+    CHECK(ok);
+    texture([](uint32_t) { return 0xFFFF0000u; });  // blue
+    quad();
+    CHECK(pixel(0, 0) == 0xFFFF0000 && pixel(127, 63) == 0xFFFF0000 && pixel(64, 31) == 0xFFFF0000);
+}
+
 int main() {
     TestFormats();
     TestEtc1();
     TestCommandList();
     TestShader();
     TestDraw();
+    TestTexturedDraw();
     std::printf("unit_test_ctr_gpu: %d checks passed\n", g_checks);
     return 0;
 }

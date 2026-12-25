@@ -5,6 +5,7 @@
 // svc numbers and arguments: 3dbrew.org, "SVC".
 
 #include <algorithm>
+#include <chrono>
 #include <cstdarg>
 #include <cstring>
 
@@ -400,7 +401,9 @@ void Runtime::Step(uint64_t deadline) {
     }
     Thread& t = *Current();
     if (t.ctx.r[15] == kThreadExit) { EndThread(uint32_t(current)); return; }
+    const auto t0 = std::chrono::steady_clock::now();
     RunCode(deadline);
+    cpu_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
     if (!stop.empty()) return;
     if (t.ctx.exit == EXIT_SVC) Svc(t.ctx.svc);
     if (cycles >= next_preempt_) { next_preempt_ = cycles + kPreemptInterval; reschedule = true; }

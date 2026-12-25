@@ -372,8 +372,12 @@ input script pressing A at frames 650, 900, 1200 and 1500 (`run --frames 2400 --
 
 - the game formats its save data, plays its opening, shows the title menu (New Game, Load Game, Audio Settings,
   Add-On Content) and opens the Load screen, which says No Data;
-- 2,400 frames take 107 s on the owner's PC (about 22 frames a second), almost all of it in the software rasterizer
-  (786 million pixels); 785,762 instructions interpreted;
+- 2,400 frames took 107-116 s on the owner's PC (about 21 frames a second), almost all of it in the software
+  rasterizer (786 million pixels); after the speed work in docs/CTR_GPU.md ("Speed") they take 21-22 s, about
+  110 frames a second; 785,898 instructions interpreted;
+- runs were not frame-for-frame repeatable: the console's clock starts at the host's local time and the game reads
+  it, so the same scene came a few frames apart between runs. `--fixed-clock` starts it at 2026-01-01 instead, and
+  two runs then dump the same frames byte for byte;
 - both screens draw correctly, the opening's notice and the title logo included (the scrambled ETC1 textures were a
   tile size bug, docs/CTR_GPU.md).
 

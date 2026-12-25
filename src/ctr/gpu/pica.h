@@ -11,6 +11,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -27,12 +29,49 @@ enum class Color { RGBA8, RGB8, RGB5A1, RGB565, RGBA4 };
 Color ScreenFormat(uint32_t raw);
 Color BufferFormat(uint32_t raw);
 int BytesPerPixel(Color c);
+// small helpers of the formats below, inline as the rasterizer calls them for every pixel
+namespace format {
+inline uint32_t E4(uint32_t v) { return v * 17; }
+inline uint32_t E5(uint32_t v) { return (v << 3) | (v >> 2); }
+inline uint32_t E6(uint32_t v) { return (v << 2) | (v >> 4); }
+inline uint32_t Rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a) { return r | g << 8 | b << 16 | a << 24; }
+inline uint16_t U16(const uint8_t* p) { return uint16_t(p[0] | p[1] << 8); }
+/// Interleaves the low three bits of x and y: the texel's place in its 8x8 tile.
+inline uint32_t Morton(uint32_t x, uint32_t y) {
+    return (x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2 | (x & 4) << 2 | (y & 4) << 3;
+}
+} // namespace format
+
 /// One pixel as 0xAABBGGRR and back.
-uint32_t DecodeColor(Color c, const uint8_t* p);
-void EncodeColor(Color c, uint32_t rgba, uint8_t* p);
+inline uint32_t DecodeColor(Color c, const uint8_t* p) {
+    using namespace format;
+    switch (c) {
+    case Color::RGBA8: return Rgba(p[3], p[2], p[1], p[0]);
+    case Color::RGB8: return Rgba(p[2], p[1], p[0], 255);
+    case Color::RGB565: { const uint32_t v = U16(p); return Rgba(E5(v >> 11), E6(v >> 5 & 0x3F), E5(v & 0x1F), 255); }
+    case Color::RGB5A1: { const uint32_t v = U16(p); return Rgba(E5(v >> 11), E5(v >> 6 & 0x1F), E5(v >> 1 & 0x1F), v & 1 ? 255 : 0); }
+    case Color::RGBA4: { const uint32_t v = U16(p); return Rgba(E4(v >> 12), E4(v >> 8 & 0xF), E4(v >> 4 & 0xF), E4(v & 0xF)); }
+    }
+    return 0;
+}
+inline void EncodeColor(Color c, uint32_t rgba, uint8_t* p) {
+    const uint32_t r = rgba & 0xFF, g = rgba >> 8 & 0xFF, b = rgba >> 16 & 0xFF, a = rgba >> 24;
+    uint32_t v = 0;
+    switch (c) {
+    case Color::RGBA8: p[0] = uint8_t(a); p[1] = uint8_t(b); p[2] = uint8_t(g); p[3] = uint8_t(r); return;
+    case Color::RGB8: p[0] = uint8_t(b); p[1] = uint8_t(g); p[2] = uint8_t(r); return;
+    case Color::RGB565: v = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3; break;
+    case Color::RGB5A1: v = (r >> 3) << 11 | (g >> 3) << 6 | (b >> 3) << 1 | a >> 7; break;
+    case Color::RGBA4: v = (r >> 4) << 12 | (g >> 4) << 8 | (b >> 4) << 4 | a >> 4; break;
+    }
+    p[0] = uint8_t(v);
+    p[1] = uint8_t(v >> 8);
+}
 
 /// Byte offset of pixel (x, y) in a buffer tiled in 8x8 Morton-ordered tiles, `width` pixels wide.
-uint32_t TiledOffset(uint32_t x, uint32_t y, uint32_t width, uint32_t bytes_per_pixel);
+inline uint32_t TiledOffset(uint32_t x, uint32_t y, uint32_t width, uint32_t bytes_per_pixel) {
+    return ((y >> 3) * (width >> 3) * 64 + (x >> 3) * 64 + format::Morton(x, y)) * bytes_per_pixel;
+}
 
 /// Texture formats (GPUREG_TEXUNITi_TYPE).
 enum TexFormat : uint32_t { RGBA8, RGB8, RGB5A1, RGB565, RGBA4, IA8, HILO8, I8, A8, IA4, I4, A4, ETC1, ETC1A4 };
@@ -68,13 +107,14 @@ struct Stats {
 
 class Pica {
 public:
-    explicit Pica(Host host) : host_(std::move(host)) { Reset(); }
+    explicit Pica(Host host);
+    ~Pica();
     void Reset();
 
     /// Runs a command list (GX ProcessCommandList), following its jumps to other buffers.
     void RunList(uint32_t paddr, uint32_t size);
     /// Writes one internal register as a command list would, `mask` picking its bytes.
-    void WriteRegister(uint32_t id, uint32_t value, uint32_t mask = 0xF);
+    void WriteRegister(uint32_t id, uint32_t value, uint32_t mask = 0xF) { ++generation_; Write(id, value, mask); }
 
     // the engines GSP drives (GX MemoryFill, DisplayTransfer, TextureCopy)
     void MemoryFill(uint32_t start, uint32_t end, uint32_t value, uint32_t control);
@@ -90,15 +130,24 @@ public:
 private:
     struct Vertex { float pos[4], color[4], uv[3][2], uv0w; };
     void Draw(bool indexed);
-    void LoadVertex(uint32_t index, float in[16][4]);
-    void Shade(const float attrs[16][4], Vertex* v);
+    void LoadVertex(uint32_t index, float in[16][4]) const;
+    bool Shade(const float attrs[16][4], Vertex* v) const;  // false when the shader ran too long
     void Assemble(const Vertex& v);
     void Triangle(const Vertex& a, const Vertex& b, const Vertex& c);
     void Rasterize(const Vertex* v);
-    struct Texture { const uint8_t* data = nullptr; int w = 0, h = 0; uint32_t format = 0, params = 0, border = 0; };
+    struct Texture { const uint32_t* texels = nullptr; int w = 0, h = 0; uint32_t params = 0, border = 0; };
     Texture Bind(int unit);  // a texture unit's texture, read once per triangle
     static uint32_t Sample(const Texture& t, float s, float v);
     void FixedAttribute(uint32_t word);
+    void Write(uint32_t id, uint32_t value, uint32_t mask);
+
+    /// Textures decoded once, kept while their bytes stay the same: compared again in each command list (the CPU
+    /// and the other engines write memory only between lists) and after a draw wrote over them.
+    struct Decoded { std::vector<uint8_t> raw; std::vector<uint32_t> texels; uint32_t paddr = 0; uint64_t checked = 0; };
+    std::unordered_map<uint64_t, Decoded> decoded_;
+    uint64_t generation_ = 1;
+    struct Pool;
+    std::unique_ptr<Pool> pool_;  // made at the first big triangle
 
     Host host_;
     float fixed_[16][4] = {};

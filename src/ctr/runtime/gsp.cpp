@@ -3,6 +3,7 @@
 // ("GSP Services"); what each answers follows Zakuro's (crates/zakuro-core/src/services/gsp.rs; Copyright (c)
 // fearkov, MIT, see THIRD_PARTY_NOTICES.md). docs/CTR_GPU.md has the design.
 
+#include <chrono>
 #include <cstring>
 
 #include "ctr/runtime/runtime.h"
@@ -122,6 +123,7 @@ bool Runtime::GspOutdrawn() {
 
 void Runtime::GspRunQueue() {
     if (!gsp_address) return;
+    const auto t0 = std::chrono::steady_clock::now();
     const uint32_t ring = gsp_address + 0x800;
     for (uint32_t control; ((control = mem.Read32(ring)) >> 8 & 0xFF) && stop.empty();) {
         const uint32_t index = control & 0xFF, count = control >> 8 & 0xFF, entry = ring + 0x20 + index % 15 * 0x20;
@@ -158,6 +160,7 @@ void Runtime::GspRunQueue() {
             Stop(b);
         }
     }
+    gpu_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
 }
 
 void Runtime::GspRefresh() {
