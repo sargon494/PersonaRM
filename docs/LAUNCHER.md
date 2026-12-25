@@ -91,6 +91,14 @@ keeps its `zakuro/settings.toml` there whatever `--data` says. Saves, cheats and
 writes the options above into those files just before it starts the game (`ctr_apply`); if that fails it says so in
 `logs/personarm_sdl.log` and starts the game anyway.
 
+**Engine** (game page, `ctr.engine` in `launcher.json`): **Classic** (default, the program above) or **Native (new)**,
+our own runtime (docs/CTR_RUNTIME.md, docs/CTR_IO.md). Native runs the same preparation, then the watcher starts
+`personarm_ctr run <image> --native <native/smt4.dll> --data <data>/ctr/<title>/data --window [--mute] [--scale n]
+[the entry's args]` (`ctr_native_args`). The same `--data`, so saves (`data/user`) carry over between the engines.
+Only Window scale and Mute apply there for now; Screens, Internal resolution and the enhancements are Classic only,
+and Esc closes the window. A runtime error (cannot load the library, an image it cannot open, a stop in the game)
+goes to `logs/personarm_sdl.log` and is shown when the launcher reopens, as for Classic.
+
 ## Playtime
 
 The windowless watcher (`PersonaRM --run`) that waits for the game records every session in `playtime.json`

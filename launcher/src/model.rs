@@ -117,6 +117,8 @@ pub struct LauncherConfig {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct CtrOptions {
+    /// "classic" (the shipped game program) or "native" (our own runtime, `personarm_ctr run`). Saves are shared.
+    pub engine: String,
     /// "auto" (top screen only with widescreen, else top over bottom), or the runtime's value: "stacked",
     /// "side_by_side", "large_top", "top_only".
     pub layout: String,
@@ -133,7 +135,7 @@ pub struct CtrOptions {
 
 impl Default for CtrOptions {
     fn default() -> Self {
-        Self { layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false }
+        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false }
     }
 }
 
@@ -660,6 +662,19 @@ pub fn ctr_game_args(image: &str, library: &str, data: &std::path::Path, mute: b
     a
 }
 
+/// Our own runtime's arguments (docs/CTR_IO.md): the same image, library and `--data` as `ctr_game_args`, so saves
+/// carry over between the engines.
+pub fn ctr_native_args(image: &str, library: &str, data: &std::path::Path, mute: bool, scale: u32) -> Vec<String> {
+    let mut a = vec!["run".into(), image.to_string(), "--native".into(), library.into(), "--data".into(), data.to_string_lossy().into_owned(), "--window".into()];
+    if mute {
+        a.push("--mute".into());
+    }
+    if scale > 0 {
+        a.extend(["--scale".into(), scale.to_string()]);
+    }
+    a
+}
+
 /// The runtime's settings.toml keys the launcher manages, as TOML values.
 pub fn ctr_settings(o: &CtrOptions) -> Vec<(&'static str, String)> {
     let layout = match o.layout.as_str() {
@@ -1169,6 +1184,19 @@ mod tests {
         assert_eq!(a, ["g.3ds", "--recompiled", "L.dll", "--data", "D", "--mute", "--scale", "3"]);
         assert_eq!(ctr_game_args("g.3ds", "L.dll", std::path::Path::new("D"), false, 0), ["g.3ds", "--recompiled", "L.dll", "--data", "D"]);
         assert_eq!(prepare_args("g.3ds", std::path::Path::new("O")), ["prepare", "g.3ds", "--out", "O", "--low-priority"]);
+        let n = ctr_native_args("g.3ds", "L.dll", std::path::Path::new("D"), true, 3);
+        assert_eq!(n, ["run", "g.3ds", "--native", "L.dll", "--data", "D", "--window", "--mute", "--scale", "3"]);
+        assert_eq!(ctr_native_args("g.3ds", "L.dll", std::path::Path::new("D"), false, 0), ["run", "g.3ds", "--native", "L.dll", "--data", "D", "--window"]);
+    }
+
+    #[test]
+    fn ctr_engine_defaults_classic_and_roundtrips() {
+        let old: LauncherConfig = serde_json::from_str(r#"{"ctr":{"layout":"stacked"}}"#).unwrap();
+        assert_eq!((old.ctr.engine.as_str(), old.ctr.layout.as_str()), ("classic", "stacked"));
+        let mut c = LauncherConfig::default();
+        c.ctr.engine = "native".into();
+        let back: LauncherConfig = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.ctr, c.ctr);
     }
 
     #[test]

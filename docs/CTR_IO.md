@@ -9,8 +9,11 @@ sources in `tools/personarm_ctr/` (`main.cpp`, `sdl_input.cpp`). Behaviour follo
 
 ```
 personarm_ctr run <image> --native <library> --mute [--frames N] [--trace <file>]
-                  [--input-script <file>] [--save-dir <dir> | --data <dir>]
+                  [--input-script <file>] [--save-dir <dir> | --data <dir>] [--window [--scale N]]
 ```
+
+- **Window**: `--window` shows both screens until it is closed (Esc); `--scale N` (1-8, default 2) sizes it at
+  N times 400x480. The launcher's Native engine passes both (docs/LAUNCHER.md).
 
 - **Saves** go to `--save-dir`, else `<--data>/user`, else `./user`. The launcher passes Zakuro
   `--data <data>/ctr/<title>/data`, and Zakuro keeps saves in `<that>/user`: the same folder, so when the launcher

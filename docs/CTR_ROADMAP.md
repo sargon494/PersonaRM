@@ -254,6 +254,9 @@ in 0.6 s with the same service calls as Zakuro (614,669 instructions interpreted
 milestone 1.
 
 **Milestone 5 has its first part** (docs/CTR_IO.md): input (script, keyboard, gamepads) and save data on disk, in Zakuro's layout.
+The launcher's switch-over has started: SMT IV's page has **Engine: Classic / Native (new)** (default Classic), and
+Native runs `personarm_ctr run ... --window` with the same preparation and save folder (docs/LAUNCHER.md). Left for
+the switch: screens, resolution and enhancements on Native, then Native as the default.
 
 Audio: the DSP at a high level (voices, mixes, output to SDL), docs/CTR_AUDIO.md.
 

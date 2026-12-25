@@ -241,6 +241,7 @@ static std::vector<uint32_t> Screens(Runtime& rt) {
 static int Run(int argc, char** argv) {
     std::string native, trace, script_path, save_dir, data, wav, texture_dir;
     long frames = -1;  // headless 600, a window until it is closed
+    int scale = 2;     // window size, times the screens' 400x480
     bool window = false, mute = false, fixed_clock = false;
     std::vector<std::pair<long, std::string>> dumps;  // (frame, png)
     std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
@@ -263,6 +264,7 @@ static int Run(int argc, char** argv) {
             i += 2;
         }
         else if (!std::strcmp(argv[i], "--window")) window = true;
+        else if (!std::strcmp(argv[i], "--scale") && i + 1 < argc) scale = std::clamp(std::atoi(argv[++i]), 1, 8);
         else if (!std::strcmp(argv[i], "--dump-textures") && i + 1 < argc) texture_dir = argv[++i];
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
@@ -280,6 +282,7 @@ static int Run(int argc, char** argv) {
     if (frames < 0 && !window) frames = 600;
     for (auto& d : dumps) if (frames >= 0) frames = std::max(frames, d.first);
 #ifndef PRM_CTR_WINDOW
+    (void)scale;
     if (window) { std::cerr << "--window needs a build with PRM_WITH_SDL3=ON\n"; return 2; }
 #else
     SDL_Window* win = nullptr;
@@ -287,7 +290,7 @@ static int Run(int argc, char** argv) {
     SDL_Texture* tex = nullptr;
     Uint64 due_ns = 0;  // when the next frame is shown
     if (window) {
-        if (!SDL_Init(SDL_INIT_VIDEO) || !SDL_CreateWindowAndRenderer("PersonaRM", 800, 960, SDL_WINDOW_RESIZABLE, &win, &ren)) {
+        if (!SDL_Init(SDL_INIT_VIDEO) || !SDL_CreateWindowAndRenderer("PersonaRM", 400 * scale, 480 * scale, SDL_WINDOW_RESIZABLE, &win, &ren)) {
             std::cerr << "cannot open a window: " << SDL_GetError() << "\n";
             return 1;
         }
