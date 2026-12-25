@@ -56,3 +56,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+### 3DS texture packs (`src/ctr/gpu/texture_pack.cpp`)
+
+- **Azahar** (github.com/azahar-emu/azahar), Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project,
+  GPLv3 or any later version (as PersonaRM): the pack layout, file names, `pack.json` options and both texture hashes
+  follow its custom texture manager (`src/video_core/custom_textures`, `src/video_core/rasterizer_cache`), so packs
+  made for it load unchanged.
+- **CityHash** (github.com/google/cityhash), Copyright (c) 2011 Google, Inc., by Geoff Pike and Jyrki Alakuijala,
+  MIT License (the text above, with Google's copyright line): `CityHash64`, the hash packs name textures by, adapted
+  from the copy in Azahar's `src/common/cityhash.cpp`.

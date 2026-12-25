@@ -261,7 +261,8 @@ Audio: the DSP at a high level (voices, mixes, output to SDL), docs/CTR_AUDIO.md
 
 For milestone 3 (GPU for play): texture replacement reads the Citra/Azahar custom texture pack format (PNG files named
 by the texture hash, `pack.json`), so the community HD packs for SMT IV work when the player installs one; we never
-ship or download packs.
+ship or download packs. Written: `personarm_ctr run --textures <dir>` (default `<data>/load/textures`) and
+`--dump-textures <dir>`, both hashes, docs/CTR_GPU.md "Texture packs".
 
 Done when: SMT IV USA plays from the launcher on our runtime, with a first PLAY under a minute and no Rust project in
 the release.
