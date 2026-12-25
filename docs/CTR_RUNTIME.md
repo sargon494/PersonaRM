@@ -374,8 +374,8 @@ input script pressing A at frames 650, 900, 1200 and 1500 (`run --frames 2400 --
   Add-On Content) and opens the Load screen, which says No Data;
 - 2,400 frames take 107 s on the owner's PC (about 22 frames a second), almost all of it in the software rasterizer
   (786 million pixels); 785,762 instructions interpreted;
-- the bottom screen draws correctly; the top screen's title logo and the opening have scrambled textures, still to be
-  found (docs/CTR_GPU.md).
+- both screens draw correctly, the opening's notice and the title logo included (the scrambled ETC1 textures were a
+  tile size bug, docs/CTR_GPU.md).
 
 ## Runtime layout (`src/ctr/`)
 

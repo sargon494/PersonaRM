@@ -109,7 +109,8 @@ int TexelBits(uint32_t format) {
 uint32_t DecodeTexel(uint32_t format, const uint8_t* data, uint32_t width, uint32_t x, uint32_t y) {
     if (format == ETC1 || format == ETC1A4) {
         const bool alpha = format == ETC1A4;
-        const uint8_t* block = data + ((y >> 3) * (width >> 3) + (x >> 3)) * (alpha ? 128 : 64)
+        // an 8x8 tile is four 4x4 blocks of 8 bytes (16 with alpha)
+        const uint8_t* block = data + ((y >> 3) * (width >> 3) + (x >> 3)) * (alpha ? 64 : 32)
                                + ((x & 7) >> 2 | ((y & 7) >> 2) << 1) * (alpha ? 16 : 8);
         x &= 3;
         y &= 3;

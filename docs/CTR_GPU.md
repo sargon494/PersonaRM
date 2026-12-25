@@ -42,6 +42,15 @@ milestone 5 of the runtime), so the title screen itself is behind that.
 Speed: about 8 ms per frame for these screens on the owner's PC (lists 6 ms, transfers 2 ms), enough for the
 window at 60 Hz.
 
+## Textures of the opening and the title menu
+
+The opening and the title menu add ETC1 and ETC1A4 textures (up to 512x512, in VRAM and the linear heap), RGB565,
+two texture units, and mipmapped textures sampled at level 0. Their scrambled look (blocky noise, two half-height
+copies side by side) came from one bug: `DecodeTexel` stepped 64 bytes per ETC1 8x8 tile (128 with alpha), twice
+the real size (four 4x4 blocks of 8 bytes, 16 with alpha), so every texture wider than one tile read the wrong
+tiles. `personarm_ctr run --dump-textures <dir>` writes each texture a draw reads as PNG
+(`<address>_<w>x<h>_f<format>_<checksum>.png`, once per content), which is how it was found.
+
 ## Not there yet
 
 - Fragment lighting, fog, procedural textures, shadow and cube textures, mipmaps, stencil, logic ops other than
