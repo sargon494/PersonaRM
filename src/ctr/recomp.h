@@ -110,47 +110,30 @@ typedef struct Origins {
 #define READ_PAGES(c) ((c)->read_pages)
 #define WRITE_PAGES(c) ((c)->write_pages)
 
-/* x86-64 and ARM64 load and store unaligned words: no memcpy, which TinyCC would call */
-static ALWAYS_INLINE uint8_t mem_read8_in(Context *ctx, uint8_t *const *pages, uint32_t address) {
-    uint8_t *page = pages[address >> 12];
-    if (page) return page[address & 0xFFF];
-    return ctx->host->read8(ctx, address);
-}
-static ALWAYS_INLINE uint16_t mem_read16_in(Context *ctx, uint8_t *const *pages, uint32_t address) {
-    uint8_t *page = pages[address >> 12];
-    uint32_t offset = address & 0xFFF;
-    if (page && offset <= 0xFFE) return *(const uint16_t *)(page + offset);
-    return ctx->host->read16(ctx, address);
-}
-static ALWAYS_INLINE uint32_t mem_read32_in(Context *ctx, uint8_t *const *pages, uint32_t address) {
-    uint8_t *page = pages[address >> 12];
-    uint32_t offset = address & 0xFFF;
-    if (page && offset <= 0xFFC) return *(const uint32_t *)(page + offset);
-    return ctx->host->read32(ctx, address);
-}
-static ALWAYS_INLINE void mem_write8_in(Context *ctx, uint8_t *const *pages, uint32_t address, uint8_t value) {
-    uint8_t *page = pages[address >> 12];
-    if (page) page[address & 0xFFF] = value;
-    else ctx->host->write8(ctx, address, value);
-}
-static ALWAYS_INLINE void mem_write16_in(Context *ctx, uint8_t *const *pages, uint32_t address, uint16_t value) {
-    uint8_t *page = pages[address >> 12];
-    uint32_t offset = address & 0xFFF;
-    if (page && offset <= 0xFFE) *(uint16_t *)(page + offset) = value;
-    else ctx->host->write16(ctx, address, value);
-}
-static ALWAYS_INLINE void mem_write32_in(Context *ctx, uint8_t *const *pages, uint32_t address, uint32_t value) {
-    uint8_t *page = pages[address >> 12];
-    uint32_t offset = address & 0xFFF;
-    if (page && offset <= 0xFFC) *(uint32_t *)(page + offset) = value;
-    else ctx->host->write32(ctx, address, value);
-}
-static ALWAYS_INLINE uint8_t *mem_span_in(uint8_t *const *pages, uint32_t address, uint32_t bytes) {
-    uint8_t *page = pages[address >> 12];
-    uint32_t offset = address & 0xFFF;
-    if (offset > 0x1000 - bytes || !page) return 0;
-    return page + offset;
-}
+/* x86-64 and ARM64 load and store unaligned words: no memcpy, which TinyCC would call. TinyCC inlines no
+   function, so the page-table fast paths are macros (GNU statement expressions, which TinyCC has): a guest
+   access is a few instructions, a call only when the page goes through the host. */
+#define PRM_READ(c, pages, address, T, last, slow) ({ \
+    uint32_t prm_a_ = (address); \
+    uint8_t *prm_p_ = (pages)[prm_a_ >> 12]; \
+    (prm_p_ && (prm_a_ & 0xFFF) <= (last)) ? *(const T *)(prm_p_ + (prm_a_ & 0xFFF)) : (c)->host->slow((c), prm_a_); })
+#define PRM_WRITE(c, pages, address, value, T, last, slow) ({ \
+    uint32_t prm_a_ = (address); \
+    T prm_v_ = (T)(value); \
+    uint8_t *prm_p_ = (pages)[prm_a_ >> 12]; \
+    if (prm_p_ && (prm_a_ & 0xFFF) <= (last)) *(T *)(prm_p_ + (prm_a_ & 0xFFF)) = prm_v_; \
+    else (c)->host->slow((c), prm_a_, prm_v_); \
+    (void)0; })
+#define mem_read8_in(c, pages, address) PRM_READ(c, pages, address, uint8_t, 0xFFFu, read8)
+#define mem_read16_in(c, pages, address) PRM_READ(c, pages, address, uint16_t, 0xFFEu, read16)
+#define mem_read32_in(c, pages, address) PRM_READ(c, pages, address, uint32_t, 0xFFCu, read32)
+#define mem_write8_in(c, pages, address, value) PRM_WRITE(c, pages, address, value, uint8_t, 0xFFFu, write8)
+#define mem_write16_in(c, pages, address, value) PRM_WRITE(c, pages, address, value, uint16_t, 0xFFEu, write16)
+#define mem_write32_in(c, pages, address, value) PRM_WRITE(c, pages, address, value, uint32_t, 0xFFCu, write32)
+#define mem_span_in(pages, address, bytes) ({ \
+    uint32_t prm_a_ = (address), prm_n_ = (bytes); \
+    uint8_t *prm_p_ = (pages)[prm_a_ >> 12]; \
+    (prm_p_ && (prm_a_ & 0xFFF) <= 0x1000 - prm_n_) ? prm_p_ + (prm_a_ & 0xFFF) : (uint8_t *)0; })
 
 #define mem_read8(c, address) mem_read8_in((c), READ_PAGES(c), (address))
 #define mem_read16(c, address) mem_read16_in((c), READ_PAGES(c), (address))
@@ -161,8 +144,8 @@ static ALWAYS_INLINE uint8_t *mem_span_in(uint8_t *const *pages, uint32_t addres
 #define mem_read_span(c, address, bytes) ((const uint8_t *)mem_span_in(READ_PAGES(c), (address), (bytes)))
 #define mem_write_span(c, address, bytes) mem_span_in(WRITE_PAGES(c), (address), (bytes))
 
-static ALWAYS_INLINE uint32_t load32(const uint8_t *at) { return *(const uint32_t *)at; }
-static ALWAYS_INLINE void store32(uint8_t *at, uint32_t value) { *(uint32_t *)at = value; }
+#define load32(at) (*(const uint32_t *)(at))
+#define store32(at, value) ((void)(*(uint32_t *)(at) = (value)))
 
 #define C_EQ (ctx->z)
 #define C_NE (!ctx->z)
@@ -314,24 +297,22 @@ static inline uint32_t shift_ror(uint32_t value, uint32_t amount, uint8_t *carry
 #define FPSCR_LEN (7u << 16)
 #define FPSCR(c) (*(c)->fpscr)
 
-static ALWAYS_INLINE float vfp_from_s(uint32_t bits) { union { uint32_t u; float f; } x; x.u = bits; return x.f; }
-static ALWAYS_INLINE double vfp_from_d(uint32_t low, uint32_t high) {
-    union { uint64_t u; double d; } x;
-    x.u = low | (uint64_t)high << 32;
-    return x.d;
-}
-static ALWAYS_INLINE uint32_t vfp_to_s_in(uint32_t fpscr, float value) {
-    union { float f; uint32_t u; } x;
-    x.f = value;
-    if ((fpscr & FPSCR_FZ) && !(x.u & 0x7F800000u)) x.u &= 0x80000000u;
-    return x.u;
-}
-static ALWAYS_INLINE uint64_t vfp_to_d_in(uint32_t fpscr, double value) {
-    union { double d; uint64_t u; } x;
-    x.d = value;
-    if ((fpscr & FPSCR_FZ) && !(x.u & 0x7FF0000000000000ull)) x.u &= 0x8000000000000000ull;
-    return x.u;
-}
+/* macros for the same reason as the memory accesses: a VFP instruction reads and writes its registers here */
+#define vfp_from_s(bits) ({ union { uint32_t u; float f; } prm_fs_; prm_fs_.u = (bits); prm_fs_.f; })
+#define vfp_from_d(low, high) ({ \
+    union { uint64_t u; double d; } prm_fd_; \
+    prm_fd_.u = (uint32_t)(low) | (uint64_t)(uint32_t)(high) << 32; \
+    prm_fd_.d; })
+#define vfp_to_s_in(fpscr, value) ({ \
+    union { float f; uint32_t u; } prm_ts_; \
+    prm_ts_.f = (value); \
+    if (((fpscr) & FPSCR_FZ) && !(prm_ts_.u & 0x7F800000u)) prm_ts_.u &= 0x80000000u; \
+    prm_ts_.u; })
+#define vfp_to_d_in(fpscr, value) ({ \
+    union { double d; uint64_t u; } prm_td_; \
+    prm_td_.d = (value); \
+    if (((fpscr) & FPSCR_FZ) && !(prm_td_.u & 0x7FF0000000000000ull)) prm_td_.u &= 0x8000000000000000ull; \
+    prm_td_.u; })
 #define vfp_to_s(c, value) vfp_to_s_in(FPSCR(c), (value))
 #define vfp_to_d(c, value) vfp_to_d_in(FPSCR(c), (value))
 #define VFP_SET_D(low, high, value) do { \

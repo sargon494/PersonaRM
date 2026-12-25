@@ -424,6 +424,7 @@ void Runtime::RunCode(uint64_t deadline) {
     // recompiled code where the library has an entry, else the interpreter one instruction at a time until r15
     // reaches one; and, as Zakuro, the interpreter too when the budget left is short of a whole block
     bool declined = false;
+    bool jumped = false;  // the last step went somewhere on purpose: code returned or jumped, or a call was interpreted
     std::string err;
     while (ctx.budget > 0 && stop.empty() && ctx.r[15] != kThreadExit) {
         Code code = declined ? nullptr : library.Lookup(ctx.r[15] | ctx.thumb);
@@ -435,12 +436,18 @@ void Runtime::RunCode(uint64_t deadline) {
             code(&ctx);
             if (ctx.exit == EXIT_SVC) break;
             declined = ctx.exit == EXIT_BUDGET && ctx.budget == before;
+            jumped = ctx.exit != EXIT_BUDGET;
             continue;
         }
+        // a place the library has no entry for, reached through a function pointer, a jump table or a return: a
+        // hint for the next preparation (prepare.h). Not where a budget stop left off, which is mid-block.
+        if (jumped) missed.insert(ctx.r[15] | ctx.thumb);
+        const uint32_t pc = ctx.r[15], next = pc + (ctx.thumb ? 2 : 4), link = next | ctx.thumb;
         ++interpreted;
         --ctx.budget;
         if (!InterpretOne(&ctx, &err)) { Stop(err); break; }
         if (ctx.exit == EXIT_SVC) break;
+        jumped = ctx.r[14] == link && ctx.r[15] != next;  // bl / blx
     }
     cycles += budget - uint64_t(std::max<int32_t>(ctx.budget, 0));
     if (event != kNever && cycles >= event) reschedule = true;

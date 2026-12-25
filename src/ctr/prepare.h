@@ -45,8 +45,19 @@ int TotalPercent(int step, int step_percent);
 bool IsInside(const std::filesystem::path& path, const std::filesystem::path& dir);
 
 /// What the library depends on, as a hex SHA-256: the title and its .code hash, the recompiler's commit, our
-/// recomp.h, the compiler, the code patches and the overrides (file name, text).
-std::string CacheKey(uint64_t title_id, const std::string& code_hash, const std::vector<std::pair<std::string, std::string>>& overrides);
+/// recomp.h, the compiler, the code patches, the overrides (file name, text) and the hints.
+std::string CacheKey(uint64_t title_id, const std::string& code_hash, const std::vector<std::pair<std::string, std::string>>& overrides,
+                     const std::vector<uint32_t>& hints = {});
+
+/// Hints: entry points the recompiler's analysis did not find (code reached only through a function pointer, a
+/// jump table or a return), which the runtime met at run time. One hex address a line, odd for Thumb, '#'
+/// comments: the recompiler's format. The runtime adds them to `smt4.hints` next to the library (where Zakuro
+/// writes its own); the next preparation hands them to the recompiler, so they become recompiled functions.
+constexpr const char* kHintsFile = "smt4.hints";
+/// The addresses in a hints file, sorted and unique; none when there is no file.
+std::vector<uint32_t> ReadHints(const std::filesystem::path& file);
+/// Adds `found` to the file, keeping what it has; writes only when one is new. True when it wrote.
+bool AddHints(const std::filesystem::path& file, const std::vector<uint32_t>& found);
 
 /// A change to the recompiled C at an instruction that is not a function entry, which an override cannot
 /// reach: it routes a value through a hook of games/smt4/overrides. Anchored on the "/* ADDRESS OPCODE */"
