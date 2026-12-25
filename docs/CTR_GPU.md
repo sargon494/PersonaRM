@@ -40,7 +40,7 @@ waits for A. `--press A 620` gets past it into fs:USER FormatSaveData (0x084C), 
 milestone 5 of the runtime), so the title screen itself is behind that.
 
 Speed: about 8 ms per frame for these screens on the owner's PC (lists 6 ms, transfers 2 ms), enough for the
-window at 60 Hz.
+window at 60 Hz. The opening and the title menu are much heavier ("Speed" below).
 
 ## Textures of the opening and the title menu
 
@@ -50,6 +50,48 @@ copies side by side) came from one bug: `DecodeTexel` stepped 64 bytes per ETC1 
 the real size (four 4x4 blocks of 8 bytes, 16 with alpha), so every texture wider than one tile read the wrong
 tiles. `personarm_ctr run --dump-textures <dir>` writes each texture a draw reads as PNG
 (`<address>_<w>x<h>_f<format>_<checksum>.png`, once per content), which is how it was found.
+
+## Speed
+
+The title-menu run of docs/CTR_RUNTIME.md (2,400 frames, `--fixed-clock`, i5-12400F with 6 cores, 12 threads; the
+summary's `time:` line splits host time into the game's code, the GPU and the rest):
+
+| | time | frames/s | game code | GPU |
+|---|---|---|---|---|
+| before | 113.1 s | 21.2 | 3.8 s | 109.1 s (raster 97 s, display transfers 8 s) |
+| after | 21.4-22.2 s | 108-112 | 3.8 s | 17.4-18.1 s |
+
+Every change was checked by dumping frames 200, 500, 700, 900, 1100, 1300, 1400, 1700, 2000 and 2399 with the old
+and the new build and comparing the PNGs byte for byte: all the same.
+
+- **Decoded textures are kept.** `Sample` used to decode every texel it read (four per bilinear sample, a whole ETC1
+  block each). Now `Bind` decodes a texture once into 0xAABBGGRR and keeps it, keyed by address, size and format,
+  with a copy of its bytes: its first use in each command list compares the bytes again (the CPU, DMA and the other
+  engines write memory only between lists), and a draw whose color or depth buffer overlaps it makes the next use
+  compare too.
+- **Rows, not the bounding box.** The edge functions are stepped along each row, which ends where the triangle does
+  (a triangle covers one run per row), instead of testing every pixel of the bounding box (2.0 billion tests for 0.8
+  billion pixels).
+- **Threads.** A triangle of 1,024 pixels of bounding box or more is drawn in bands of 4 rows that the threads (the
+  host's, at most 8) take as they get free; display transfers split their rows the same way, and a draw of 32
+  vertices or more shades them on all threads before assembling them in order. Each pixel has one owner, which draws
+  it in the triangles' order, so the picture does not depend on the threads.
+- **The vertex shader** keeps its call stack in a fixed array instead of a heap vector: it runs 3.3 million times
+  in the run, about 110 instructions each.
+- Smaller things: the combiners read their inputs through pointers instead of copies; the perspective weights are
+  computed once per pixel instead of once per attribute (the same float operations, so the same results); the vertex
+  color, depth and destination pixel are worked out only when something uses them; the pixel formats and tile
+  offsets are inline (`pica.h`); the wrap modes skip divisions for power-of-two sizes.
+
+Where the time goes now: the pixel loop, at about 100 ns per pixel on one thread (bilinear sampling, the generic
+combiner and blend code, perspective divisions), and 4x from the threads on this 6-core PC. The heaviest scene is
+the title menu (frames 1300-1500): the game draws about 1.46 million pixels per picture there (5x overdraw, mostly
+blended), 30 pictures a second, which costs 17-18 ms per frame, just under 60 Hz; the opening runs at 1-5 ms per
+frame and the Load screen at 13 ms. With `--window` the first 900 frames run at 59.7 frames a second and the first
+1,500 at 57.5. Faster from here: combiner and blend paths for the setups the game uses, SIMD, or a GPU API backend.
+
+`--window` paces the frames itself at the console's 59.83 Hz (SDL_DelayPrecise) instead of the display's vsync,
+which would run the game too fast on a display faster than 60 Hz.
 
 ## Not there yet
 
@@ -85,5 +127,9 @@ display transfer flags, buffer orientation, clipping planes, the combiner buffer
 
 ```sh
 personarm_ctr run "<SMT IV USA>.3ds" --native <prepared library> --frames 600 --mute --dump-frame 600 frame600.png
+# the speed table: the same frames every run, the time line in the summary
+personarm_ctr run "<SMT IV USA>.3ds" --native <prepared library> --frames 2400 --mute --fixed-clock \
+    --input-script <"650 A", "900 A", "1200 A", "1500 A", one per line> --save-dir <empty folder> \
+    --dump-frame 1100 a.png --dump-frame 1400 b.png
 personarm_ctr run "<SMT IV USA>.3ds" --native <prepared library> --window --mute
 ```

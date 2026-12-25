@@ -5,7 +5,6 @@
 
 #include <cmath>
 #include <cstring>
-#include <vector>
 
 #include "ctr/gpu/pica.h"
 
@@ -18,13 +17,21 @@ float Mul(float a, float b) {
 }
 
 struct Frame { uint32_t end, ret, repeat, increment, start; };
+// calls, ifs and loops nested: the console's stacks hold 4 calls, 4 loops and 8 ifs, so 16 is room enough; no heap
+struct Stack {
+    Frame f[16];
+    int n = 0;
+    bool empty() const { return n == 0; }
+    Frame& back() { return f[n - 1]; }
+    void pop_back() { --n; }
+};
 } // namespace
 
 bool RunShader(const ShaderUnit& s, uint32_t entry, const float in[16][4], float out[16][4]) {
     float temp[16][4] = {};
     int a0[2] = {0, 0}, al = 0;
     bool cmp[2] = {false, false};
-    std::vector<Frame> stack;
+    Stack stack;
     uint32_t pc = entry & 511;
 
     auto source = [&](uint32_t reg, int offset, float* v) {
@@ -62,8 +69,10 @@ bool RunShader(const ShaderUnit& s, uint32_t entry, const float in[16][4], float
         default: return cmp[1] == ry;
         }
     };
+    bool overflow = false;
     auto call = [&](uint32_t start, uint32_t count, uint32_t ret, uint32_t repeat, uint32_t increment) {
-        stack.push_back({(start + count) & 511, ret & 511, repeat, increment, start & 511});
+        if (stack.n == 16) { overflow = true; return; }
+        stack.f[stack.n++] = {(start + count) & 511, ret & 511, repeat, increment, start & 511};
         pc = (start - 1) & 511;  // the loop's ++ lands on start
     };
 
@@ -173,6 +182,7 @@ bool RunShader(const ShaderUnit& s, uint32_t entry, const float in[16][4], float
         case 0x2D: if (((s.b >> (w >> 22 & 0xF)) & 1) == !(num & 1)) pc = (dest - 1) & 511; break;       // JMPU
         default: return false;
         }
+        if (overflow) return false;
         pc = (pc + 1) & 511;
     }
     return false;

@@ -9,16 +9,7 @@
 namespace personarm::ctr::gpu {
 
 namespace {
-uint32_t E4(uint32_t v) { return v * 17; }
-uint32_t E5(uint32_t v) { return (v << 3) | (v >> 2); }
-uint32_t E6(uint32_t v) { return (v << 2) | (v >> 4); }
-uint32_t Rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a) { return r | g << 8 | b << 16 | a << 24; }
-uint16_t U16(const uint8_t* p) { return uint16_t(p[0] | p[1] << 8); }
-
-/// Interleaves the low three bits of x and y: the texel's place in its 8x8 tile.
-uint32_t Morton(uint32_t x, uint32_t y) {
-    return (x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2 | (x & 4) << 2 | (y & 4) << 3;
-}
+using namespace format;
 
 uint32_t Etc1(uint64_t block, uint32_t x, uint32_t y) {
     static const int kModifiers[8][2] = {{2, 8}, {5, 17}, {9, 29}, {13, 42}, {18, 60}, {24, 80}, {33, 106}, {47, 183}};
@@ -71,35 +62,6 @@ Color ScreenFormat(uint32_t raw) {
 }
 Color BufferFormat(uint32_t raw) { return (raw & 7) >= 4 ? Color::RGBA4 : Color(raw & 7); }
 int BytesPerPixel(Color c) { return c == Color::RGBA8 ? 4 : c == Color::RGB8 ? 3 : 2; }
-
-uint32_t DecodeColor(Color c, const uint8_t* p) {
-    switch (c) {
-    case Color::RGBA8: return Rgba(p[3], p[2], p[1], p[0]);
-    case Color::RGB8: return Rgba(p[2], p[1], p[0], 255);
-    case Color::RGB565: { const uint32_t v = U16(p); return Rgba(E5(v >> 11), E6(v >> 5 & 0x3F), E5(v & 0x1F), 255); }
-    case Color::RGB5A1: { const uint32_t v = U16(p); return Rgba(E5(v >> 11), E5(v >> 6 & 0x1F), E5(v >> 1 & 0x1F), v & 1 ? 255 : 0); }
-    case Color::RGBA4: { const uint32_t v = U16(p); return Rgba(E4(v >> 12), E4(v >> 8 & 0xF), E4(v >> 4 & 0xF), E4(v & 0xF)); }
-    }
-    return 0;
-}
-
-void EncodeColor(Color c, uint32_t rgba, uint8_t* p) {
-    const uint32_t r = rgba & 0xFF, g = rgba >> 8 & 0xFF, b = rgba >> 16 & 0xFF, a = rgba >> 24;
-    uint32_t v = 0;
-    switch (c) {
-    case Color::RGBA8: p[0] = uint8_t(a); p[1] = uint8_t(b); p[2] = uint8_t(g); p[3] = uint8_t(r); return;
-    case Color::RGB8: p[0] = uint8_t(b); p[1] = uint8_t(g); p[2] = uint8_t(r); return;
-    case Color::RGB565: v = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3; break;
-    case Color::RGB5A1: v = (r >> 3) << 11 | (g >> 3) << 6 | (b >> 3) << 1 | a >> 7; break;
-    case Color::RGBA4: v = (r >> 4) << 12 | (g >> 4) << 8 | (b >> 4) << 4 | a >> 4; break;
-    }
-    p[0] = uint8_t(v);
-    p[1] = uint8_t(v >> 8);
-}
-
-uint32_t TiledOffset(uint32_t x, uint32_t y, uint32_t width, uint32_t bpp) {
-    return ((y >> 3) * (width >> 3) * 64 + (x >> 3) * 64 + Morton(x, y)) * bpp;
-}
 
 int TexelBits(uint32_t format) {
     static const int kBits[14] = {32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8};

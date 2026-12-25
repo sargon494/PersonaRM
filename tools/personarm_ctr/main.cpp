@@ -5,9 +5,12 @@
 //   personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]   (the game's code as a library, src/ctr/prepare.h)
 //   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]
 //                     [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]
-//                     [--mute] [--dump-audio <wav>]   (src/ctr/runtime; the window and sound need PRM_WITH_SDL3)
+//                     [--mute] [--dump-audio <wav>] [--fixed-clock]   (src/ctr/runtime; the window and sound need PRM_WITH_SDL3)
+//   --fixed-clock: the console's clock starts at 2026-01-01 instead of now, so two runs draw the same frames.
+//   The summary's "time:" line gives frames per second and the host time in the game's code and in the GPU.
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -232,7 +235,7 @@ static std::vector<uint32_t> Screens(Runtime& rt) {
 static int Run(int argc, char** argv) {
     std::string native, trace, script_path, save_dir, data, wav, texture_dir;
     long frames = -1;  // headless 600, a window until it is closed
-    bool window = false, mute = false;
+    bool window = false, mute = false, fixed_clock = false;
     std::vector<std::pair<long, std::string>> dumps;  // (frame, png)
     std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
     static const char* const kButtons[12] = {"A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L", "X", "Y"};
@@ -244,6 +247,7 @@ static int Run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--save-dir") && i + 1 < argc) save_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
         else if (!std::strcmp(argv[i], "--mute")) mute = true;
+        else if (!std::strcmp(argv[i], "--fixed-clock")) fixed_clock = true;
         else if (!std::strcmp(argv[i], "--dump-audio") && i + 1 < argc) wav = argv[++i];
         else if (!std::strcmp(argv[i], "--dump-frame") && i + 2 < argc) { dumps.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
         else if (!std::strcmp(argv[i], "--press") && i + 2 < argc) {
@@ -275,12 +279,13 @@ static int Run(int argc, char** argv) {
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
     SDL_Texture* tex = nullptr;
+    Uint64 due_ns = 0;  // when the next frame is shown
     if (window) {
         if (!SDL_Init(SDL_INIT_VIDEO) || !SDL_CreateWindowAndRenderer("PersonaRM", 800, 960, SDL_WINDOW_RESIZABLE, &win, &ren)) {
             std::cerr << "cannot open a window: " << SDL_GetError() << "\n";
             return 1;
         }
-        SDL_SetRenderVSync(ren, 1);
+        SDL_SetRenderVSync(ren, 0);  // paced below to the console's 59.83 Hz, which a display's (60, 144) is not
         SDL_SetRenderLogicalPresentation(ren, 400, 480, SDL_LOGICAL_PRESENTATION_LETTERBOX);
         tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, 400, 480);
         SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
@@ -290,6 +295,7 @@ static int Run(int argc, char** argv) {
     std::string err;
     if (!c.Open(argv[2], &err)) { std::cerr << argv[2] << ": " << err << "\n"; return 1; }
     auto rt = std::make_unique<Runtime>();
+    if (fixed_clock) rt->clock_ms = 3976214400000ull;  // 2026-01-01 00:00, so two runs see the same clock
     rt->save_dir = !save_dir.empty() ? save_dir : !data.empty() ? (fs::u8path(data) / "user").u8string() : "user";
     if (!OpenLibrary(native, &rt->library, &err) || !rt->Load(&c, &err)) { std::cerr << err << "\n"; return 1; }
     FILE* t = nullptr;
@@ -317,6 +323,7 @@ static int Run(int argc, char** argv) {
     const bool pads = SdlInputOpen();
 #endif
     bool quit = false;
+    const auto started = std::chrono::steady_clock::now();
     for (;;) {
         rt->hid_input = ScriptedAt(script, rt->frames);
         for (auto& p : presses)
@@ -346,7 +353,12 @@ static int Run(int argc, char** argv) {
             SDL_UpdateTexture(tex, nullptr, px.data(), 400 * 4);
             SDL_RenderClear(ren);
             SDL_RenderTexture(ren, tex, nullptr, nullptr);
-            SDL_RenderPresent(ren);  // vsync paces the frames
+            SDL_RenderPresent(ren);
+            // a frame each 1/59.83 s; after a stall the frames go on from now rather than hurry to catch up
+            const Uint64 frame_ns = kCyclesPerFrame * 1000000000ull / kCpuHz, now = SDL_GetTicksNS();
+            if (!due_ns || now > due_ns + 4 * frame_ns) due_ns = now;
+            due_ns += frame_ns;
+            if (due_ns > now) SDL_DelayPrecise(due_ns - now);
         }
 #endif
     }
@@ -356,6 +368,12 @@ static int Run(int argc, char** argv) {
     if (t) std::fclose(t);
     std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures, "
               << rt->interpreted << " instructions interpreted\n";
+    {  // host time: frames per second and where it went
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        const double cpu = double(rt->cpu_ns) / 1e9, gpu = double(rt->gpu_ns) / 1e9;
+        std::printf("time: %.1f s, %.1f frames per second; game code %.1f s, gpu %.1f s, other %.1f s\n", s, double(rt->frames) / s, cpu, gpu,
+                    s - cpu - gpu);
+    }
     if (rt->pica) {
         const personarm::ctr::gpu::Stats& g = rt->pica->stats;
         std::cout << "gpu: " << g.lists << " lists, " << g.draws << " array draws, " << g.triangles << " triangles, " << g.pixels << " pixels, "
@@ -379,7 +397,7 @@ int main(int argc, char** argv) {
                      "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
                      "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]\n"
                      "                         [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]\n"
-                     "                         [--mute] [--dump-audio <wav>]\n";
+                     "                         [--mute] [--dump-audio <wav>] [--fixed-clock]\n";
         return 2;
     }
     const std::string cmd = argv[1];
