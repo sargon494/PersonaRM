@@ -13,6 +13,7 @@
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,6 +31,7 @@
 
 #include "ctr/cartridge.h"
 #include "ctr/prepare.h"
+#include "ctr/settings.h"
 #include "ctr/gpu/texture_pack.h"
 #include "ctr/runtime/runtime.h"
 #include "loader/png_codec.h"
@@ -178,7 +180,7 @@ HidInput SdlInputRead();
 // rate). Without --mute and with a device, the run is paced by the sound, a tenth of a second ahead at most.
 class AudioOut {
 public:
-    bool Open(const std::string& wav, bool mute) {
+    bool Open(const std::string& wav, bool mute, float volume) {
         if (!wav.empty()) {
             wav_ = std::fopen(wav.c_str(), "wb");
             if (!wav_) return false;
@@ -188,11 +190,11 @@ public:
         if (!mute && SDL_Init(SDL_INIT_AUDIO)) {
             const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, int(audio::kSampleRate)};
             stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-            if (stream_) SDL_ResumeAudioStreamDevice(stream_);
+            if (stream_) { SDL_SetAudioStreamGain(stream_, volume); SDL_ResumeAudioStreamDevice(stream_); }
             else std::cerr << "no sound: " << SDL_GetError() << "\n";
         }
 #else
-        (void)mute;
+        (void)mute; (void)volume;
 #endif
         return true;
     }
@@ -228,22 +230,20 @@ private:
 #endif
 };
 
-// Both screens as one picture: the top one over the bottom one, centered. 400x480, 0xAABBGGRR.
-static std::vector<uint32_t> Screens(Runtime& rt) {
-    std::vector<uint32_t> out(400 * 480, 0xFF000000);
-    const std::vector<uint32_t> top = rt.Screen(0), bottom = rt.Screen(1);
-    std::copy(top.begin(), top.end(), out.begin());
-    for (int y = 0; y < 240; ++y) std::copy_n(bottom.begin() + y * 320, 320, out.begin() + (240 + y) * 400 + 40);
-    return out;
+static std::string ReadText(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
 // Runs the game for some frames and says where it stopped. Exit 0 when every frame ran.
 // Saves go to --save-dir, else <--data>/user (the launcher's per-title data folder, where Zakuro keeps them too),
-// else ./user.
+// else ./user. With --data, the screens, volume and window scale come from <data>/../zakuro/settings.toml and the
+// cheats (the enhancements among them) from <data>/cheats/<TITLEID>.txt, the files the launcher writes for Classic
+// too (src/ctr/settings.h). Frame dumps are the window's picture at the console's resolution.
 static int Run(int argc, char** argv) {
     std::string native, trace, script_path, save_dir, data, wav, texture_dir, pack_dir;
     long frames = -1;  // headless 600, a window until it is closed
-    int scale = 2;     // window size, times the screens' 400x480
+    int scale = 0;     // window size, times the screens' layout (settings.toml's, else 2)
     bool window = false, mute = false, fixed_clock = false;
     std::vector<std::pair<long, std::string>> dumps;  // (frame, png)
     std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
@@ -284,23 +284,34 @@ static int Run(int argc, char** argv) {
     }
     if (frames < 0 && !window) frames = 600;
     for (auto& d : dumps) if (frames >= 0) frames = std::max(frames, d.first);
+    // the player's settings, from the file the launcher writes for both engines
+    const CtrSettings settings = data.empty() ? CtrSettings() : ParseSettings(ReadText(fs::u8path(data) / ".." / "zakuro" / "settings.toml"));
+    if (!scale) scale = settings.scale ? settings.scale : 2;
+    mute = mute || settings.mute;
+    std::string layout = settings.layout;
+    ScreenLayout screens = LayoutScreens(layout, settings.top_shape);
+    std::printf("screens: %s, top %s (%.0fx%.0f)\n", layout.c_str(), settings.top_shape.c_str(), std::ceil(screens.width), screens.height);
 #ifndef PRM_CTR_WINDOW
     (void)scale;
     if (window) { std::cerr << "--window needs a build with PRM_WITH_SDL3=ON\n"; return 2; }
 #else
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
-    SDL_Texture* tex = nullptr;
+    SDL_Texture* tex[2] = {};  // the top screen, the bottom one, each drawn into its place of the layout
     Uint64 due_ns = 0;  // when the next frame is shown
     if (window) {
-        if (!SDL_Init(SDL_INIT_VIDEO) || !SDL_CreateWindowAndRenderer("PersonaRM", 400 * scale, 480 * scale, SDL_WINDOW_RESIZABLE, &win, &ren)) {
+        if (!SDL_Init(SDL_INIT_VIDEO) ||
+            !SDL_CreateWindowAndRenderer("PersonaRM", int(std::ceil(screens.width)) * scale, int(screens.height) * scale, SDL_WINDOW_RESIZABLE, &win, &ren)) {
             std::cerr << "cannot open a window: " << SDL_GetError() << "\n";
             return 1;
         }
         SDL_SetRenderVSync(ren, 0);  // paced below to the console's 59.83 Hz, which a display's (60, 144) is not
-        SDL_SetRenderLogicalPresentation(ren, 400, 480, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-        tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, 400, 480);
-        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+        SDL_SetRenderLogicalPresentation(ren, int(std::ceil(screens.width)), int(screens.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
+        for (int i = 0; i < 2; ++i) {
+            tex[i] = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, i ? 320 : 400, 240);
+            // a wider top screen is the game's 400 columns stretched: smooth them rather than repeat every 15th
+            SDL_SetTextureScaleMode(tex[i], !i && settings.top_shape != "console" ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+        }
     }
 #endif
     Cartridge c;
@@ -328,8 +339,22 @@ static int Run(int argc, char** argv) {
             return pack.Find(format, w, h, bytes, texels);
         };
     }
+    // the cheats, the launcher's enhancements among them: the overrides prepare compiled in read the bytes they write
+    std::vector<Cheat> cheats;
+    if (!data.empty()) {
+        char name[24];
+        std::snprintf(name, sizeof name, "%016llX.txt", static_cast<unsigned long long>(c.exheader.program_id));
+        cheats = ParseCheats(ReadText(fs::u8path(data) / "cheats" / name));
+        int on = 0;
+        for (const Cheat& ch : cheats) {
+            if (!ch.enabled) continue;
+            ++on;
+            if (!ch.supported) std::cerr << "cheat [" << ch.name << "] is not run: only plain writes are supported\n";
+        }
+        if (!cheats.empty()) std::printf("cheats: %zu, %d of them on\n", cheats.size(), on);
+    }
     AudioOut sound;
-    if (!sound.Open(wav, mute)) { std::cerr << "cannot write " << wav << "\n"; return 1; }
+    if (!sound.Open(wav, mute, settings.volume)) { std::cerr << "cannot write " << wav << "\n"; return 1; }
 #ifdef PRM_CTR_SDL
     const bool pads = SdlInputOpen();
 #endif
@@ -346,24 +371,41 @@ static int Run(int argc, char** argv) {
             if (live.circle_x || live.circle_y) { rt->hid_input.circle_x = live.circle_x; rt->hid_input.circle_y = live.circle_y; }
         }
 #endif
+        ApplyCheats(cheats, rt->mem);  // once a frame, as Classic does
         if ((frames >= 0 && long(rt->frames) >= frames) || quit || !rt->RunFrame()) break;
         sound.Put(rt->audio_out);
         for (auto& d : dumps) {
             if (long(rt->frames) != d.first) continue;
-            const std::vector<uint32_t> px = Screens(*rt);
-            if (!personarm::PngCodec::EncodeToFile(d.second, 400, 480, reinterpret_cast<const uint8_t*>(px.data()))) {
+            int w = 0, h = 0;
+            const std::vector<uint32_t> px = ComposeScreens(screens, rt->Screen(0), rt->Screen(1), &w, &h);
+            if (!personarm::PngCodec::EncodeToFile(d.second, w, h, reinterpret_cast<const uint8_t*>(px.data()))) {
                 std::cerr << "cannot write " << d.second << "\n";
                 return 1;
             }
         }
 #ifdef PRM_CTR_WINDOW
         if (window) {
-            for (SDL_Event e; SDL_PollEvent(&e);)
+            for (SDL_Event e; SDL_PollEvent(&e);) {
                 if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE)) quit = true;
-            const std::vector<uint32_t> px = Screens(*rt);
-            SDL_UpdateTexture(tex, nullptr, px.data(), 400 * 4);
+                if (e.type != SDL_EVENT_KEY_DOWN || e.key.repeat) continue;
+                const bool full = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN;
+                if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))) SDL_SetWindowFullscreen(win, !full);
+                if (e.key.key == SDLK_F9 || e.key.key == SDLK_F10) {  // the next layout, or the other screen alone, until the run ends
+                    layout = e.key.key == SDLK_F9 ? NextLayout(layout) : OtherScreen(layout);
+                    screens = LayoutScreens(layout, settings.top_shape);
+                    SDL_SetRenderLogicalPresentation(ren, int(std::ceil(screens.width)), int(screens.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
+                    if (!full) SDL_SetWindowSize(win, int(std::ceil(screens.width)) * scale, int(screens.height) * scale);
+                }
+            }
             SDL_RenderClear(ren);
-            SDL_RenderTexture(ren, tex, nullptr, nullptr);
+            const Rect* place[2] = {&screens.top, &screens.bottom};
+            for (int i = 0; i < 2; ++i) {
+                if (place[i]->w <= 0) continue;
+                const std::vector<uint32_t> px = rt->Screen(i);
+                SDL_UpdateTexture(tex[i], nullptr, px.data(), (i ? 320 : 400) * 4);
+                const SDL_FRect r{place[i]->x, place[i]->y, place[i]->w, place[i]->h};
+                SDL_RenderTexture(ren, tex[i], nullptr, &r);
+            }
             SDL_RenderPresent(ren);
             // a frame each 1/59.83 s; after a stall the frames go on from now rather than hurry to catch up
             const Uint64 frame_ns = kCyclesPerFrame * 1000000000ull / kCpuHz, now = SDL_GetTicksNS();
@@ -374,7 +416,7 @@ static int Run(int argc, char** argv) {
 #endif
     }
 #ifdef PRM_CTR_WINDOW
-    if (window) { SDL_DestroyTexture(tex); SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit(); }
+    if (window) { SDL_DestroyTexture(tex[0]); SDL_DestroyTexture(tex[1]); SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit(); }
 #endif
     if (t) std::fclose(t);
     std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures, "

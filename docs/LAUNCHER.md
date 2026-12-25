@@ -95,8 +95,9 @@ writes the options above into those files just before it starts the game (`ctr_a
 our own runtime (docs/CTR_RUNTIME.md, docs/CTR_IO.md). Native runs the same preparation, then the watcher starts
 `personarm_ctr run <image> --native <native/smt4.dll> --data <data>/ctr/<title>/data --window [--mute] [--scale n]
 [the entry's args]` (`ctr_native_args`). The same `--data`, so saves (`data/user`) carry over between the engines.
-Only Window scale and Mute apply there for now; Screens, Internal resolution and the enhancements are Classic only,
-and Esc closes the window. A runtime error (cannot load the library, an image it cannot open, a stop in the game)
+It reads the same `settings.toml` and cheat file `ctr_apply` writes, so Screens, Widescreen and the other enhancements
+apply there too (F11 / Alt+Enter fullscreen, F9 / F10 layouts); Internal resolution is Classic only for now, and Esc
+closes the window. A runtime error (cannot load the library, an image it cannot open, a stop in the game)
 goes to `logs/personarm_sdl.log` and is shown when the launcher reopens, as for Classic.
 
 ## Playtime
