@@ -335,6 +335,17 @@ static void TestPrepare() {
         CHECK(k != CacheKey(kSmt4TitleId, "ab13", ov) && k != CacheKey(kSmt4TitleId + 1, "ab12", ov));
         CHECK(k != CacheKey(kSmt4TitleId, "ab12", {{"a.c", "int b;"}}) && k != CacheKey(kSmt4TitleId, "ab12", {{"b.c", "int a;"}}));
         CHECK(k != CacheKey(kSmt4TitleId, "ab12", {}));
+        CHECK(k == CacheKey(kSmt4TitleId, "ab12", ov, {}) && k != CacheKey(kSmt4TitleId, "ab12", ov, {0x00100FC9u}));
+    }
+    {   // hints: Zakuro's file read as it is, ours merged into it, written again only when something is new
+        const fs::path f = fs::temp_directory_path() / "prm_ctr_test.hints";
+        std::ofstream(f, std::ios::binary) << "# where Zakuro interpreted\n001003C1\n  0x00100403\n\nxyz\n001003C1\n";
+        CHECK((ReadHints(f) == std::vector<uint32_t>{0x001003C1u, 0x00100403u}));
+        CHECK(!AddHints(f, {0x00100403u}) && AddHints(f, {0x00100FC9u, 0x001003C1u}));
+        CHECK((ReadHints(f) == std::vector<uint32_t>{0x001003C1u, 0x00100403u, 0x00100FC9u}));
+        fs::remove(f);
+        CHECK(ReadHints(f).empty() && AddHints(f, {0x00200000u}) && ReadHints(f) == std::vector<uint32_t>{0x00200000u});
+        fs::remove(f);
     }
     {   // what is built in: the recompiler's pin and our header
         const std::string pin = kRecompilerCommit, header = reinterpret_cast<const char*>(kRecompHeader);
@@ -416,6 +427,9 @@ static void TestCompile() {
         "/* 0018CF84 E0817000 */\n    uint32_t m = reg0_;\n    ctx->r[6] = m;\n"
         "    ctx->r[0] = __builtin_bswap32(mem_read32(ctx, 0x1000));\n    ctx->r[1] = __builtin_clz(ctx->r[2]);\n"
         "    ctx->r[3] = mem_read32(ctx, 0x5000);\n    mem_write16(ctx, 0x1006, 0xBEEF);\n"
+        // the macros' slow paths: a word across a page end, spans that do not fit or have no page
+        "    ctx->r[5] = mem_read32(ctx, 0x1FFE) + 2 * (mem_read_span(ctx, 0x1FF0, 32) == 0) + 4 * (mem_write_span(ctx, 0x5000, 4) == 0)\n"
+        "              + 8 * (mem_write_span(ctx, 0x1FF0, 16) == (uint8_t *)ctx->write_pages[1] + 0xFF0);\n"
         "    ctx->vfp[1] = vfp_to_s(ctx, sqrtf(vfp_from_s(ctx->vfp[0])));\n    VFP_SET_D(ctx->vfp[2], ctx->vfp[3], sqrt(2.0));\n"
         "    volatile uint8_t big[8192];\n    big[100] = 7;\n    Context copy = *ctx;\n    ctx->r[4] = big[100] + copy.r[2];\n}\n");
     put("entries.c",
@@ -474,7 +488,7 @@ static void TestCompile() {
         ctx.host = &host;
         entries[0].code(&ctx);
         CHECK(ctx.r[6] == 15 && ctx.r[0] == 0x44332211u && ctx.r[1] == 15 && ctx.r[3] == 0xCAFEF00Du);
-        CHECK(page[6] == 0xEF && page[7] == 0xBE && ctx.r[4] == 7 + 0x00010000u);
+        CHECK(page[6] == 0xEF && page[7] == 0xBE && ctx.r[4] == 7 + 0x00010000u && ctx.r[5] == 14);
         float f;
         std::memcpy(&f, &vfp[1], 4);
         double d;

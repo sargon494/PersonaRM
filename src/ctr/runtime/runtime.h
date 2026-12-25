@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -128,6 +129,7 @@ public:
     std::string stop;  // why the run stopped, empty while it runs
     uint64_t cycles = 0, frames = 0, svcs = 0, requests = 0, swaps = 0;
     uint64_t interpreted = 0;  // instructions run by the interpreter (interpreter.h)
+    std::set<uint32_t> missed;  // entry points the library lacks, met at run time (hints, prepare.h), odd for Thumb
     uint64_t cpu_ns = 0, gpu_ns = 0;  // host time spent in the game's code and in the GPU, for the run's summary
     uint64_t clock_ms = 0;     // the console's clock at boot, ms since 1900; 0 takes the local time (set before Load)
 

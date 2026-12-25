@@ -360,7 +360,7 @@ milestone 1). `Host::interpret` (the instructions the generator left, `INTERPRET
 
 Per thread the stock run follows Zakuro's order for the first 1,410 calls of the main thread and 1,887 of thread3, and
 all calls of the other five (thread4's 10,529 and thread6's 12,491 included); the first differences are timing, a
-wait more or less, as in milestone 1. Hints are no longer needed.
+wait more or less, as in milestone 1. Hints are no longer needed to run; they still make the code faster (below, "Native coverage").
 
 Not done yet in milestone 2: checking `recomp_origins` (stale functions to the interpreter), `--interpreter` (a run
 with no library), and the instruction-by-instruction check against the generated code.
@@ -380,6 +380,38 @@ input script pressing A at frames 650, 900, 1200 and 1500 (`run --frames 2400 --
   two runs then dump the same frames byte for byte;
 - both screens draw correctly, the opening's notice and the title logo included (the scrambled ETC1 textures were a
   tile size bug, docs/CTR_GPU.md).
+
+## Native coverage and the code's speed
+
+**Hints, found at run time.** `personarm_ctr run` notes each place the recompiled code went where the library has no
+entry (a function pointer, a jump table, a return, or a call the interpreter ran) and adds it to `smt4.hints` next to
+the library, the file and format Zakuro also writes. `prepare` reads that file, gives it to the recompiler as its hints
+(through a data folder of its own, `<out>/recompiler`, never the player's `%APPDATA%\3dsrecomp`) and puts it in the
+cache key, so the next PLAY rebuilds once with those places as functions, and skips again after that. The file lives
+in the player's data folder (`<data>/ctr/<title>/native`) and never ships (`check-release-files` refuses `.hints`).
+Budget stops are not noted: they end mid-block, which is not an entry.
+
+**recomp.h macros.** TinyCC inlines no function, so every guest load and store was a call. The page-table fast paths
+(`mem_read*`, `mem_write*`, the spans of `ldm`/`stm`, `load32`/`store32`) and the VFP register conversions are macros
+now (GNU statement expressions, which TinyCC has): a call only when the page goes through the host. The library grows
+from 144 to 208 MB; preparing takes as long as before.
+
+Measured (title menu run of the section above, `--fixed-clock`, 2,400 frames, the owner's PC while other work ran;
+"game code" as thread cycles inside `RunCode`, the same load for each pair):
+
+| | before | after |
+|---|---|---|
+| instructions interpreted | 785,898 | **155,913** (after one run and one rebuild) |
+| game code, thread cycles | 14.25-14.30 G (6.6 s) | 12.83-13.08 G (6.0 s) |
+| the same on a quieter pair | 10.39 G (4.3 s) | 9.43 G (3.9 s) |
+| frames 1100 and 1400 | | byte-identical |
+
+Where the interpreted instructions were: 600,000 in one Thumb function at `0x00100FC8` (a Shift-JIS character
+conversion the game calls only through a pointer, about 18,200 times), most of the rest in 60 other places reached the
+same way; SMT IV loads no CRO. The 61 hints all start new functions. What is left (78,000 + 77,500) is the budget's
+tail, which the interpreter runs as Zakuro does, and the rest of a block after a budget stop. A sampling profile of
+`RunCode` puts 98% of the game code's time in the generated code itself and about 2% in the host (lookup, run loop,
+interpreter): TinyCC keeps every value on the stack, so what is left to gain is in the generated code, not the runtime.
 
 ## Runtime layout (`src/ctr/`)
 

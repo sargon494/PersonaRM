@@ -374,6 +374,9 @@ static int Run(int argc, char** argv) {
     if (t) std::fclose(t);
     std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures, "
               << rt->interpreted << " instructions interpreted\n";
+    // the entry points the library lacked go next to it, for the next preparation to recompile (prepare.h)
+    if (AddHints(fs::u8path(native).parent_path() / kHintsFile, {rt->missed.begin(), rt->missed.end()}))
+        std::cout << rt->missed.size() << " entry points the library lacks, noted in " << kHintsFile << " for the next prepare\n";
     {  // host time: frames per second and where it went
         const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         const double cpu = double(rt->cpu_ns) / 1e9, gpu = double(rt->gpu_ns) / 1e9;

@@ -274,12 +274,43 @@ bool IsInside(const fs::path& path, const fs::path& dir) {
     return p.compare(0, prefix.size(), prefix) == 0;
 }
 
-std::string CacheKey(uint64_t title_id, const std::string& code_hash, const std::vector<std::pair<std::string, std::string>>& overrides) {
+std::string CacheKey(uint64_t title_id, const std::string& code_hash, const std::vector<std::pair<std::string, std::string>>& overrides,
+                     const std::vector<uint32_t>& hints) {
     std::string k = "smt4 library 1\n" + Hex16(title_id) + " " + code_hash + "\nrecompiler " + kRecompilerCommit +
                     "\ncompiler " + PRM_TCC_COMMIT + "\n" + reinterpret_cast<const char*>(kRecompHeader);
     for (const CodePatch& p : kCodePatches) k += std::string("\n") + p.anchor + p.new_text;
     for (const auto& [name, text] : overrides) k += "\n" + name + "\n" + text;
+    if (!hints.empty()) k += "\nhints";
+    for (uint32_t a : hints) k += " " + std::to_string(a);
     return HexHash(Sha256(reinterpret_cast<const uint8_t*>(k.data()), k.size()));
+}
+
+std::vector<uint32_t> ReadHints(const fs::path& file) {
+    std::vector<uint32_t> out;
+    std::istringstream in(ReadText(file));
+    for (std::string line; std::getline(in, line);) {
+        const size_t at = line.find_first_not_of(" \t");
+        if (at == std::string::npos || line[at] == '#') continue;
+        char* end = nullptr;
+        const unsigned long v = std::strtoul(line.c_str() + at, &end, 16);
+        if (end != line.c_str() + at) out.push_back(uint32_t(v));
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+bool AddHints(const fs::path& file, const std::vector<uint32_t>& found) {
+    std::vector<uint32_t> all = ReadHints(file);
+    const size_t had = all.size();
+    all.insert(all.end(), found.begin(), found.end());
+    std::sort(all.begin(), all.end());
+    all.erase(std::unique(all.begin(), all.end()), all.end());
+    if (all.size() == had) return false;
+    std::string text = "# entry points the recompiled code lacked, met at run time; odd for Thumb. The next preparation recompiles them.\n";
+    char b[16];
+    for (uint32_t a : all) { std::snprintf(b, sizeof b, "%08X\n", a); text += b; }
+    return WriteText(file, text);
 }
 
 bool CompileGameCode(const fs::path& dir, const fs::path& library, int* patched, const std::function<void(int)>& progress, std::string* err) {
@@ -424,7 +455,8 @@ int Prepare(const PrepareOptions& o) {
     const fs::path library = out / kLibrary, stamp = out / "smt4.key", gen = out / "c";
     std::vector<std::pair<std::string, std::string>> overrides;
     for (const fs::path& f : OverrideFiles(game / "overrides")) overrides.emplace_back(f.filename().u8string(), ReadText(f));
-    const std::string key = CacheKey(c.program_id, code_hash, overrides);
+    const std::vector<uint32_t> hints = ReadHints(out / kHintsFile);
+    const std::string key = CacheKey(c.program_id, code_hash, overrides, hints);
     if (ReadText(stamp) == key && fs::is_regular_file(library, ec)) {
         skip(2, "writing the game's code: already done");
         skip(3, "compiling the game's code: already done");
@@ -448,12 +480,29 @@ int Prepare(const PrepareOptions& o) {
     Line("  3dsrecomp " + std::string(kRecompilerCommit).substr(0, 7));
     SetEnv("CC", self.u8string());
     SetEnv("PRM_CTR_NO_CC", "1");
+    // the recompiler reads hints from <its data folder>/3dsrecomp/<title id>.hints: ours, never the player's own
+    const fs::path hint_home = out / "recompiler";
+    fs::remove_all(hint_home, ec);
+    fs::create_directories(hint_home / "3dsrecomp", ec);
+    if (!hints.empty()) {
+        std::string text;
+        for (uint32_t a : hints) text += Hex16(a).substr(8) + "\n";
+        if (!WriteText(hint_home / "3dsrecomp" / (Hex16(c.program_id) + ".hints"), text)) return Fail("cannot write " + hint_home.u8string());
+        Line("  " + std::to_string(hints.size()) + " entry points found at run time");
+    }
+#ifdef _WIN32
+    SetEnv("APPDATA", hint_home.u8string());
+#else
+    SetEnv("XDG_DATA_HOME", hint_home.u8string());
+#endif
     shown = -1;
     const int rc = Run({recompiler.u8string(), "build", image.u8string(), gen.u8string(), "--overrides", (game / "overrides").u8string()},
                        [&](const std::string& l) {
-                           // what it says about compiling is about the no-op compiler: the real one is step 3
-                           if (l.rfind("compiled ", 0) != 0 && l.rfind("built ", 0) != 0) Line("  " + l);
+                           // what it says about compiling is about the no-op compiler: the real one is step 3; its
+                           // note on the hints names another program, and our own line above says it
+                           if (l.rfind("compiled ", 0) != 0 && l.rfind("built ", 0) != 0 && l.find("Zakuro") == std::string::npos) Line("  " + l);
                        });
+    fs::remove_all(hint_home, ec);
     if (rc != 0) {
         const fs::space_info left = fs::space(out, ec);
         return Fail(!ec && left.available < (64ull << 20) ? "the disk of " + out.u8string() + " is full"
