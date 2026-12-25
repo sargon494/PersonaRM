@@ -317,7 +317,8 @@ impl App {
     fn play_ctr(&mut self, ctx: &egui::Context) {
         let g = &self.cfg.games[self.sel];
         let tool = disc::ctr_tool();
-        let program = disc::ctr_program();
+        // Native: personarm_ctr itself runs the game (`run`); Classic: the shipped game program
+        let program = if self.cfg.ctr.engine == "native" { tool.clone() } else { disc::ctr_program() };
         for t in [&tool, &program] {
             if !t.is_file() {
                 self.error = Some(format!("{} not found next to the launcher.", t.file_name().unwrap_or_default().to_string_lossy()));
@@ -349,7 +350,8 @@ impl App {
             (true, _, _) => self.error = Some("Preparation cancelled. PLAY starts it again.".into()),
             (false, true, Some(library)) => {
                 let _ = std::fs::create_dir_all(p.dir.join("data"));
-                let mut args = ctr_game_args(&p.image, &library, &p.dir.join("data"), self.settings.mute, self.cfg.ctr_scale);
+                let make = if p.program == disc::ctr_tool() { ctr_native_args } else { ctr_game_args }; // the engine PLAY picked
+                let mut args = make(&p.image, &library, &p.dir.join("data"), self.settings.mute, self.cfg.ctr_scale);
                 args.extend(p.extra);
                 self.launch(ctx, p.program, args, Some(p.dir));
             }
@@ -1086,6 +1088,10 @@ impl App {
             heading(ui, "OPTIONS");
             if ctr {
                 grid("opts").show(ui, |ui| {
+                    grid_row(ui, "Engine", |ui| {
+                        dirty |= combo(ui, "ctr_engine", &mut co.engine, &[("classic", "Classic"), ("native", "Native (new)")]);
+                        hint(ui, "Native is PersonaRM's own runtime, still in progress: window scale and mute apply, the screens, resolution and enhancements below do not yet; Esc closes it. Saves are shared by both.");
+                    });
                     grid_row(ui, "Window scale", |ui| {
                         dirty |= ui.horizontal(|ui| (0..=4u32).map(|n| ui.selectable_value(scale, n, if n == 0 { "Default".to_string() } else { format!("{n}x") }).changed()).fold(false, |a, b| a | b)).inner;
                         hint(ui, "Size of the window (both screens). Fullscreen: F11 in the game; Esc opens its menu.");
