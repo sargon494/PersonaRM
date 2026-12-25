@@ -137,6 +137,14 @@ int main() {
         CHECK(e.size() == 2 && near(e[0], 0) && near(e[1], 2.0 / 3) && od.size() == 1 && near(od[0], 1.0 / 3));
     }
     CHECK(PresentPhases(120, 5).size() == 2 && near(PresentPhases(120, 5)[1], 0.5));
+    // Vsync with interpolation: paced to the display unless 90/120 meet a 60 Hz display (that would halve the game).
+    CHECK(VsyncPaced(true, kFpsDisplay, false, 165, 165) && VsyncPaced(true, 120, false, 120, 165));
+    CHECK(VsyncPaced(true, kFpsDisplay, false, 60, 60) && VsyncPaced(true, 120, false, 120, 119.9));
+    CHECK(!VsyncPaced(true, 120, false, 120, 60) && !VsyncPaced(false, kFpsDisplay, false, 200, 200));
+    CHECK(!VsyncPaced(true, kFpsDisplay, true, 200, 200) && !VsyncPaced(true, 0, false, 60, 200));
+    // Timer pacing: a late in-between picture is dropped (game time kept), never the frame's first one.
+    CHECK(!DropLatePicture(0, 50'000'000, 10'000'000, 5'000'000));
+    CHECK(DropLatePicture(1, 12'600'000, 10'000'000, 5'000'000) && !DropLatePicture(1, 12'400'000, 10'000'000, 5'000'000));
     // Display rates (fps_target "display", timer paced): every present once, evenly spaced in game time, over an
     // hour of frames (60 Hz game; a 30 Hz game flips every other frame, the interpolator divides by 2 itself).
     for (double hz : {144.0, 143.96, 59.94, 165.0, 75.0, 239.76}) {

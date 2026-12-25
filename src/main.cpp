@@ -86,7 +86,7 @@ static void PrintUsage(const char* prog) {
               << "                     --input-script <file>  presses from lines <frame> <btn> [<n>] (# comments)\n"
               << "                     --watch-pc <hex>       log the first 20 hits of a PC (repeatable)\n"
               << "                     --encounters <r>       normal, reduced or none (gameplay patch, docs/SETTINGS.md)\n"
-              << "                     --skip-fmv             Start ends any movie (gameplay patch, docs/SETTINGS.md)\n"
+              << "                     --skip-fmv             every movie ends at once (gameplay patch, docs/SETTINGS.md)\n"
               << "                     --fast-loading         faster CD data reads (XA/movie streams stay real speed)\n"
               << "                     --text-speed <s>       normal, fast or instant (gameplay patch, docs/SETTINGS.md)\n"
               << "                     --recomp               run recompiled code linked into this build (local\n"
@@ -836,7 +836,7 @@ struct BootOptions {
     std::string mods;                // --mods: mod folders (only file mods here, docs/MOD_FILES.md)
     std::string encounters;          // --encounters normal|reduced|none (gameplay patch, docs/SETTINGS.md)
     std::string text_speed;          // --text-speed normal|fast|instant (gameplay patch)
-    bool skip_fmv = false;           // --skip-fmv: Start ends any movie (gameplay patch)
+    bool skip_fmv = false;           // --skip-fmv: every movie ends at once (gameplay patch)
     bool fast_loading = false;       // --fast-loading: faster CD data reads (docs/SETTINGS.md)
     uint64_t save_state_at = 0;      // --save-state-at N file: state at the end of frame N (0 = off)
     std::string save_state, load_state;  // --save-state-at file / --load-state file
@@ -953,6 +953,7 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
     }
     personarm::FileRedirect file_redirect;   // outlives the run: the engine reads the CD through it
     std::vector<std::string> gameplay_names;  // patches 0..n-1: reported with their counts at the end
+    personarm::TextWindowForce text_force;    // EP text speed, kept on the open windows each frame
     {
         personarm::GameplayOptions gameplay;
         if (!opt.encounters.empty() && !personarm::ParseEncounterRate(opt.encounters, gameplay.encounter_rate)) {
@@ -966,6 +967,7 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
         gameplay.skip_fmv = opt.skip_fmv;
         engine.SetFastLoading(opt.fast_loading);
         std::vector<personarm::GamePatch> patches = personarm::BuildGamePatches(engine.StateDiscId(), gameplay);
+        text_force = personarm::TextWindowFlags(engine.StateDiscId(), gameplay.text_speed);
         for (const auto& g : patches) gameplay_names.push_back(g.name), std::cout << "[gameplay] " << g.name << "\n";
         if (!opt.mods.empty()) {
             std::vector<personarm::GamePatch> files = personarm::InstallFileMods(engine, file_redirect, opt.mods);
@@ -1120,6 +1122,8 @@ static int RunBootHarness(const std::string& disc_path, const BootOptions& opt) 
     personarm::prof::StartFromEnv(native_modules, [&engine] { return engine.GetFrameCount(); });
     while (engine.GetFrameCount() < opt.max_frames && engine.GetState() == personarm::EngineState::Running) {
         engine.RunFrame();
+        personarm::ForceTextWindows(text_force, [&](uint32_t a, int n) { return engine.Read(a, uint32_t(n)); },
+                                    [&](uint32_t a, uint32_t v, int n) { engine.Write(a, v, uint32_t(n)); });
         {  // PRM_CDSTAT=1: log CD-ROM read state/mode changes per frame (loading measurements, docs/STEP5_PROFILE.md)
             static const bool cdstat = std::getenv("PRM_CDSTAT") != nullptr;
             static uint32_t last = ~0u;

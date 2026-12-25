@@ -2,6 +2,7 @@
 // Per-game gameplay options (text speed, ...) as GamePatch lists for Engine::SetGamePatches.
 // Options come from mod manifests ("gameplay": {"text_speed": "fast"}) and from the host command line.
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -9,7 +10,7 @@
 
 namespace personarm {
 
-/// Delay per glyph of the message windows: the game's own value, 1, or 0 (whole message at once).
+/// Message text: the game's pace, the game's own accelerated reveal (as with a button held), or a whole page at once.
 enum class TextSpeed { Normal, Fast, Instant };
 
 /// Random field encounters: the game's rate, about half as many, or none (scripted and boss battles stay).
@@ -18,7 +19,7 @@ enum class EncounterRate { Normal, Reduced, None };
 struct GameplayOptions {
     TextSpeed text_speed = TextSpeed::Normal;
     EncounterRate encounter_rate = EncounterRate::Normal;
-    bool skip_fmv = false;   // Start ends every movie (the game's own skip, otherwise only on some movies)
+    bool skip_fmv = false;   // every movie ends on its first frame (the game's own skip exit)
 };
 
 /// "normal" | "fast" | "instant" (case-insensitive). False for anything else (`out` untouched).
@@ -51,6 +52,16 @@ std::vector<GamePatch> BuildRevertPatches(const std::vector<GamePatch>& applied)
 
 /// RAM word holding the per-glyph text delay (0 = unknown disc); the game's own value is what "normal" means.
 uint32_t TextSpeedGlobal(const std::string& image);
+
+/// EP message windows (the message state's table of 10 window pointers, open bytes at +0x28): the flag bits
+/// (window +0x18) to keep set on every open window. 0x20 = the game's accelerated reveal (4 / delay glyphs a tick, text
+/// pauses skipped), 0x40 = a whole page at once. EP's messages carry their own delay (a control code writes window
+/// +0x36), so the global alone changes nothing there. bits 0 = nothing to do (normal, IS, unknown disc).
+struct TextWindowForce { uint32_t table = 0, bits = 0; };
+TextWindowForce TextWindowFlags(const std::string& image, TextSpeed speed);
+/// Once per frame: ORs `f.bits` into the flags of each open window (the game clears them as pages turn).
+void ForceTextWindows(const TextWindowForce& f, const std::function<uint32_t(uint32_t, int)>& read,
+                      const std::function<void(uint32_t, uint32_t, int)>& write);
 
 /// RAM word holding the scene mode of the disc (game state +0x10B0: 0x8007E298 JP disc 1, 0x8007F9B8 US; Innocent
 /// Sin +0x1098: 0x80079A18 Rev 1, 0x8007CAE8 translated), 0 when unknown. `image` as for BuildGamePatches. The scene

@@ -287,6 +287,8 @@ pub struct GameSettings {
     pub fmv_quality: String,
     /// `video.pgxp`: precise 3D vertices (GPU renderer at 2x or more).
     pub pgxp: bool,
+    /// `video.vsync`: one picture per refresh, no tearing; with frame interpolation it paces to the monitor.
+    pub vsync: bool,
     pub volume: u32,
     pub mute: bool,
     pub text_speed: String,
@@ -325,6 +327,7 @@ impl Default for GameSettings {
             fmv_fill: "off".into(),
             fmv_quality: "enhanced".into(),
             pgxp: false,
+            vsync: true,
             volume: 100,
             mute: false,
             text_speed: "normal".into(),
@@ -423,6 +426,7 @@ impl GameSettings {
             fmv_fill: s(&["video", "fmv_fill"], &d.fmv_fill),
             fmv_quality: s(&["video", "fmv_quality"], &d.fmv_quality),
             pgxp: b(&["video", "pgxp"], d.pgxp),
+            vsync: b(&["video", "vsync"], d.vsync),
             volume: u(&["audio", "master_volume"], d.volume).min(100),
             mute: b(&["audio", "mute"], d.mute),
             text_speed,
@@ -452,6 +456,7 @@ impl GameSettings {
         set(doc, &["video", "fmv_fill"], json!(self.fmv_fill));
         set(doc, &["video", "fmv_quality"], json!(self.fmv_quality));
         set(doc, &["video", "pgxp"], json!(self.pgxp));
+        set(doc, &["video", "vsync"], json!(self.vsync));
         if (1..=4).contains(&resolution) {
             set(doc, &["video", "resolution_scale"], json!(resolution));
         }
@@ -901,6 +906,10 @@ mod tests {
         s.apply(&mut doc, &serials(), 3);
         assert_eq!(doc["video"]["pgxp"], true);
         assert!(GameSettings::from_value(&doc, &serials()).pgxp);
+        assert_eq!(doc["video"]["vsync"], true); // on unless the file says otherwise
+        let mut off = doc.clone();
+        off["video"]["vsync"] = json!(false);
+        assert!(!GameSettings::from_value(&off, &serials()).vsync);
         assert_eq!(doc["launcher"]["x"], 1);
         assert_eq!(doc["video"]["window_scale"], 5);
         assert_eq!(doc["video"]["future_key"], "keep");
