@@ -30,6 +30,8 @@ personarm_ctr run <image> --native <library> --mute [--frames N] [--trace <file>
   ```
 
   Buttons: `A B X Y L R START SELECT UP DOWN LEFT RIGHT`. Presses that overlap are merged.
+- **Touch** in the window: the left mouse button on the bottom screen.
+- `--fast-until N` skips drawing (and the transfers to the screens) until frame N, to reach a late scene quickly.
 - **Keyboard and gamepads** (built with `-DPRM_WITH_SDL3=ON`), added on top of the script. Gamepads work without a
   window; the keyboard once the window has focus (the GPU part of milestone 1 opens it). Defaults, as SDL names
   the way the PS1 host's `input.keyboard` / `input.gamepad` tables write them:
