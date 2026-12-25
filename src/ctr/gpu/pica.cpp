@@ -324,6 +324,7 @@ Pica::Texture Pica::Bind(int unit) {
     if (t.params >> 28 & 7) ++stats.unknown;  // cube, shadow, projection: sampled as 2D
     t.data = host_((regs[r[3]] & 0x0FFFFFFF) << 3, uint32_t(t.w) * uint32_t(t.h) * uint32_t(bits) / 8);
     if (t.data) stats.texture_formats |= 1u << t.format;
+    if (t.data && on_texture) on_texture((regs[r[3]] & 0x0FFFFFFF) << 3, t.w, t.h, t.format, t.data);
     return t;
 }
 

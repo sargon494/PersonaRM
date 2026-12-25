@@ -4,7 +4,7 @@
 //   personarm_ctr ls <image> [path]
 //   personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]   (the game's code as a library, src/ctr/prepare.h)
 //   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]
-//                     [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]...
+//                     [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]
 //                     [--mute] [--dump-audio <wav>]   (src/ctr/runtime; the window and sound need PRM_WITH_SDL3)
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
@@ -16,6 +16,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -229,7 +230,7 @@ static std::vector<uint32_t> Screens(Runtime& rt) {
 // Saves go to --save-dir, else <--data>/user (the launcher's per-title data folder, where Zakuro keeps them too),
 // else ./user.
 static int Run(int argc, char** argv) {
-    std::string native, trace, script_path, save_dir, data, wav;
+    std::string native, trace, script_path, save_dir, data, wav, texture_dir;
     long frames = -1;  // headless 600, a window until it is closed
     bool window = false, mute = false;
     std::vector<std::pair<long, std::string>> dumps;  // (frame, png)
@@ -252,6 +253,7 @@ static int Run(int argc, char** argv) {
             i += 2;
         }
         else if (!std::strcmp(argv[i], "--window")) window = true;
+        else if (!std::strcmp(argv[i], "--dump-textures") && i + 1 < argc) texture_dir = argv[++i];
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
     if (native.empty()) { std::cerr << "run needs --native <library>, which prepare makes\n"; return 2; }
@@ -293,6 +295,22 @@ static int Run(int argc, char** argv) {
     FILE* t = nullptr;
     if (!trace.empty() && !(t = std::fopen(trace.c_str(), "w"))) { std::cerr << "cannot write " << trace << "\n"; return 1; }
     rt->SetTrace(t);
+    std::set<std::string> dumped;
+    if (!texture_dir.empty()) {  // each texture a draw reads, once per address, size, format and contents
+        rt->Gpu().on_texture = [&](uint32_t pa, int w, int h, uint32_t format, const uint8_t* bytes) {
+            uint32_t sum = 0;
+            for (size_t i = 0; i < size_t(w) * size_t(h) * size_t(personarm::ctr::gpu::TexelBits(format)) / 8; ++i) sum = sum * 31 + bytes[i];
+            char name[96];
+            std::snprintf(name, sizeof name, "%08X_%dx%d_f%u_%08X.png", pa, w, h, format, sum);
+            if (!dumped.insert(name).second) return;
+            std::vector<uint32_t> px(size_t(w) * size_t(h));
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) px[size_t(y) * size_t(w) + size_t(x)] = personarm::ctr::gpu::DecodeTexel(format, bytes, uint32_t(w), uint32_t(x), uint32_t(h - 1 - y));
+            const std::string file = (fs::u8path(texture_dir) / name).u8string();
+            std::fprintf(stderr, "frame %llu texture %s\n", static_cast<unsigned long long>(rt->frames), name);
+            personarm::PngCodec::EncodeToFile(file, w, h, reinterpret_cast<const uint8_t*>(px.data()));
+        };
+    }
     AudioOut sound;
     if (!sound.Open(wav, mute)) { std::cerr << "cannot write " << wav << "\n"; return 1; }
 #ifdef PRM_CTR_SDL
@@ -360,7 +378,7 @@ int main(int argc, char** argv) {
                      "       personarm_ctr ls <image> [path]\n"
                      "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
                      "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]\n"
-                     "                         [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]...\n"
+                     "                         [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]\n"
                      "                         [--mute] [--dump-audio <wav>]\n";
         return 2;
     }

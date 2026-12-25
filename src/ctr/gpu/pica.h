@@ -84,6 +84,8 @@ public:
     uint32_t regs[0x300] = {};
     ShaderUnit vs;
     Stats stats;
+    /// Debugging: called for each texture a draw binds (physical address, size, format, its bytes).
+    std::function<void(uint32_t paddr, int w, int h, uint32_t format, const uint8_t* data)> on_texture;
 
 private:
     struct Vertex { float pos[4], color[4], uv[3][2], uv0w; };

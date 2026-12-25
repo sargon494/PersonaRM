@@ -76,6 +76,16 @@ static void TestEtc1() {
     std::memcpy(&a[0], &alpha, 8);
     std::memcpy(&a[8], &block, 8);
     CHECK(DecodeTexel(ETC1A4, a.data(), 8, 1, 2) >> 24 == 0x55 && DecodeTexel(ETC1A4, a.data(), 8, 0, 0) >> 24 == 0);
+    // a tile is 32 bytes (64 with alpha): in a 16x16 texture the second tile starts at byte 32, the third (next row) at 64
+    std::vector<uint8_t> w(128, 0), wa(256, 0);
+    const uint64_t red = 0xFull << 60;
+    std::memcpy(&w[32], &red, 8);
+    std::memcpy(&w[64 + 8], &red, 8);
+    CHECK(DecodeTexel(ETC1, w.data(), 16, 8, 0) == 0xFF0202FFu && DecodeTexel(ETC1, w.data(), 16, 4, 8) == 0xFF0202FFu);
+    CHECK(DecodeTexel(ETC1, w.data(), 16, 0, 0) == 0xFF020202u);
+    std::memcpy(&wa[64], &alpha, 8);
+    std::memcpy(&wa[64 + 8], &red, 8);
+    CHECK(DecodeTexel(ETC1A4, wa.data(), 16, 9, 2) == 0x550202FFu);
 }
 
 // a command list: (data, header) then the extra words, padded to 8 bytes
