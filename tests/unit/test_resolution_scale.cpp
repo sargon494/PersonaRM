@@ -168,8 +168,25 @@ static void TestScaledSpriteStaysInItsCell() {
     assert(lim[0] == 0 && lim[1] == 3 && lim[2] == 5 && lim[3] == 9);
 }
 
+static void TestFineDither() {
+    // A dithered flat-grey gouraud quad at 4x: each block corner as 1x (TestGameSeesTheSame), and the pattern inside a
+    // block is fine (block + offset), not one value per block (a coarse grid the scene slides under).
+    Ps1Gpu g;
+    g.SetResolutionScale(4);
+    Send(g, kSetup);
+    Send(g, {0xE1000200, 0x38828282, XY(0, 0), 0x00828282, XY(32, 0), 0x00828282, XY(0, 32), 0x00828282, XY(32, 32)});
+    int differ = 0;
+    for (uint32_t by = 1; by < 6; ++by)
+        for (uint32_t bx = 1; bx < 6; ++bx) {
+            assert(Hi(g, bx * 4, by * 4) == g.ReadVram(bx, by));
+            for (uint32_t k = 1; k < 16; ++k) differ += Hi(g, bx * 4 + k % 4, by * 4 + k / 4) != Hi(g, bx * 4, by * 4);
+        }
+    assert(differ > 0);
+}
+
 int main() {
     TestFlatTriangleEdges();
+    TestFineDither();
     TestAxisAlignedShapesUpscaleExactly();
     TestGameSeesTheSame();
     TestHostDisplay();

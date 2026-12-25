@@ -69,13 +69,14 @@ as-is, unknown ones preserved) with a warning.
 | `integer_scaling` | bool; largest whole multiple of the picture that fits, else plain fit | false | honoured |
 | `show_status_icons` | bool | true | small semi-transparent badges in the top-right corner of the window while a gameplay trick is active (`ENC OFF`/`ENC 1/2`, `BTL x2`/`x3`, `FMV >>`, `TXT >>`/`>>>`) and `FF >>` while fast-forward is held. Host overlay only: never in `--screenshot`, `--dump-dir` or the interpolator. The short message shown for 2 s when F1-F4 change an option is always on |
 | `aspect` | `4:3`, `stretch` (fill the window) | `4:3` | honoured |
-| `vsync` | bool | false | honoured; ignored with `--unthrottled`. With interpolation only when the present rate is the display's (`fps_target` `"display"`, or 90/120 within 1 Hz of the refresh rate): the pictures are then paced to the vblanks (see below). Otherwise it is turned off with a `[video] ... vsync off (fps_target is not the display rate ...)` line, because it would slow the game down |
+| `vsync` | bool | false (the launcher writes `true` unless you turn it off) | honoured; ignored with `--unthrottled`. With interpolation the pictures are paced to the vblanks at the display's rate (see below) when `fps_target` is `"display"` or the display is faster than 60 Hz (90/120 on a 165 Hz screen then present 165/s). 90/120 on a 60 Hz display keep the timer (`[video] ... vsync off (fps_target above this 60 Hz display)`), because vsync would slow the game down |
 | `fps_target` | `30`, `60`, `90`, `120`, `"display"` | 60 | the pictures presented per second; the game always runs at 60 Hz (game speed and audio never change). `60` = native; `30` = every other frame is presented (low-end PCs, battery; the skipped frame's host conversion is skipped too); `90` = frame interpolation, 3 pictures per 2 game frames (interpolation phases 0, 2/3, 1/3); `120` = interpolation, 2 per frame; `"display"` = interpolation at the refresh rate of the display the window is on (144, 143.96, 165, 59.94... as SDL reports it; read again when the window moves to another display or its mode changes; 60 when unknown), for example 2.4 pictures per game frame at 144 Hz. Same as `--interp N` / `--interp display` (`--interp 0` = 60). Interpolation is display only and one game frame late |
 
 **Display rate and vsync.** `fps_target` `"display"` without vsync paces the pictures with a timer at the
 display's rate (picture i shows game time i × 60 / rate frames: even motion at any rate, no drift over hours,
-but the timer is not locked to the vblanks, so it can tear). With `vsync: true` (or 90/120 on a display of that
-rate) the display takes one picture per vblank, so each picture is given the game time of its own vblank, one
+but the timer is not locked to the vblanks, so it can tear). Each in-between picture is a replay of the frame on
+the CPU; when they do not all fit in a frame (a 200 Hz display, a slow CPU), the late ones are dropped, so the game
+and its audio keep full speed and fewer pictures are shown. With `vsync: true` the display takes one picture per vblank, so each picture is given the game time of its own vblank, one
 refresh period after the previous one, and is presented 2 periods ahead: the swap queue then absorbs an emulated
 frame that takes longer than a period. The game clock is still the wall clock (a frame is emulated when a
 picture's vblank passes it; more than 6 frames behind, after a stall, the debt is dropped), so game speed, audio,
@@ -137,9 +138,9 @@ disc is given (`personarm_sdl`, `personarm --boot`, `personarm_native`, the laun
 | key | meaning | CLI equivalent |
 |---|---|---|
 | `memcard1`, `memcard2` | raw `.mcd` path per slot | `--memcard1/2` |
-| `text_speed` | `normal`, `fast`, `instant` | `--text-speed` |
+| `text_speed` | `normal`, `fast` (the game's own accelerated reveal, as with a button held: about 4x on EP, text pauses skipped), `instant` (a whole page at once) | `--text-speed` |
 | `encounter_rate` | `normal` (default), `reduced` (about half the random battles), `none` (no random battles; scripted and boss battles still happen) | `--encounters` |
-| `skip_fmv` | `true`: Start ends any movie (the game's own skip path; without it the new-game opening and some story movies cannot be skipped) | `--skip-fmv` |
+| `skip_fmv` | `true`: every movie ends on its first frame (the game's own skip exit), the intro and the new-game opening included | `--skip-fmv` |
 | `battle_speed` | `1` (default), `2`, `3`: emulated frames per 1/60 s while a battle is on screen (scene mode word `& 0xFF == 2`: JP `0x8007E298`, US `0x8007F9B8`; *Innocent Sin* Rev 1 `0x80079A18`, translated `0x8007CAE8`). Like fast-forward: one picture in N, battle sound dropped; the field runs at normal speed and the battle itself is the same. Capped by how fast the PC emulates | `--battle-speed` |
 | `fast_loading` | `true`: CD data reads run 8x faster (sectors and the drive's pause), so maps, battles and menus load sooner; movies, XA voice and music (read in XA or CD-DA mode) keep the real speed, and the drive still waits for the game to take each sector. Default `false` (the real 2x drive). Any disc; not part of save states. Loads end about 0.75-2.6 s sooner, not 8x: the games' fades and own pacing stay ([STEP5_PROFILE.md](STEP5_PROFILE.md#result-fast-loading)) | `--fast-loading` |
 | `mods` | mods directory | `--mods` |
@@ -151,7 +152,9 @@ fan-translated one ([INNOCENT_SIN.md](INNOCENT_SIN.md#gameplay-options)). The pa
 boot EXE hash, as in save states); the settings stay under `game.SLPS-02100` for both images. On another disc or image,
 or when the game's code is not the expected one, the option is skipped with a line on stderr (`[GAMEPLAY] ... no patch for disc ...` or `[PATCH] ... skipped`) and
 the game runs untouched. Left at their defaults they change nothing. `encounter_rate` and `skip_fmv` rewrite a few
-instructions of the field / movie code each time it is loaded: with `recomp` that code then runs interpreted.
+instructions of the field / movie code each time it is loaded: with `recomp` that code then runs interpreted. EP's
+messages set their own reveal delay, so on EP `text_speed` also sets a flag on each open message window every frame
+(window +0x18: `0x20` accelerated, `0x40` whole page; window table at `0x8007CEA0` JP, `0x8007E5C0` US).
 
 ## Hotkeys
 
@@ -191,7 +194,8 @@ a dropdown for the gamepad button; conflicts swap, game keys are refused on thei
   The patches are rebuilt on the spot: if the code they rewrite is already loaded they take effect at once, otherwise
   the notice says `(applies from the next area)` (encounters) or `(applies from the next movie)` (skip movies). Going
   back to the original encounter / movie code restores it at once. Text speed back to `normal` restores the game's own
-  delay when it was seen this session, else `(applies after restart)`. A disc with no patch for the option logs
+  delay when it was seen this session, else `(applies after restart)` (EP: windows open when you switch back keep
+the faster pace until they close). A disc with no patch for the option logs
   `[GAMEPLAY] ... no patch for disc` and the notice says it is not supported.
 - **On screen**: every action shows a toast at the bottom (2 s, fading) and on stderr / the window title, drawn before
   the present and never in screenshots or frame dumps. The gameplay tricks also show badges top-right (`video.show_status_icons`),

@@ -39,6 +39,12 @@
 
 using namespace personarm;
 
+#ifdef _WIN32
+// Hybrid-graphics laptops: ask the NVIDIA / AMD drivers for the discrete GPU (else the exe may render on the iGPU).
+extern "C" __declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+extern "C" __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+#endif
+
 static void Usage() {
     std::fprintf(stderr, "Usage: personarm_sdl <disc.cue or .chd> [options]\n"
                          "  --frames N           quit after N emulated frames\n"
@@ -75,8 +81,8 @@ static void Usage() {
                          "                       manifest \"gameplay\": {\"text_speed\": ...} (this flag wins). EP disc 1 and IS\n"
                          "  --encounters E       random encounters: normal (default), reduced (about half) or none\n"
                          "                       (scripted and boss battles stay). EP disc 1 and IS\n"
-                         "  --skip-fmv           Start ends any movie (the game's own skip; without this flag only\n"
-                         "                       some movies can be skipped). EP disc 1 and IS\n"
+                         "  --skip-fmv           every movie ends on its first frame (the game's own skip exit).\n"
+                         "                       EP disc 1 and IS\n"
                          "  --fast-loading       faster CD data reads: shorter loading (game.fast_loading; movies, XA\n"
                          "                       audio and music stay at the real speed)\n"
                          "  --battle-speed N     1 (default), 2 or 3 emulated frames per 1/60 s while in battle (like\n"
@@ -170,9 +176,9 @@ int main(int argc, char** argv) {
         SDL_Quit();
         return EXIT_FAILURE;
     }
-    // Vsync with interpolation only when the present rate is the display's (vsync_paced: one picture per vblank,
-    // the game clock stays the wall clock); else it would throttle a 120 Hz --interp to a 60 Hz display (game at
-    // half speed). It defeats --unthrottled.
+    // Vsync with interpolation paces to the display (vsync_paced: one picture per vblank, the game clock stays the
+    // wall clock, host::VsyncPaced); a 120 Hz --interp on a 60 Hz display stays timer-paced (vsync would halve the
+    // game). It defeats --unthrottled.
     bool vsync = false, vsync_paced = false;
     double refresh = 60;  // the window's display, Hz
     host::VsyncPacer pacer;
@@ -181,15 +187,16 @@ int main(int argc, char** argv) {
         const double r = !dm ? 0 : dm->refresh_rate_numerator > 0 && dm->refresh_rate_denominator > 0
                                        ? double(dm->refresh_rate_numerator) / dm->refresh_rate_denominator : dm->refresh_rate;
         refresh = r > 0 ? r : 60;  // unknown: assume 60
-        if (display_rate) present_hz = refresh;
+        present_hz = display_rate ? refresh : host::PresentHz(cfg.video);
         pacer.SetRefresh(refresh);
-        vsync_paced = cfg.video.vsync && interp_hz && !unthrottled && std::abs(present_hz - refresh) <= 1;
+        vsync_paced = host::VsyncPaced(cfg.video.vsync, interp_hz, unthrottled, present_hz, refresh);
+        if (vsync_paced) present_hz = refresh;
         vsync = vsync_paced || (cfg.video.vsync && !interp_hz && !unthrottled);
         if (!SDL_SetRenderVSync(renderer, vsync ? 1 : 0)) std::fprintf(stderr, "vsync: %s\n", SDL_GetError());
         if (interp_hz)
             std::printf("[video] display %.3f Hz, presenting %.3f/s, vsync %s\n", refresh, present_hz,
                         vsync_paced ? "on (paced to vblanks)"
-                        : cfg.video.vsync && !unthrottled ? "off (fps_target is not the display rate; \"display\" is)" : "off");
+                        : cfg.video.vsync && !unthrottled ? "off (fps_target above this 60 Hz display)" : "off");
     };
     update_display();
     std::string window_mode = hidden ? "windowed" : cfg.video.window_mode;
@@ -282,12 +289,14 @@ int main(int argc, char** argv) {
     FileRedirect file_redirect;
     GameplayOptions gameplay;
     std::vector<GamePatch> option_patches, file_patches;  // the options' patches (live toggles rebuild them), file mods
+    TextWindowForce text_force;  // EP text speed: window flags kept set each frame
     {
         if (!game.mods.empty()) gameplay = LoadGameplayMods(game.mods, engine.DiscSerial());
         if (!game.text_speed.empty()) ParseTextSpeed(game.text_speed, gameplay.text_speed);
         if (!game.encounter_rate.empty()) ParseEncounterRate(game.encounter_rate, gameplay.encounter_rate);
         gameplay.skip_fmv = game.skip_fmv.value_or(false);
         option_patches = BuildGamePatches(engine.StateDiscId(), gameplay);  // per image; logs what the disc lacks
+        text_force = TextWindowFlags(engine.StateDiscId(), gameplay.text_speed);
         std::vector<GamePatch> patches = option_patches;
         for (const GamePatch& g : patches) std::printf("[gameplay] %s\n", g.name.c_str());
         if (!game.mods.empty()) {
@@ -546,6 +555,7 @@ int main(int argc, char** argv) {
         ParseEncounterRate(game.encounter_rate.empty() ? "normal" : game.encounter_rate, gameplay.encounter_rate);
         gameplay.skip_fmv = game.skip_fmv.value_or(false);
         option_patches = BuildGamePatches(image, gameplay);
+        text_force = TextWindowFlags(image, gameplay.text_speed);
         std::vector<GamePatch> all = option_patches;
         all.insert(all.end(), file_patches.begin(), file_patches.end());
         engine.SetGamePatches(std::move(all));
@@ -698,6 +708,8 @@ int main(int argc, char** argv) {
 
         const uint64_t run_t0 = SDL_GetTicksNS();
         engine.RunFrame();  // with --resolution-scale this includes the scaled raster pass
+        ForceTextWindows(text_force, [&](uint32_t a, int n) { return engine.Read(a, uint32_t(n)); },
+                         [&](uint32_t a, uint32_t v, int n) { engine.Write(a, v, uint32_t(n)); });
         run_ns += SDL_GetTicksNS() - run_t0;
 
         engine.TakeAudio(pcm);
@@ -777,7 +789,13 @@ int main(int argc, char** argv) {
         if (phases.empty() && (use_gpu || (max_frames && frame >= max_frames && !screenshot.empty()))) phases = {0.0};
         if (phases.empty()) { pace(slot_ns); continue; }
         int sub = int(phases.size());
+        const uint64_t sub_ns = uint64_t(double(slot_ns * 60) / std::max(present_hz, 60.0));  // one present period
         for (int s = 0; s < sub; ++s) {
+            if (!vsync_paced && !unthrottled && !(max_frames && frame >= max_frames) &&
+                host::DropLatePicture(s, SDL_GetTicksNS(), next, sub_ns)) {
+                next += sub_ns;  // its slot passes unshown: the game clock keeps the wall clock
+                continue;
+            }
             const std::vector<uint16_t>* vram = &gpu.GetVram();
             const std::vector<uint8_t>* drawn = &gpu.GetDrawn();
             GpuDisplayArea d = gpu.GetDisplayArea();
@@ -988,7 +1006,7 @@ int main(int argc, char** argv) {
                     }
             }
             if (!vsync_paced)  // before the present: even spacing at 90 (whole rates: = the integer division)
-                pace(uint64_t(double(slot_ns * 60) / std::max(present_hz, 60.0)));
+                pace(sub_ns);
             else if (const uint64_t wait = pacer.Wait(SDL_GetTicksNS())) SDL_DelayPrecise(wait);  // 2 vblanks ahead
             if (stats) {
                 const uint64_t tp = SDL_GetTicksNS();

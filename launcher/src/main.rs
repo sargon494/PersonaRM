@@ -808,6 +808,10 @@ fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> boo
             dirty |= ui.checkbox(&mut s.pgxp, "PGXP").changed();
             hint(ui, "Steadier 3D: no wobble or swimming textures when the camera moves. GPU renderer at 2x or more.");
         });
+        grid_row(ui, "VSync", |ui| {
+            dirty |= ui.checkbox(&mut s.vsync, "Sync to the monitor").changed();
+            hint(ui, "No tearing. Above 60 FPS it also paces the in-between pictures to your monitor's refresh rate.");
+        });
         grid_row(ui, "Frame rate", |ui| {
             ui.horizontal(|ui| {
                 for f in [30, 60, 90, 120] {

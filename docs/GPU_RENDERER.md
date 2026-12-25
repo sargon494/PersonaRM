@@ -99,7 +99,10 @@ primitives with the same pipeline, scissor and HD image become one draw call.
   the UV grows toward). Without it the fine samples of a sprite's or glyph's last 1x row reached its far UV
   and drew the next sprite cell's row: a thin line under feet and letters (the compass `N`), cell outlines,
   dark seams between floor tiles. 1x is unchanged.
-- **Dithering**: the 4×4 table indexed by (pixel / s) & 3, applied in the 8-bit domain before `>> 3`.
+- **Dithering**: the 4×4 table indexed by (pixel / s + pixel % s) & 3, applied in the 8-bit domain before `>> 3`:
+  each s×s block's corner gets the 1x value, the rest a pattern s times finer. Indexed by pixel / s alone the
+  pattern was s×s blocks, a coarse grid fixed to the screen that floors, characters and glass slid under (shimmer
+  while walking at Auto scale). The software renderer's scaled pass does the same.
 - **Semi-transparency**: fixed-function blending on c5 << 3 values (exact in 8 bits): B/2+F/2 = `ONE, CONSTANT(0.5)` with
   the shader halving F; B+F = `ONE, ONE`; B−F = reverse subtract; B+F/4 = `ONE, ONE` with the shader
   writing `c5 >> 2`. Untextured semi primitives blend all pixels. Textured ones are drawn twice: opaque

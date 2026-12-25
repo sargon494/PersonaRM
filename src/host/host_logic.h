@@ -47,6 +47,20 @@ private:
     double shown_ = 0, next_ = 0;  // the vblank (ns) of the last presented picture, of the one being made
 };
 
+/// Vsync pacing with interpolation: the display's rate decides. On when vsync is on and the present rate is the
+/// display's ("display"), or the display is faster than 60 Hz (a fixed 90/120 then presents at e.g. 165 instead of
+/// silently turning vsync off); a fixed 90/120 on a 60 Hz display stays timer-paced (vsync would halve the game).
+inline bool VsyncPaced(bool vsync, int interp_hz, bool unthrottled, double present_hz, double refresh) {
+    return vsync && interp_hz && !unthrottled && (refresh > 61 || (present_hz - refresh <= 1 && refresh - present_hz <= 1));
+}
+
+/// Timer-paced interpolation (no vsync pacing): drop the in-between picture `s` (> 0) of a frame when its present
+/// `deadline` (ns) is more than half a present period (`sub_ns`) gone by. A synthesized picture is a CPU replay of the
+/// frame; when they do not fit (a 200 Hz display), presenting them all would slow the game and starve the audio.
+inline bool DropLatePicture(int s, uint64_t now, uint64_t deadline, uint64_t sub_ns) {
+    return s > 0 && now > deadline + sub_ns / 2;
+}
+
 /// Where the picture goes: whole window if `stretch`, else the aw:ah box (default 4:3); with `integer` the
 /// box is the largest whole multiple of (tex_h*aw/ah) x tex_h that fits (else the plain fit).
 Rect PresentRect(int win_w, int win_h, bool stretch, bool integer, int tex_h, int aw = 4, int ah = 3);
@@ -172,7 +186,7 @@ struct HostOptions {
     bool save_settings = false;     // --save-settings: write the effective settings back to the file
     int load_slot = -1;             // --load-state N: load save-state slot N right after boot (as F8)
     std::string record_input;       // --record-input F: write the played pad presses as an --input-script
-    bool skip_fmv = false;          // --skip-fmv: Start ends any movie (false = the settings file decides)
+    bool skip_fmv = false;          // --skip-fmv: every movie ends at once (false = the settings file decides)
     bool fast_loading = false;      // --fast-loading: faster CD data reads (false = the settings file decides)
     bool pgxp = false;              // --pgxp: PGXP-style vertex precision (false = the settings file decides)
     bool stats = false, unthrottled = false, hidden = false;

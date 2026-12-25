@@ -36,6 +36,12 @@
 #include <SDL3/SDL.h>
 #endif
 
+#if defined(_WIN32) && defined(PRM_CTR_WINDOW)
+// Hybrid-graphics laptops: ask the NVIDIA / AMD drivers for the discrete GPU.
+extern "C" __declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+extern "C" __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+#endif
+
 using namespace personarm::ctr;
 namespace fs = std::filesystem;
 

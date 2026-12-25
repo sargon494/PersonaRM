@@ -62,7 +62,8 @@ int main() {
     const auto pf = BuildGamePatches("SLPS_027.85", fast), pi = BuildGamePatches("SLPS-02785", instant);
     CHECK(pf.size() == 1 && pi.size() == 1);
     CHECK(pf[0].trigger == 0x8007CF14u && pf[0].write.address == 0x8007CF14u && pf[0].only_if_nonzero);
-    CHECK((pf[0].write.bytes == std::vector<uint8_t>{1, 0, 0, 0}) && (pi[0].write.bytes == std::vector<uint8_t>{0, 0, 0, 0}));
+    // never 0, instant too: the game divides by it while a button is held (EP's speed comes from the window flags)
+    CHECK((pf[0].write.bytes == std::vector<uint8_t>{1, 0, 0, 0}) && (pi[0].write.bytes == std::vector<uint8_t>{1, 0, 0, 0}));
     CHECK(pf[0].expect.size() == 1 && pf[0].expect[0].address == 0x8001C6A0u);
     const auto pu = BuildGamePatches("SLUS_011.58", fast);   // US disc 1: same code, shifted
     CHECK(pu.size() == 1 && pu[0].trigger == 0x8007E634u && pu[0].expect[0].address == 0x8001C734u);
@@ -98,16 +99,19 @@ int main() {
     both.encounter_rate = EncounterRate::None;
     CHECK(BuildGamePatches("SLPS-02785", both).size() == 2);
 
-    // Skip FMV: F0000's "no skip" jump (mode 0) retargeted to the Start check.
+    // Skip FMV: F0000's mode dispatch becomes "not stopped yet (s6): take the skip exit".
     GameplayOptions skip;
     skip.skip_fmv = true;
     CHECK(BuildGamePatches("SLPS-02786", skip).empty());
     const auto sj = BuildGamePatches("SLPS-02785", skip), su = BuildGamePatches("SLUS-01158", skip);
     CHECK(sj.size() == 1 && su.size() == 1 && sj[0].name == "skip_fmv");
     CHECK(sj[0].trigger == 0x80093BA4u && sj[0].expect[0].address == 0x80093B48u && sj[0].expect[0].bytes.size() == 96);
-    CHECK(sj[0].write.address == 0x80093B64u && word(sj[0].write.bytes, 0) == 0x08024EE2u);   // j 0x80093B88
-    CHECK(word(sj[0].expect[0].bytes, 7 * 4) == 0x08024F0Cu);                                   // was j 0x80093C30
-    CHECK(su[0].write.address == 0x80097B64u && word(su[0].write.bytes, 0) == 0x08025EE2u);   // US: slot 0x80097000
+    CHECK(sj[0].write.address == 0x80093B48u && sj[0].write.bytes.size() == 16);
+    CHECK(word(sj[0].write.bytes, 0) == 0x16C00039u && word(sj[0].write.bytes, 8) == 0x08024F0Au);  // bnez s6,+0xE8; j 0x80093C28
+    CHECK(word(sj[0].write.bytes, 4) == 0 && word(sj[0].write.bytes, 12) == 0);                     // delay slots
+    CHECK(word(sj[0].expect[0].bytes, 22 * 4) == 0x08024F0Au);   // the game's own Start skip jumps to the same exit
+    CHECK(su[0].write.address == 0x80097B48u && word(su[0].write.bytes, 8) == 0x08025F0Au);   // US: slot 0x80097000
+    CHECK(word(su[0].expect[0].bytes, 22 * 4) == 0x08025F0Au);
 
     // Battle flag: scene mode word per disc; mode 2 (field encounters store 0x1002) = battle overlay.
     CHECK(SceneModeAddress("SLPS_027.85") == 0x8007E298u && SceneModeAddress("SLUS-01158") == 0x8007F9B8u);
@@ -118,7 +122,7 @@ int main() {
     const auto rv = BuildRevertPatches(er), rn = BuildRevertPatches(sj);
     CHECK(rv.size() == 1 && rv[0].trigger == er[0].trigger && rv[0].write.address == er[0].write.address);
     CHECK(rv[0].write.bytes == std::vector<uint8_t>(orig.begin() + 0x20, orig.begin() + 0x3C) && rv[0].expect[0].bytes == eb);
-    CHECK(rn.size() == 1 && word(rn[0].write.bytes, 0) == 0x08024F0Cu && word(rn[0].expect[0].bytes, 0) == 0x08024EE2u);
+    CHECK(rn.size() == 1 && word(rn[0].write.bytes, 0) == 0x24020002u && word(rn[0].expect[0].bytes, 0) == 0x16C00039u);
     CHECK(BuildRevertPatches(pf).empty() && BuildRevertPatches({}).empty());
     CHECK(TextSpeedGlobal("SLPS-02785") == 0x8007CF14u && TextSpeedGlobal("SLUS_011.58") == 0x8007E634u && TextSpeedGlobal("") == 0);
 
@@ -157,10 +161,36 @@ int main() {
     CHECK(word(irr[0].write.bytes, 8) == 0 && word(irr[0].write.bytes, 12) == 0x0802AE62u);   // as guarded
     const auto irv = BuildRevertPatches(irr);
     CHECK(irv.size() == 1 && word(irv[0].write.bytes, 0) == 0x00021C43u && word(irv[0].write.bytes, 16) == 0x00031840u);
-    // skip movies: F137's mode-0 jump (word 7 of 0x80093AF4) to the Start check
-    CHECK(ir[2].trigger == 0x80093B50u && ir[2].write.address == 0x80093B10u && word(ir[2].write.bytes, 0) == 0x08024ECBu);
+    // skip movies: F137's dispatch (0x80093AF4) becomes "not stopped yet (s4): take the skip exit 0x80093B64"
+    CHECK(ir[2].trigger == 0x80093B50u && ir[2].write.address == 0x80093AF4u && word(ir[2].write.bytes, 0) == 0x1680001Du &&
+          word(ir[2].write.bytes, 8) == 0x08024ED9u);
     CHECK(word(ir[2].expect[0].bytes, 7 * 4) == 0x08024EDBu && word(ir[2].expect[0].bytes, 14 * 4) == 0x2508DC48u);
-    CHECK(word(it[2].expect[0].bytes, 14 * 4) == 0x25080D18u && it[2].write.address == 0x80093B10u);
+    CHECK(word(it[2].expect[0].bytes, 14 * 4) == 0x25080D18u && it[2].write.address == 0x80093AF4u);
+
+    // EP text speed: the open message windows get the game's own fast-reveal flag each frame (messages set their delay).
+    CHECK(TextWindowFlags("SLUS-01158", TextSpeed::Normal).bits == 0 && TextWindowFlags(r1, TextSpeed::Fast).bits == 0);
+    CHECK(TextWindowFlags("SLPS-02786", TextSpeed::Fast).bits == 0);
+    const TextWindowForce tu = TextWindowFlags("SLUS-01158#a3e55705eec9f1e5", TextSpeed::Fast);
+    const TextWindowForce tj = TextWindowFlags("SLPS-02785", TextSpeed::Instant);
+    CHECK(tu.table == 0x8007E5C0u && tu.bits == 0x20u && tj.table == 0x8007CEA0u && tj.bits == 0x40u);
+    {
+        std::vector<uint8_t> ram(0x200000, 0);
+        auto rd = [&](uint32_t a, int n) { uint32_t v = 0; for (int i = 0; i < n; ++i) v |= uint32_t(ram[(a & 0x1FFFFF) + i]) << (8 * i); return v; };
+        int writes = 0;
+        auto wr = [&](uint32_t a, uint32_t v, int n) { ++writes; for (int i = 0; i < n; ++i) ram[(a & 0x1FFFFF) + i] = uint8_t(v >> (8 * i)); };
+        const uint32_t t = 0x7E5C0;
+        auto put = [&](uint32_t a, uint32_t v) { for (int i = 0; i < 4; ++i) ram[a + i] = uint8_t(v >> (8 * i)); };
+        put(t + 0, 0x801B49B8u); ram[t + 0x28] = 1;               // window 0 open
+        put(0x1B49B8 + 0x18, 0x1u);
+        put(t + 4, 0x801B5000u);                                  // window 1 closed: untouched
+        put(t + 8, 0x00FFFFFFu); ram[t + 0x2A] = 1;               // open byte but no pointer: untouched
+        ForceTextWindows(tu, rd, wr);
+        CHECK(rd(0x801B49D0u, 4) == 0x21u && rd(0x801B5018u, 4) == 0 && writes == 1);
+        ForceTextWindows(tu, rd, wr);   // already set: no write
+        CHECK(writes == 1);
+        ForceTextWindows(TextWindowForce{}, rd, wr);
+        CHECK(writes == 1);
+    }
 
     std::printf("test_gameplay_patches: %d failures\n", g_fail);
     return g_fail == 0 ? 0 : 1;

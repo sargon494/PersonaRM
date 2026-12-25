@@ -138,7 +138,9 @@ float4 main(VOut i) : SV_Target {
         c8 = (fl & 2u) ? (t5 << 3) : ((t5 * c8) >> 4);
     }
     int d = 0;
-    if (fl & 4u) { uint2 p = uint2(i.pos.xy) / s; d = kD[(p.y & 3u) * 4u + (p.x & 3u)]; }
+    // Dither per fine pixel: block + offset in the block, so each block corner keeps the 1x value but the pattern is
+    // s times finer (as s x s blocks it was a coarse screen-fixed grid the scene slid under: shimmer while moving).
+    if (fl & 4u) { uint2 q = uint2(i.pos.xy), p = q / s + q % s; d = kD[(p.y & 3u) * 4u + (p.x & 3u)]; }
     int3 c5 = clamp(c8 + d, 0, 255) >> 3;
     float3 f = float3(c5) * (8.0 / 255.0);
     if (blend) {

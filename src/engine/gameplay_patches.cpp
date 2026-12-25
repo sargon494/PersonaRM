@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <sstream>
 
@@ -149,6 +150,25 @@ uint32_t TextSpeedGlobal(const std::string& image) {
     return 0;
 }
 
+TextWindowForce TextWindowFlags(const std::string& image, TextSpeed speed) {
+    if (speed == TextSpeed::Normal) return {};
+    // text_init's `sw a2,0x74(a3)`: a3 = the message state, whose first words are the window table.
+    const bool ep = SiteMatches("SLPS02785", image) || SiteMatches("SLUS01158", image);
+    return ep ? TextWindowForce{TextSpeedGlobal(image) - 0x74, speed == TextSpeed::Instant ? 0x40u : 0x20u} : TextWindowForce{};
+}
+
+void ForceTextWindows(const TextWindowForce& f, const std::function<uint32_t(uint32_t, int)>& read,
+                      const std::function<void(uint32_t, uint32_t, int)>& write) {
+    if (!f.bits) return;
+    for (uint32_t i = 0; i < 10; ++i) {
+        if (!read(f.table + 0x28 + i, 1)) continue;  // slot not open
+        const uint32_t win = read(f.table + 4 * i, 4);
+        if ((win & 0xFFE00003u) != 0x80000000u) continue;  // not a main-RAM pointer
+        const uint32_t flags = read(win + 0x18, 4);
+        if ((flags & f.bits) != f.bits) write(win + 0x18, flags | f.bits, 4);
+    }
+}
+
 std::vector<GamePatch> BuildGamePatches(const std::string& image, const GameplayOptions& options) {
     std::vector<GamePatch> patches;
     // Disc 1: text_init stores the per-glyph delay with `sw a2,0x74(a3)` into a global, which
@@ -169,12 +189,11 @@ std::vector<GamePatch> BuildGamePatches(const std::string& image, const Gameplay
         g.trigger = site.global;
         g.only_if_nonzero = true;   // crt0 clears it to 0: leave that alone
         g.expect.push_back({site.store_pc, Le32(site.store)});  // text_init's store of this EXE
-        // Innocent Sin never gets 0: with a button held its text draw (0x8001BB74, translated 0x8001BE74) divides by
-        // this delay to add letters, and by 0 it loops ~4 billion times (a freeze); the translated image also keeps
-        // delay - 1 per window. EP only divides in a path its message code never asks for.
+        // Never 0: with a button held both games divide by this delay to add letters (EP US 0x8001E290, IS 0x8001BB74,
+        // translated 0x8001BE74), and by 0 that loops ~4 billion times (a freeze). EP's messages set their own delay
+        // (a control code writes window +0x36), so there the speed comes from TextWindowFlags; on IS this write is it.
         // shortcut: on IS instant = fast (translated: whole line at once); a true 0 needs a patch of resident code.
-        const bool zero = options.text_speed == TextSpeed::Instant && site.store != 0xAF8600C4u;
-        g.write = {site.global, Le32(zero ? 0u : 1u)};
+        g.write = {site.global, Le32(1u)};
         patches.push_back(std::move(g));
     }
     if (options.text_speed != TextSpeed::Normal && !found) unsupported("text_speed", TextSpeedName(options.text_speed));
@@ -252,29 +271,31 @@ std::vector<GamePatch> BuildGamePatches(const std::string& image, const Gameplay
     // the mode: 1 = Start, 2 = Cross, 3 = any button (pad edge bytes 0x80083860[] JP, 0x80084F80[]
     // US, bit 7 = pressed this frame; [14] = Start), 4 = countdown; 0 = no skip (the new game opening,
     // movie 1). A skip calls the stream stop (0x800935D0 JP) and takes the game's own "skipped" exit
-    // (screen cleared, then back to the caller as at the end). The patch sends mode 0 to the Start
-    // check: its `j <no check>` becomes `j <mode 1 check>`. Trigger = last guarded word.
+    // (screen cleared, then back to the caller as at the end). Trigger = last guarded word.
     // Innocent Sin: the movie overlay is F137 (same slot); play_movie 0x800939FC dispatches on the mode in fp (1 Start,
-    // 2 Cross, 3 any button; pad bytes 0x8007DC48[], translated 0x80080D18[]) and the same `j` (word 7) skips the checks.
+    // 2 Cross, 3 any button; pad bytes 0x8007DC48[], translated 0x80080D18[]), the same layout.
     // Mode 0 is passed by the field event 0x800BCBD0 (game state +0x10B8; the event at 0x800BED84 plays movie 0x13 so).
-    struct FmvSite { const char* disc; uint32_t base; uint32_t words[24]; uint32_t jump_to_start_check; };
+    // The patch replaces the dispatch (words 0-3) with "not stopped yet: take the skip exit", so every movie ends on
+    // its first frame whatever its mode. The stopped flag is the register the skip exit and the end both set to 1
+    // (EP s6: `jal stop; addiu s6,zero,1`; IS s4).
+    struct FmvSite { const char* disc; uint32_t base; uint32_t words[24]; uint32_t skip[4]; };
     static const FmvSite kFmv[] = {
         {"SLPS02785", 0x80093B48u, {0x24020002, 0x12A20016, 0x2AA20003, 0x10400005, 0x24020001, 0x12A2000A, 0x3C088008, 0x08024F0C,
                                     0x00000000, 0x24020003, 0x12A20016, 0x24020004, 0x12A20028, 0x00000000, 0x08024F0C, 0x00000000,
                                     0x25083860, 0x8102000E, 0x00000000, 0x30420080, 0x10400025, 0x00000000, 0x08024F0A, 0x00000000},
-         0x08024EE2u},  // j 0x80093B88
+         {0x16C00039u, 0, 0x08024F0Au, 0}},  // bnez s6,0x80093C30; j 0x80093C28 (stop, s6 = 1)
         {"SLUS01158", 0x80097B48u, {0x24020002, 0x12A20016, 0x2AA20003, 0x10400005, 0x24020001, 0x12A2000A, 0x3C088008, 0x08025F0C,
                                     0x00000000, 0x24020003, 0x12A20016, 0x24020004, 0x12A20028, 0x00000000, 0x08025F0C, 0x00000000,
                                     0x25084F80, 0x8102000E, 0x00000000, 0x30420080, 0x10400025, 0x00000000, 0x08025F0A, 0x00000000},
-         0x08025EE2u},  // j 0x80097B88
+         {0x16C00039u, 0, 0x08025F0Au, 0}},  // bnez s6,0x80097C30; j 0x80097C28
         {kIsRev1, 0x80093AF4u, {0x24020002, 0x13C20010, 0x2BC20003, 0x10400005, 0x24020001, 0x13C20008, 0x3C088008, 0x08024EDB,
                                 0x00000000, 0x24020003, 0x13C2000C, 0x3C088008, 0x08024EDB, 0x00000000, 0x2508DC48, 0x8102000E,
                                 0x08024ED7, 0x30420080, 0x3C088008, 0x2508DC48, 0x81020007, 0x08024ED7, 0x30420080, 0x8102DC48},
-         0x08024ECBu},  // j 0x80093B2C (t0 = 0x80080000 from the delay slot before)
+         {0x1680001Du, 0, 0x08024ED9u, 0}},  // bnez s4,0x80093B6C; j 0x80093B64 (stop, s4 = 1)
         {kIsTr, 0x80093AF4u, {0x24020002, 0x13C20010, 0x2BC20003, 0x10400005, 0x24020001, 0x13C20008, 0x3C088008, 0x08024EDB,
                               0x00000000, 0x24020003, 0x13C2000C, 0x3C088008, 0x08024EDB, 0x00000000, 0x25080D18, 0x8102000E,
                               0x08024ED7, 0x30420080, 0x3C088008, 0x25080D18, 0x81020007, 0x08024ED7, 0x30420080, 0x81020D18},
-         0x08024ECBu},
+         {0x1680001Du, 0, 0x08024ED9u, 0}},
     };
     found = false;
     for (const auto& site : kFmv) {
@@ -284,7 +305,7 @@ std::vector<GamePatch> BuildGamePatches(const std::string& image, const Gameplay
         g.name = "skip_fmv";
         g.trigger = site.base + 23 * 4;
         g.expect.push_back({site.base, Le32s(site.words, 24)});
-        g.write = {site.base + 7 * 4, Le32s(&site.jump_to_start_check, 1)};
+        g.write = {site.base, Le32s(site.skip, 4)};
         patches.push_back(std::move(g));
     }
     if (options.skip_fmv && !found) unsupported("skip_fmv", "true");

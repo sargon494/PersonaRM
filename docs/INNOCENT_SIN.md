@@ -133,9 +133,9 @@ data move by `+0x300` / `+0x30D0` as elsewhere.
 
 | Option | Rev 1 | Translated | What is patched |
 |---|---|---|---|
-| `text_speed` | store `0x8001B358`, global `0x80078184` | `0x8001B658`, `0x8007B254` | text_init (`0x8001B334` / `0x8001B634`, EP's `0x8001C678`) keeps the per-glyph delay at `gp+0xC4` (`sw a2,0xc4(gp)`; gp `0x800780C0` / `0x8007B190`); the window create copies it to `+0x2A`. The game's value is 2; fast writes 1, instant 0 after each store |
+| `text_speed` | store `0x8001B358`, global `0x80078184` | `0x8001B658`, `0x8007B254` | text_init (`0x8001B334` / `0x8001B634`, EP's `0x8001C678`) keeps the per-glyph delay at `gp+0xC4` (`sw a2,0xc4(gp)`; gp `0x800780C0` / `0x8007B190`); the window create copies it to `+0x2A`. The game's value is 2; fast and instant write 1 after each store (never 0: the game divides by it while a button is held) |
 | `encounter_rate` | F92 `0x800AB930`, 25 words | same | F92 is the dungeon field (scene mode 0; F161 is the town field, F1 the battle overlay). Its step loads the distance walked (`lhu v1` at `+0x04`), halves it when bit 30 of `0x8007C8EC` (`0x8007F9BC`) is set, doubles it on bit 31, then calls the roll `0x80016E48` (`0x80017148`; accumulator at state `+0x10E4`, a roll each 512 units, gated by bit `0x400` of `0x8007C8A0` / `0x8007F970`). None: `addu v1,zero,zero` at `+0x04`. Reduced: `sra 18` at `+0x30`, `bltz` at `+0x34`, `srl v1,v1,1` at `+0x40`, i.e. half on all three paths. Scripted encounters (`+0x44`, v1 = 0x7FFF) and F1's own rolls are untouched |
-| `skip_fmv` | F137 `0x80093B10` (guard `0x80093AF4`, 24 words) | same (pad bytes `0x80080D18` instead of `0x8007DC48`) | play_movie `0x800939FC` (movie id, skip mode): 1 Start, 2 Cross, 3 any button; mode 0 jumps past the checks. The jump goes to the Start check instead (`j 0x80093B2C`) |
+| `skip_fmv` | F137 `0x80093B10` (guard `0x80093AF4`, 24 words) | same (pad bytes `0x80080D18` instead of `0x8007DC48`) | play_movie `0x800939FC` (movie id, skip mode): 1 Start, 2 Cross, 3 any button; mode 0 jumps past the checks. Words 0-3 become `bnez s4,0x80093B6C; nop; j 0x80093B64; nop`: until the movie is stopped (s4, set by the skip exit and the end), take the skip exit, so every movie ends on its first frame |
 | `battle_speed` | scene mode `0x80079A18` | `0x8007CAE8` | host only (no patch); mode `& 0xFF == 2` (0x1002 in battle) |
 
 Measured (release build, from the first-free-movement states `r1_field.state` f12350 / `tr_field.state` f13950 and,
@@ -146,7 +146,8 @@ for text, a state at f2300 of the new-game scripts):
 | text speed: first dialogue line ("……?", f3291) complete after the box appears | normal 22, fast 12, instant 4 frames | normal 20, fast 4, instant 2 frames |
 | encounters: dungeon 0 (Seven Sisters High 4F, entered as the event `0x800BCA7C` does, encounters switched on with the `0x400` flag), walking in circles | step total after 950 frames 6000 / 3000 / 0; first random battle after 1 007 / 2 423 walking frames; none: no battle in 9 750 frames | 6576 / 3288 / 0 after 1 000 frames; first battle after 1 097 / 1 325 frames; none: no battle in 9 750 frames |
 | encounters, flag paths (Rev 1) | bit 30: 3000 -> 1500; bit 31: doubled (a battle at 514 frames) -> 6000 (x1) | |
-| skip movies: movie 0x13 in mode 0 (the event `0x800BED84`), Start at +150 | off: Start ignored, 842 frames; on: ends at Start, 142 frames | the same, 842 -> 142 |
+| skip movies: movie 0x13 in mode 0 (the event `0x800BED84`), Start at +150 | off: Start ignored, 842 frames; on (until v0.3.7: ends at Start), 142 frames | the same, 842 -> 142 |
+| skip movies, automatic (Rev 1, power-on, no input) | off: intro movie until f1105, title then; on: the intro ends at once, title loads at f236 | |
 | battle speed: event battle 2, 1 000 frames from its start in `personarm_sdl`, native code | x1 17.2 s, x2 9.1 s, x3 8.1 s (host-bound); last picture identical; the field stays at normal speed | x1 17.2 s, x2 9.1 s, x3 8.2 s; identical picture |
 
 The opening movies (the logos at f18 and the intro at f1152) play in mode 3, any button, so they were skippable

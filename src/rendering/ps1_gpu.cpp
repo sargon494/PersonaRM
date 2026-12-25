@@ -1012,7 +1012,8 @@ void Ps1Gpu::PlotPixel(const Target& t, int32_t x, int32_t y, int32_t r, int32_t
         }
     }
     int32_t c5[3];
-    const int32_t d = !f.dither ? 0 : hi ? kDither[(y / t.s) & 3][(x / t.s) & 3] : kDither[y & 3][x & 3];
+    // scaled: block + offset in it (fine pattern, block corners as 1x), as the GPU renderer's shader
+    const int32_t d = !f.dither ? 0 : hi ? kDither[(y / t.s + y % t.s) & 3][(x / t.s + x % t.s) & 3] : kDither[y & 3][x & 3];
     for (int i = 0; i < 3; ++i) {
         c5[i] = std::clamp(c8[i] + d, 0, 255) >> 3;
     }
