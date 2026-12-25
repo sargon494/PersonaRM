@@ -70,16 +70,16 @@ static void TestRomFs() {
     const uint32_t data = U32(rom, 0x24);
     CHECK(dir_hash == 0x28 && U32(rom, 8) == 3 * 4);  // three buckets at least
     CHECK(data % 16 == 0 && U32(rom, 0x18) == 3 * 4);
-    // the nameless directory under the root holds the first file
-    CHECK(U32(rom, dir_meta + 0x18) == 0 && U32(rom, dir_meta + 0x18 + 0xC) == 0);
+    // the root, the only directory, holds the first file
+    CHECK(U32(rom, 0x10) == 0x18 && U32(rom, dir_meta) == 0 && U32(rom, dir_meta + 0xC) == 0);
     // "a.txt" is found through its hash: h = parent ^ 123456789, then ror 5 and xor per UTF-16 unit
-    uint32_t h = 0x18 ^ 123456789u;
+    uint32_t h = 0 ^ 123456789u;
     for (char c : std::string("a.txt")) h = ((h >> 5) | (h << 27)) ^ uint8_t(c);
     uint32_t entry = U32(rom, file_hash + (h % 3) * 4);
     while (entry != 0 && entry != ~0u) entry = U32(rom, file_meta + entry + 0x18);  // along the bucket's chain
     CHECK(entry == 0);
     const uint32_t f = file_meta + entry;
-    CHECK(U32(rom, f) == 0x18 && U32(rom, f + 0x1C) == 10);  // parent, name length in bytes
+    CHECK(U32(rom, f) == 0 && U32(rom, f + 0x1C) == 10);  // parent, name length in bytes
     CHECK(rom[data + U32(rom, f + 8)] == 'h' && U32(rom, f + 0x10) == 2);
     const uint32_t second = file_meta + U32(rom, f + 4);
     CHECK(U32(rom, second + 0x10) == 3 && (data + U32(rom, second + 8)) % 16 == 0 && rom[data + U32(rom, second + 8)] == 7);
@@ -328,6 +328,38 @@ static void TestSaveArchive() {
     fs::remove_all(dir);
 }
 
+static void TestY2r() {
+    Y2r s;  // BT.601 full range, 4:2:2 planes, RGBA8 in rows
+    s.line_width = 8;
+    s.lines = 2;
+    std::vector<uint8_t> y(16, 128), u(8, 128), v(8, 128);
+    y[1] = 255;
+    std::vector<uint8_t> out = Y2rConvert(s, y, u, v);
+    CHECK(out.size() == 8 * 2 * 4);
+    CHECK(out[0] == 0xFF && out[1] == 128 && out[2] == 129 && out[3] == 128);  // alpha, blue, green, red: grey
+    CHECK(out[4 + 1] == 255 && out[4 + 3] == 255);                              // white Y clamps to 255
+    // RGB565 in 8x8 tiles: pixel (1, 1) is at Morton place 3 of the first tile
+    s.output_format = 3;
+    s.tiled = true;
+    s.lines = 8;
+    y.assign(64, 0);
+    u.assign(32, 128);
+    v.assign(32, 128);
+    y[1 * 8 + 1] = 255;
+    out = Y2rConvert(s, y, u, v);
+    CHECK(out.size() == 64 * 2 && out[3 * 2] == 0xFF && out[3 * 2 + 1] == 0xFF && out[1 * 8 * 2 + 2] == 0);
+    // YUYV: two pixels in four bytes
+    s = Y2r();
+    s.input_format = 4;
+    s.output_format = 1;
+    s.line_width = 8;
+    s.lines = 1;
+    std::vector<uint8_t> yuyv(16, 128);
+    yuyv[2] = 0;  // the second pixel's Y
+    out = Y2rConvert(s, yuyv, {}, {});
+    CHECK(out.size() == 8 * 3 && out[2] == 128 && out[3 + 2] == 0);
+}
+
 int main() {
     TestMemory();
     TestIpc();
@@ -336,6 +368,7 @@ int main() {
     TestInputScript();
     TestHid();
     TestSaveArchive();
+    TestY2r();
     std::printf("unit_test_ctr_runtime: %d checks passed\n", g_checks);
     return 0;
 }

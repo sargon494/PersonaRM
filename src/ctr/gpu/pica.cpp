@@ -229,6 +229,7 @@ void Pica::FixedAttribute(uint32_t word) {
     float in[16][4] = {};
     const uint64_t map = regs[kVsInMap] | uint64_t(regs[kVsInMap + 1]) << 32;
     for (uint32_t a = 0; a <= (regs[kInputs] & 0xF); ++a) std::memcpy(in[map >> (4 * a) & 0xF], immediate_[a], 16);
+    if (skip_draws) return;
     Vertex vx;
     if (!Shade(in, &vx)) ++stats.unknown;
     Assemble(vx);
@@ -297,6 +298,7 @@ bool Pica::Shade(const float attrs[16][4], Vertex* v) const {
 void Pica::Draw(bool indexed) {
     ++stats.draws;
     strip_count_ = strip_slot_ = list_count_ = 0;
+    if (skip_draws) return;
     if ((regs[kGeoStage] & 3) == 2) { ++stats.unknown; return; }  // a geometry shader
     const uint32_t count = regs[kCount], base = (regs[kAttribBase] & 0x1FFFFFFE) << 3;
     const bool wide = regs[kIndex] >> 31;
