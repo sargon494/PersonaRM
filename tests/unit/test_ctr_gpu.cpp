@@ -1,6 +1,7 @@
 // Tests for src/ctr/gpu: texel and pixel formats, the command-list decoder, the vertex shader interpreter, and one
 // draw (and a textured one on several threads) and one display transfer end to end, on a few KiB of fake guest memory. No game data.
 #undef NDEBUG
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -326,6 +327,76 @@ static void TestTexturedDraw() {
     CHECK(pixel(0, 0) == 0xFFFF0000 && pixel(127, 63) == 0xFFFF0000 && pixel(64, 31) == 0xFFFF0000);
 }
 
+// Fragment lighting: one directional white light straight on, then from behind; the tables' writes.
+static void TestLighting() {
+    CHECK(PicaFloat(0x3C00, 10, 5) == 1.0f && PicaFloat(0xC000, 10, 5) == -2.0f && PicaFloat(0, 10, 5) == 0.0f);
+    uint32_t regs[0x300] = {};
+    LightTables t;
+    regs[0x1C5] = 3 << 8;
+    t.Write(regs, 4095);
+    t.Write(regs, 2048 | (0x800 | 0x400) << 12);  // a half, then a step of -1024/2047
+    CHECK(t.entries[3][0][0] == 1.0f && t.entries[3][1][1] == -1024.0f / 2047.0f && regs[0x1C5] == (3u << 8 | 2));
+    Lighting l;
+    CHECK(!l.Read(regs));                    // off
+    regs[0x08F] = 1;
+    regs[0x1C4] = 0xFFFFFFFF;                // no tables, spotlights, distance or shadows
+    regs[0x140 + 2] = 255u << 20 | 255 << 10 | 255;  // light 0: white diffuse
+    regs[0x140 + 5] = 0x3C00;                // at z = 1
+    regs[0x140 + 9] = 1;                     // directional
+    regs[0x1C0] = 51u << 20;                 // a red global ambient of 0.2
+    CHECK(l.Read(regs) && l.count == 1);
+    const float q[4] = {0, 0, 0, 1}, view[3] = {0, 0, -1}, tex[4][4] = {};
+    float primary[4], secondary[4];
+    l.Shade(t, q, view, tex, primary, secondary);
+    CHECK(primary[0] == 1.0f && primary[1] == 1.0f && primary[3] == 1.0f && secondary[0] == 0.0f);
+    const float back[4] = {1, 0, 0, 0};      // half a turn about x: the normal faces away
+    l.Shade(t, back, view, tex, primary, secondary);
+    CHECK(std::fabs(primary[0] - 0.2f) < 1e-6f && primary[1] == 0.0f);
+}
+
+// Fog: a table of factor 0 turns a red quad into the fog's color.
+static void TestFog() {
+    std::fill(g_mem.begin(), g_mem.end(), 0);
+    Pica p(HostOf);
+    p.vs.swizzle[0] = kDesc;
+    p.vs.code[0] = Op(0x13, 0x00, 0x00);
+    p.vs.code[1] = Op(0x13, 0x01, 0x01);
+    p.vs.code[2] = Flow(0x22, 0, 0, 0);
+    Write(p, 0x2BB, 0x10);
+    Write(p, 0x242, 1);
+    Write(p, 0x2BD, 3);
+    Write(p, 0x04F, 2);
+    Write(p, 0x050, 0x03020100);
+    Write(p, 0x051, 0x0B0A0908);
+    Write(p, 0x041, ToF24(4));
+    Write(p, 0x043, ToF24(4));
+    Write(p, 0x04D, ToF24(-1));
+    Write(p, 0x11E, 8 | 7 << 12 | 1 << 24);
+    Write(p, 0x117, 0);
+    Write(p, 0x11D, (kBase + 0x1000) >> 3);
+    Write(p, 0x113, 0xF);
+    Write(p, 0x107, 0xF00);
+    for (uint32_t st : {0xC0u, 0xC8u, 0xD0u, 0xD8u, 0xF0u, 0xF8u}) Write(p, st, 0x000F000F);
+    Write(p, 0xC0, 0x00000000);
+    Write(p, 0x0E0, 5);                      // fog on
+    Write(p, 0x0E1, 0x00FF0000);             // blue
+    Write(p, 0x0E6, 0);
+    for (int i = 0; i < 128; ++i) Write(p, 0x0E8, 0);  // factor 0: all fog
+    Write(p, 0x25E, 1 << 8);
+    Write(p, 0x232, 0xF);
+    static const float kCorners[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+    for (const float* v : kCorners) {
+        const float pos[4] = {v[0], v[1], 0, 1}, col[4] = {1, 0, 0, 1};
+        for (const float* a : {pos, col}) {
+            const uint32_t X = ToF24(a[0]), Y = ToF24(a[1]), Z = ToF24(a[2]), W = ToF24(a[3]);
+            Write(p, 0x233, W << 8 | Z >> 16);
+            Write(p, 0x234, (Z & 0xFFFF) << 16 | Y >> 8);
+            Write(p, 0x235, (Y & 0xFF) << 24 | X);
+        }
+    }
+    CHECK(p.stats.pixels == 64 && DecodeColor(Color::RGBA8, &g_mem[0x1000 + TiledOffset(3, 3, 8, 4)]) == 0xFFFF0000);
+}
+
 int main() {
     TestFormats();
     TestEtc1();
@@ -333,6 +404,8 @@ int main() {
     TestShader();
     TestDraw();
     TestTexturedDraw();
+    TestLighting();
+    TestFog();
     std::printf("unit_test_ctr_gpu: %d checks passed\n", g_checks);
     return 0;
 }

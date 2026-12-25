@@ -9,9 +9,11 @@
 //
 // Everything here works on physical addresses through Host, so it runs without the rest of the runtime (tests).
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -95,6 +97,41 @@ struct ShaderUnit {
 /// Runs a vertex shader from `entry` on inputs v0..v15, writing outputs o0..o15. False when it ran too long.
 bool RunShader(const ShaderUnit& s, uint32_t entry, const float in[16][4], float out[16][4]);
 
+/// A PICA float with the given mantissa and exponent widths, whose zero exponent is just the smallest one.
+float PicaFloat(uint32_t bits, uint32_t mantissa, uint32_t exponent);
+
+/// Fragment lighting's lookup tables (lighting.cpp): 24 of 256 entries, each a value and the step to the next.
+struct LightTables {
+    float entries[24][256][2] = {};
+    /// A write to the table data registers (0x1C8-0x1CF): into the entry the index register names, which moves on.
+    void Write(uint32_t* regs, uint32_t value);
+    float Lookup(int table, uint8_t entry, float delta) const { return entries[table][entry][0] + entries[table][entry][1] * delta; }
+};
+
+/// The fragment lighting of a draw, decoded from the registers once (lighting.cpp).
+struct Lighting {
+    struct Lookup { bool on = false; uint32_t input = 0; bool absolute = true; float scale = 1; };
+    struct Light {
+        std::array<float, 3> specular0{}, specular1{}, diffuse{}, ambient{}, position{}, direction{}, spot{};
+        bool directional = false, two_sided = false, geometric0 = false, geometric1 = false, distance = false, spotlight = false, shadowed = false;
+        float bias = 0, scale = 0;
+        int number = 0;
+    };
+    Light lights[8];
+    int count = 0;
+    uint32_t config = 0, bump = 0;
+    int bump_unit = 0, shadow_unit = 0;
+    bool bump_rebuild = false, shadow = false, shadow_invert = false, shadow_primary = false, shadow_secondary = false, shadow_alpha = false;
+    Lookup d0, d1, fresnel, reflect[3], spotlight;
+    bool fresnel_primary = false, fresnel_secondary = false, clamp_highlights = false, needs_half = false, needs_view = false;
+    std::array<float, 3> global_ambient{};
+    /// False when lighting is off.
+    bool Read(const uint32_t* regs);
+    /// The primary (diffuse) and secondary (specular) fragment colors, 0..1, of a pixel whose surface quaternion and
+    /// view vector the vertices interpolated; tex is what texture units 0-3 sampled there (0..1).
+    void Shade(const LightTables& t, const float quat[4], const float view[3], const float tex[4][4], float primary[4], float secondary[4]) const;
+};
+
 /// Reaches guest memory: the host bytes of [paddr, paddr + size), or null when they are not all in one memory.
 using Host = std::function<uint8_t*(uint32_t paddr, uint32_t size)>;
 
@@ -103,7 +140,15 @@ struct Stats {
     uint64_t lists = 0, draws = 0, triangles = 0, pixels = 0, fills = 0, transfers = 0, copies = 0;
     uint32_t texture_formats = 0;  // bit per format sampled
     uint32_t unknown = 0;          // draws skipped for something not implemented (geometry shaders)
+    uint32_t missing = 0;          // kMissing... bits: features draws asked for that are not drawn yet
 };
+/// Stats::missing bits, named by MissingNames.
+enum : uint32_t {
+    kMissingLighting = 1, kMissingFog = 2, kMissingGas = 4, kMissingStencil = 8, kMissingProcTex = 16,
+    kMissingTexType = 32, kMissingLogicOp = 64, kMissingGeometry = 128, kMissingShaderLimit = 256,
+};
+/// "lighting fog ..." for the bits set, "" for none.
+std::string MissingNames(uint32_t bits);
 
 class Pica {
 public:
@@ -124,7 +169,8 @@ public:
     uint32_t regs[0x300] = {};
     ShaderUnit vs;
     Stats stats;
-    /// Draws are counted but not drawn (personarm_ctr run --fast-until: getting to a late scene quickly).
+    /// Draws are counted but not drawn, nor pictures transferred to the screens (personarm_ctr run --fast-until:
+    /// getting to a late scene quickly).
     bool skip_draws = false;
     /// Debugging: called for each texture a draw binds (physical address, size, format, its bytes).
     std::function<void(uint32_t paddr, int w, int h, uint32_t format, const uint8_t* data)> on_texture;
@@ -135,8 +181,9 @@ public:
     std::function<const Replacement*(uint32_t format, int w, int h, const uint8_t* data, const uint32_t* texels)> replace_texture;
 
 private:
-    struct Vertex { float pos[4], color[4], uv[3][2], uv0w; };
+    struct Vertex { float pos[4], color[4], uv[3][2], uv0w, quat[4], view[3]; };
     void Draw(bool indexed);
+    void NoteMissing();  // the features this draw asks for that are not drawn, into stats.missing
     void LoadVertex(uint32_t index, float in[16][4]) const;
     bool Shade(const float attrs[16][4], Vertex* v) const;  // false when the shader ran too long
     void Assemble(const Vertex& v);
@@ -157,6 +204,8 @@ private:
     std::unique_ptr<Pool> pool_;  // made at the first big triangle
 
     Host host_;
+    LightTables light_tables_;
+    float fog_table_[128][2] = {};  // each entry the fog's factor and the step to the next
     float fixed_[16][4] = {};
     uint32_t fixed_words_[3] = {}, fixed_count_ = 0, immediate_count_ = 0;
     float immediate_[16][4] = {};
