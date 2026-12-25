@@ -126,6 +126,11 @@ public:
     Stats stats;
     /// Debugging: called for each texture a draw binds (physical address, size, format, its bytes).
     std::function<void(uint32_t paddr, int w, int h, uint32_t format, const uint8_t* data)> on_texture;
+    /// A texture drawn in place of one the game binds (an HD pack, texture_pack.h): its own size, rows as `texels`.
+    struct Replacement { std::vector<uint32_t> texels; int w = 0, h = 0; };
+    /// Asked once each time a texture is decoded anew (its bytes changed): the bytes as stored and the decoded
+    /// texels; returns the texture to sample instead, kept alive by the caller, or null.
+    std::function<const Replacement*(uint32_t format, int w, int h, const uint8_t* data, const uint32_t* texels)> replace_texture;
 
 private:
     struct Vertex { float pos[4], color[4], uv[3][2], uv0w; };
@@ -143,7 +148,7 @@ private:
 
     /// Textures decoded once, kept while their bytes stay the same: compared again in each command list (the CPU
     /// and the other engines write memory only between lists) and after a draw wrote over them.
-    struct Decoded { std::vector<uint8_t> raw; std::vector<uint32_t> texels; uint32_t paddr = 0; uint64_t checked = 0; };
+    struct Decoded { std::vector<uint8_t> raw; std::vector<uint32_t> texels; uint32_t paddr = 0; uint64_t checked = 0; const Replacement* hd = nullptr; };
     std::unordered_map<uint64_t, Decoded> decoded_;
     uint64_t generation_ = 1;
     struct Pool;

@@ -185,9 +185,10 @@ add_library(personarm_ctr_lib STATIC ctr/cartridge.cpp ctr/cartridge.h ctr/prepa
     ctr/runtime/abi.h ctr/runtime/memory.h ctr/runtime/memory.cpp ctr/runtime/runtime.h ctr/runtime/kernel.cpp
     ctr/runtime/services.cpp ctr/runtime/fs.cpp ctr/runtime/hid.cpp ctr/runtime/loader.cpp ctr/runtime/interpreter.h ctr/runtime/interpreter.cpp
     ctr/runtime/dsp.cpp ctr/audio/dsp_hle.h ctr/audio/dsp_hle.cpp
-    ctr/runtime/gsp.cpp ctr/gpu/pica.h ctr/gpu/pica.cpp ctr/gpu/shader.cpp ctr/gpu/texture.cpp)
+    ctr/runtime/gsp.cpp ctr/gpu/pica.h ctr/gpu/pica.cpp ctr/gpu/shader.cpp ctr/gpu/texture.cpp ctr/gpu/texture_pack.h ctr/gpu/texture_pack.cpp)
 target_include_directories(personarm_ctr_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(personarm_ctr_lib PUBLIC ${CMAKE_DL_LIBS})  # the runtime loads the prepared library
+target_link_libraries(personarm_ctr_lib PUBLIC personarm_core)  # texture packs: the PNG reader and JSON
 target_compile_features(personarm_ctr_lib PUBLIC cxx_std_17)
 if(MSVC)
     target_compile_options(personarm_ctr_lib PRIVATE /W4)

@@ -407,11 +407,17 @@ Pica::Texture Pica::Bind(int unit) {
             d.texels.resize(size_t(t.w) * size_t(t.h));
             for (int y = 0; y < t.h; ++y)  // upright: stored from the bottom up
                 for (int x = 0; x < t.w; ++x) d.texels[size_t(y) * size_t(t.w) + size_t(x)] = DecodeTexel(format, data, uint32_t(t.w), uint32_t(x), uint32_t(t.h - 1 - y));
+            d.hd = replace_texture ? replace_texture(format, t.w, t.h, data, d.texels.data()) : nullptr;
         }
         d.paddr = paddr;
         d.checked = generation_;
     }
     t.texels = d.texels.data();
+    if (d.hd) {  // sampled at its own size: the coordinates are fractions of the texture
+        t.texels = d.hd->texels.data();
+        t.w = d.hd->w;
+        t.h = d.hd->h;
+    }
     return t;
 }
 

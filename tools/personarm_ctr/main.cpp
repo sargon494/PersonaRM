@@ -5,7 +5,9 @@
 //   personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]   (the game's code as a library, src/ctr/prepare.h)
 //   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]
 //                     [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]
-//                     [--mute] [--dump-audio <wav>] [--fixed-clock]   (src/ctr/runtime; the window and sound need PRM_WITH_SDL3)
+//                     [--textures <dir>] [--mute] [--dump-audio <wav>] [--fixed-clock]   (src/ctr/runtime; the window and sound need PRM_WITH_SDL3)
+//   --textures: HD texture packs, <dir>/<TITLEID>/ (default <data>/load/textures); --dump-textures writes each texture
+//   the game draws there in the same form (docs/CTR_GPU.md, "Texture packs").
 //   --fixed-clock: the console's clock starts at 2026-01-01 instead of now, so two runs draw the same frames.
 //   The summary's "time:" line gives frames per second and the host time in the game's code and in the GPU.
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
@@ -19,7 +21,6 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,7 @@
 
 #include "ctr/cartridge.h"
 #include "ctr/prepare.h"
+#include "ctr/gpu/texture_pack.h"
 #include "ctr/runtime/runtime.h"
 #include "loader/png_codec.h"
 
@@ -239,7 +241,7 @@ static std::vector<uint32_t> Screens(Runtime& rt) {
 // Saves go to --save-dir, else <--data>/user (the launcher's per-title data folder, where Zakuro keeps them too),
 // else ./user.
 static int Run(int argc, char** argv) {
-    std::string native, trace, script_path, save_dir, data, wav, texture_dir;
+    std::string native, trace, script_path, save_dir, data, wav, texture_dir, pack_dir;
     long frames = -1;  // headless 600, a window until it is closed
     int scale = 2;     // window size, times the screens' 400x480
     bool window = false, mute = false, fixed_clock = false;
@@ -266,6 +268,7 @@ static int Run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--window")) window = true;
         else if (!std::strcmp(argv[i], "--scale") && i + 1 < argc) scale = std::clamp(std::atoi(argv[++i]), 1, 8);
         else if (!std::strcmp(argv[i], "--dump-textures") && i + 1 < argc) texture_dir = argv[++i];
+        else if (!std::strcmp(argv[i], "--textures") && i + 1 < argc) pack_dir = argv[++i];
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
     if (native.empty()) { std::cerr << "run needs --native <library>, which prepare makes\n"; return 2; }
@@ -310,20 +313,19 @@ static int Run(int argc, char** argv) {
     FILE* t = nullptr;
     if (!trace.empty() && !(t = std::fopen(trace.c_str(), "w"))) { std::cerr << "cannot write " << trace << "\n"; return 1; }
     rt->SetTrace(t);
-    std::set<std::string> dumped;
-    if (!texture_dir.empty()) {  // each texture a draw reads, once per address, size, format and contents
-        rt->Gpu().on_texture = [&](uint32_t pa, int w, int h, uint32_t format, const uint8_t* bytes) {
-            uint32_t sum = 0;
-            for (size_t i = 0; i < size_t(w) * size_t(h) * size_t(personarm::ctr::gpu::TexelBits(format)) / 8; ++i) sum = sum * 31 + bytes[i];
-            char name[96];
-            std::snprintf(name, sizeof name, "%08X_%dx%d_f%u_%08X.png", pa, w, h, format, sum);
-            if (!dumped.insert(name).second) return;
-            std::vector<uint32_t> px(size_t(w) * size_t(h));
-            for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x) px[size_t(y) * size_t(w) + size_t(x)] = personarm::ctr::gpu::DecodeTexel(format, bytes, uint32_t(w), uint32_t(x), uint32_t(h - 1 - y));
-            const std::string file = (fs::u8path(texture_dir) / name).u8string();
-            std::fprintf(stderr, "frame %llu texture %s\n", static_cast<unsigned long long>(rt->frames), name);
-            personarm::PngCodec::EncodeToFile(file, w, h, reinterpret_cast<const uint8_t*>(px.data()));
+    personarm::ctr::gpu::TexturePack pack;
+    {
+        if (pack_dir.empty()) pack_dir = (fs::u8path(data.empty() ? "." : data) / "load" / "textures").u8string();
+        std::string log;
+        const size_t found = pack.Open(pack_dir, c.exheader.program_id, &log);
+        std::cerr << log;
+        if (found) std::fprintf(stderr, "texture pack: %zu textures in %s (%s hash)\n", found, pack_dir.c_str(), pack.new_hash ? "new" : "legacy");
+        if (!texture_dir.empty()) {
+            if (!found) pack.new_hash = true;  // a new pack
+            pack.DumpTo(texture_dir, c.exheader.program_id);
+        }
+        rt->Gpu().replace_texture = [&pack](uint32_t format, int w, int h, const uint8_t* bytes, const uint32_t* texels) {
+            return pack.Find(format, w, h, bytes, texels);
         };
     }
     AudioOut sound;
@@ -389,6 +391,7 @@ static int Run(int argc, char** argv) {
                   << g.fills << " fills, " << g.transfers << " transfers, " << g.copies << " copies, texture formats 0x" << Hex(g.texture_formats, 0)
                   << ", " << g.unknown << " not implemented\n";
     }
+    if (pack.loaded || pack.dumped) std::cout << "textures: " << pack.loaded << " replaced, " << pack.dumped << " dumped\n";
     if (!rt->stop.empty()) {
         const Thread* th = rt->Current();
         std::cout << "stopped" << (th ? " in " + th->name : std::string()) << ": " << rt->stop << "\n";
@@ -406,7 +409,7 @@ int main(int argc, char** argv) {
                      "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
                      "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]\n"
                      "                         [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]\n"
-                     "                         [--mute] [--dump-audio <wav>] [--fixed-clock]\n";
+                     "                         [--textures <dir>] [--mute] [--dump-audio <wav>] [--fixed-clock]\n";
         return 2;
     }
     const std::string cmd = argv[1];

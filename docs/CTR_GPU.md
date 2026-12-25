@@ -48,8 +48,7 @@ The opening and the title menu add ETC1 and ETC1A4 textures (up to 512x512, in V
 two texture units, and mipmapped textures sampled at level 0. Their scrambled look (blocky noise, two half-height
 copies side by side) came from one bug: `DecodeTexel` stepped 64 bytes per ETC1 8x8 tile (128 with alpha), twice
 the real size (four 4x4 blocks of 8 bytes, 16 with alpha), so every texture wider than one tile read the wrong
-tiles. `personarm_ctr run --dump-textures <dir>` writes each texture a draw reads as PNG
-(`<address>_<w>x<h>_f<format>_<checksum>.png`, once per content), which is how it was found.
+tiles. Dumping each texture a draw reads as PNG is how it was found (now `--dump-textures`, "Texture packs" below).
 
 ## Speed
 
@@ -93,6 +92,39 @@ frame and the Load screen at 13 ms. With `--window` the first 900 frames run at 
 `--window` paces the frames itself at the console's 59.83 Hz (SDL_DelayPrecise) instead of the display's vsync,
 which would run the game too fast on a display faster than 60 Hz.
 
+## Texture packs
+
+HD texture packs in the format 3DS players already use (Citra's custom textures, as Azahar keeps them), so a pack
+made for the game loads unchanged. `src/ctr/gpu/texture_pack.{h,cpp}`; the only hook in the rasterizer is
+`Pica::replace_texture`, asked in `Bind` each time a texture is decoded anew.
+
+- **Folder.** `personarm_ctr run ... --textures <dir>` reads `<dir>/<TITLEID>/` (or `<dir>` itself when that has no
+  title folder), all subfolders included; without the flag `<data>/load/textures` (`--data`), else
+  `./load/textures`. SMT IV USA is `00040000000E5C00` (the exheader's program id, 16 upper-case hex digits).
+- **Names.** `tex1_<w>x<h>_<hash>_<format>[_mip<n>].png`; only `<hash>` (hex, any case) is used. `<format>` is the
+  PICA texture format number (0 RGBA8 ... 13 ETC1A4, the same in both). Files with a second extension (`.norm.png`,
+  normal maps) are skipped, and so are DDS and KTX, which this renderer does not read.
+- **pack.json** (optional): `options.use_new_hash`, `options.flip_png_files` (default true), and `textures`, a map
+  from hash to a file name or a list of them, for one picture used under several hashes. Comments in it are not
+  accepted (the emulator allows them).
+- **Hash.** CityHash64 (v1.1). With `use_new_hash: true`: of the texture's bytes as stored, `w * h * bits / 8` from
+  its address (level 0). A pack without `pack.json`, or with it false, uses the legacy hash: of the texture decoded to
+  linear rows, row 0 the last row as stored (the row `t = 0` samples), each pixel as stored for RGBA8, RGB8, RGB5A1,
+  RGB565 and RGBA4, and as RGBA8 bytes for the others (IA8, HILO8, I8, A8, IA4, I4, A4, ETC1, ETC1A4, decoded the
+  same as `DecodeTexel`). Both match the emulator's `RasterizerCache::ComputeHash`.
+- **Rows.** With `flip_png_files` (the default) a PNG's top row is the texture's last row in that order, which makes
+  the PNGs look upright; false takes the PNG's rows as they are.
+- **Sampling.** The replacement is drawn at its own size, any size: texture coordinates are fractions of the
+  texture, so `Sample` reads the bigger picture with the original's coordinates, wrap modes and filter. Mipmaps:
+  only level 0 is sampled (as everywhere here), so `_mip1` and later files are found but never asked for.
+- **Cache.** A replacement belongs to the decoded copy of its texture: when the texture's bytes change it is decoded,
+  hashed and looked up again, so a texture the game rewrites shows its own picture or another replacement. A PNG is
+  read on first use (on the GPU's thread, a short stall the first time) and kept for the run.
+- **Making a pack.** `--dump-textures <dir>` writes each texture the game draws, once per hash, as
+  `<dir>/<TITLEID>/tex1_<w>x<h>_<hash>_<format>_mip0.png` with the new hash, and a `pack.json` template (new hash,
+  flipped PNGs). Repaint the PNGs at any size, keep the ones changed, and put the folder in `load/textures`. With a
+  legacy pack loaded at the same time, dumps use the legacy hash, to add to it.
+
 ## Not there yet
 
 - Fragment lighting, fog, procedural textures, shadow and cube textures, mipmaps, stencil, logic ops other than
@@ -112,16 +144,13 @@ which would run the game too fast on a display faster than 60 Hz.
   window coordinates are already floats with the viewport applied in one place (`Pica::Rasterize`), which is where
   the scale goes; an OpenGL or Vulkan backend would replace that function and the transfer engine behind the same
   `Pica` interface.
-- **Texture packs** in the Citra/Azahar custom texture format (docs/CTR_ROADMAP.md, milestone 3): `Pica::Bind` is the
-  one place a texture is read, so a pack lookup goes there: hash the texture's bytes as those emulators do, look up
-  the PNG (`pack.json` options, mipmaps), decode it with `src/loader/png_codec` once and sample it at its own size.
-  Never shipped or downloaded by us.
 
 ## Sources and licences
 
 Register numbers, formats and the shader instruction set from 3dbrew.org. Behaviour (GSP commands and interrupts,
 display transfer flags, buffer orientation, clipping planes, the combiner buffer) checked against Zakuro's GPU
-(crates/zakuro-gpu and its gsp service, MIT, THIRD_PARTY_NOTICES.md), the only emulator it adapts from.
+(crates/zakuro-gpu and its gsp service, MIT, THIRD_PARTY_NOTICES.md), the only emulator the rasterizer adapts
+from. Texture packs follow Azahar's custom texture manager (GPLv3 or later) and use Google's CityHash64 (MIT).
 
 ## Reproducing
 
