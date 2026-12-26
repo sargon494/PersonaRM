@@ -9,7 +9,9 @@ Dark theme, resizable window (minimum 480x520), no repaint loop while idle (idle
   a summary next to the heading ("1 game · 1 ready"). A card shows the title, a platform badge (`PS1`) and a status
   with an icon (shape, not only colour): check **Ready**, ring **Set up** (no valid disc yet), cross **Game exe
   missing**. Ready cards have a **PLAY** button that launches directly; **Set up** opens the game page. With a cover the
-  card shows it; without one it is the red-bar title card. No box art is shipped.
+  card shows it; without one it is the red-bar title card (a 3DS card adds a faint two-screen outline drawn in
+  code). No box art is shipped. The muted line under the badge says what the game still needs ("Needs your disc
+  image", "Needs your .3ds cartridge image", "First PLAY prepares it (about 15 s)"), otherwise its playtime.
 - **Game page**: a one-line explanation (pick the `.cue` or `.chd` of your own disc image or let **Find my discs** do it, Japanese and/or US release; the
   Language option chooses which disc boots; a game released only in Japan, *Innocent Sin* (docs/INNOCENT_SIN.md), shows the
   Japanese field only and boots it whatever the language), the discs, language, text speed, cover picker and PLAY. Every path
@@ -43,8 +45,12 @@ title `00040000000E5C00`). The launcher identifies an image with `personarm_ctr 
 launcher; cached like discs). **Find my discs** also finds `.3ds` / `.cci` files; other 3DS titles it recognises
 (SMT IV Japan, SMT IV: Apocalypse US and Europe) are listed as "not supported yet" and never put in the field.
 
-The game page has the image field, **Window scale** (`--scale`; Default = the runtime's own setting; fullscreen is F11
-in the game, there is no flag or setting for it), the cover and playtime. Settings > **Mute** adds `--mute`.
+The game page starts with a **First time** checklist until the image is set and the game was prepared on this PC
+(`ctr_prepared`: `native/smt4.dll` exists): pick the image, PLAY prepares (once, about 15 s, nothing to install), play.
+Then the image field and the sections **Engine**, **Display** (**Window scale**, `--scale`; Default = the runtime's own
+setting; fullscreen is F11 in the game, there is no flag or setting for it; Screens; Internal resolution),
+**Enhancements**, **Sound** (**Mute**, the same switch as Settings > Mute, adds `--mute`), **Files** (the saves
+folder with **Open folder**, the cover), Problems and Playtime.
 
 Options written to the runtime's `settings.toml` before each PLAY (only these keys; everything else in the file, such
 as keys, controller, volume or what the player changed in its menu, is kept; `toml_set` in `launcher/src/model.rs`):
@@ -74,10 +80,10 @@ program no key or screenshot hook, and F5 is its save state.
 
 **PLAY**, the first time, prepares the game on this PC (docs/CTR_RUNTIME.md, milestone 0; about 15 s, nothing to
 install): `personarm_ctr prepare <image> --out <data>/ctr/<title>/native --low-priority` on a background thread,
-shown as a bar with the step name and the total percent, with **Cancel** (ends the whole process tree). The
+shown as a bar with the step name and the total percent (no stripes with Reduce motion), with **Cancel** (ends the whole process tree). The
 recompiler shipped next to the launcher writes the game's code as C, and `personarm_ctr` compiles it with libtcc into
 `native/smt4.dll` (`.so` on Linux); the C is deleted after. Every line goes to `logs/prepare.log`; an `error:` line
-is shown in red with the log's path. A finished preparation is reused (the next PLAY skips both steps in 0.1 s) until
+is shown in red with the log's path and an **Open the log folder** button. A finished preparation is reused (the next PLAY skips both steps in 0.1 s) until
 the image, the recompiler, our `recomp.h`, the compiler or the enhancements change.
 
 The first PLAY after updating from a version that built the game with git, Rust and gcc deletes that version's
@@ -95,8 +101,9 @@ writes the options above into those files just before it starts the game (`ctr_a
 our own runtime (docs/CTR_RUNTIME.md, docs/CTR_IO.md). Native runs the same preparation, then the watcher starts
 `personarm_ctr run <image> --native <native/smt4.dll> --data <data>/ctr/<title>/data --window [--mute] [--scale n]
 [the entry's args]` (`ctr_native_args`). The same `--data`, so saves (`data/user`) carry over between the engines.
-Only Window scale and Mute apply there for now; Screens, Internal resolution and the enhancements are Classic only,
-and Esc closes the window. A runtime error (cannot load the library, an image it cannot open, a stop in the game)
+Only Window scale and Mute apply there for now: with Native picked, Screens, Internal resolution and the
+Enhancements heading are tagged CLASSIC ONLY and the Engine hint says so (both go away with `NATIVE_CLASSIC_ONLY =
+false` in `launcher/src/main.rs` once Native reads the same files). Esc closes the window. A runtime error (cannot load the library, an image it cannot open, a stop in the game)
 goes to `logs/personarm_sdl.log` and is shown when the launcher reopens, as for Classic.
 
 ## Playtime
@@ -124,7 +131,9 @@ requested only while something moves, so idle CPU stays 0. `"reduce_motion": tru
 Settings checkbox) makes every transition instant.
 
 Hidden arguments for screenshots: `--page game|settings`, `--focus` (focus the first card) and `--shot <png>`
-(saves the window's own pixels and quits).
+(saves the window's own pixels and quits). Without any window: `PRM_SHOT_DIR=<folder> cargo test shots -- --ignored`
+renders the library and game pages offscreen (egui headless plus a small CPU rasterizer, test-only) into that
+folder, with every file it touches in a temp folder.
 
 ## Adding a game
 

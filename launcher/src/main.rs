@@ -536,6 +536,50 @@ fn hint(ui: &mut egui::Ui, t: &str) {
     ui.add(egui::Label::new(RichText::new(t).size(13.0).color(MUTED)));
 }
 
+/// Small tracked caps next to a control: EXPERIMENTAL, IN PROGRESS, CLASSIC ONLY.
+fn tag(ui: &mut egui::Ui, t: &str, col: Color32) {
+    ui.label(RichText::new(t).family(cond()).size(12.0).extra_letter_spacing(1.5).color(col));
+}
+
+/// The SMT IV page tags the options Native does not read yet, and its Engine hint says so. Another branch makes
+/// Native read the same settings files as Classic: once it lands, set this to false (the only place to change).
+const NATIVE_CLASSIC_ONLY: bool = true;
+
+fn classic_only(ui: &mut egui::Ui, limited: bool) {
+    if limited {
+        tag(ui, "CLASSIC ONLY", MUTED);
+    }
+}
+
+/// One line of a first-run checklist: check when done, ring when still to do, and what it involves.
+fn step(ui: &mut egui::Ui, done: bool, what: &str, how: &str) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        icon_line(ui, if done { Icon::Check } else { Icon::Ring }, if done { MUTED } else { PAPER }, what);
+        ui.horizontal(|ui| {
+            ui.add_space(17.0); // under the words, past the icon
+            hint(ui, how);
+        });
+    });
+}
+
+/// Show a file (selected) or a folder in the file manager.
+fn reveal(path: &std::path::Path, select: bool) {
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("explorer");
+        if select {
+            c.arg("/select,");
+        }
+        c.arg(path);
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(if select { path.parent().unwrap_or(path) } else { path });
+        c
+    };
+    let _ = cmd.spawn();
+}
+
 /// Icon + words for a path's state; `unset` replaces the word when the field is empty.
 fn state_line(ui: &mut egui::Ui, s: PathState, empty: bool, unset: &str) {
     let (k, col, txt) = match s {
@@ -697,6 +741,14 @@ fn card(ui: &mut egui::Ui, i: usize, g: &Game, st: Status, cover: Option<&egui::
         p.galley(egui::pos2(art.min.x + 12.0, art.max.y - h + 8.0), gal, PAPER);
     } else {
         p.rect_filled(art, 0.0, INK_3);
+        if g.platform == CTR {
+            // Two-screen silhouette (5:3 over 4:3), drawn as a quiet watermark: the platform, not any game art.
+            let top = egui::Rect::from_min_size(egui::pos2(art.max.x - 92.0, art.min.y + 18.0), egui::vec2(75.0, 45.0));
+            let bottom = egui::Rect::from_min_size(egui::pos2(top.center().x - 30.0, top.max.y + 6.0), egui::vec2(60.0, 45.0));
+            let s = egui::Stroke::new(1.5, mix(Color32::from_rgb(0x2c, 0x2a, 0x34), RED_DEEP, t));
+            p.rect_stroke(top, 0.0, s, egui::StrokeKind::Inside);
+            p.rect_stroke(bottom, 0.0, s, egui::StrokeKind::Inside);
+        }
         p.rect_filled(egui::Rect::from_min_size(art.min, egui::vec2(5.0, art.height())), 0.0, RED);
         let gal = title(34.0, art.width() - 40.0);
         let y = art.center().y - gal.size().y / 2.0;
@@ -825,7 +877,7 @@ fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> boo
         });
         ui.horizontal(|ui| {
             ui.label("Widescreen");
-            ui.label(RichText::new("EXPERIMENTAL").family(cond()).size(12.0).extra_letter_spacing(1.5).color(RED_HI));
+            tag(ui, "EXPERIMENTAL", RED_HI);
         });
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
@@ -976,8 +1028,10 @@ impl App {
                     self.covers.entry(g.cover.clone()).or_insert_with(|| load_cover(&ctx, &g.cover));
                 }
                 let tex = self.covers.get(&g.cover).and_then(Option::as_ref);
-                let line = playtime::card_line(self.play.games.get(&g.name), now, tz);
-                let a = card(ui, i, g, status(&self.cfg, g), tex, i == 0 && std::mem::take(&mut self.focus_first), &line);
+                let st = status(&self.cfg, g);
+                let prepared = g.platform == CTR && ctr_prepared(&ctr_dir(&g.serials[0]));
+                let line = setup_note(g, st, prepared).map_or_else(|| playtime::card_line(self.play.games.get(&g.name), now, tz), String::from);
+                let a = card(ui, i, g, st, tex, i == 0 && std::mem::take(&mut self.focus_first), &line);
                 if a != Act::None {
                     out = Some((i, a));
                 }
@@ -1029,11 +1083,24 @@ impl App {
         if let Some(y) = self.shot.as_ref().and_then(|_| arg("--scroll")).and_then(|y| y.parse().ok()) {
             area = area.vertical_scroll_offset(y); // hidden `--scroll <px>`: screenshots of the lower part
         }
+        let title_dir = ctr.then(|| ctr_dir(&g.serials[0]));
         area.show(ui, |ui| {
+            if let Some(dir) = &title_dir {
+                // First-run checklist: gone once the image is set and the game was prepared here.
+                let image = path_state(g.discs.get("en").map_or("", String::as_str), false) == PathState::Found;
+                let prepared = ctr_prepared(dir);
+                if !(image && prepared) {
+                    heading(ui, "FIRST TIME");
+                    step(ui, image, "Pick your own cartridge image", "Find my discs looks in Downloads, Documents and Desktop. Or Browse below.");
+                    step(ui, prepared, "PLAY prepares the game for this PC", "Once, about 15 s, nothing to install. A bar shows the progress; Cancel stops it.");
+                    step(ui, false, "Play", "Later PLAYs start in a moment. Saves stay on this PC.");
+                    ui.add_space(6.0);
+                }
+            }
             heading(ui, if ctr { "GAME IMAGE" } else { "DISCS" });
             let slots = game_slots(g);
             hint(ui, &if ctr {
-                format!("Pick the .3ds or .cci of your own {name} cartridge (US release, decrypted). The first PLAY prepares the game for this PC (a few seconds, once).")
+                format!("The .3ds or .cci of your own {name} cartridge: US release, decrypted.")
             } else if slots.len() > 1 {
                 format!("Pick the .cue or .chd of your own {name} disc image (Japanese and/or US release). The Language option below chooses which disc boots.")
             } else {
@@ -1085,36 +1152,56 @@ impl App {
                     });
                 }
             });
-            heading(ui, "OPTIONS");
-            if ctr {
-                grid("opts").show(ui, |ui| {
+            if let Some(dir) = &title_dir {
+                // Options the Native engine does not read yet get a tag while it is picked (see NATIVE_CLASSIC_ONLY).
+                let limited = NATIVE_CLASSIC_ONLY && co.engine == "native";
+                heading(ui, "ENGINE");
+                grid("ctr_engine_g").show(ui, |ui| {
                     grid_row(ui, "Engine", |ui| {
-                        dirty |= combo(ui, "ctr_engine", &mut co.engine, &[("classic", "Classic"), ("native", "Native (new)")]);
-                        hint(ui, "Native is PersonaRM's own runtime, still in progress: window scale and mute apply, the screens, resolution and enhancements below do not yet; Esc closes it. Saves are shared by both.");
+                        ui.horizontal(|ui| {
+                            dirty |= combo(ui, "ctr_engine", &mut co.engine, &[("classic", "Classic"), ("native", "Native (new)")]);
+                            if co.engine == "native" {
+                                tag(ui, "IN PROGRESS", MUTED);
+                            }
+                        });
+                        hint(ui, if co.engine != "native" {
+                            "The tested way to play. Native is PersonaRM's own runtime: try it any time, saves are shared by both."
+                        } else if limited {
+                            "PersonaRM's own runtime, still growing. For now it uses Window scale and Mute; options tagged CLASSIC ONLY come with later updates. Esc closes the game. Saves are shared by both."
+                        } else {
+                            "PersonaRM's own runtime, still growing. Esc closes the game. Saves are shared by both."
+                        });
                     });
+                });
+                heading(ui, "DISPLAY");
+                grid("ctr_display").show(ui, |ui| {
                     grid_row(ui, "Window scale", |ui| {
                         dirty |= ui.horizontal(|ui| (0..=4u32).map(|n| ui.selectable_value(scale, n, if n == 0 { "Default".to_string() } else { format!("{n}x") }).changed()).fold(false, |a, b| a | b)).inner;
-                        hint(ui, "Size of the window (both screens). Fullscreen: F11 in the game; Esc opens its menu.");
+                        hint(ui, "Size of the window (both screens). Fullscreen: F11 in the game.");
                     });
                     grid_row(ui, "Screens", |ui| {
-                        dirty |= combo(ui, "ctr_layout", &mut co.layout, &[("auto", "Auto"), ("stacked", "Top over bottom"), ("side_by_side", "Side by side"), ("large_top", "Big top, small bottom"), ("top_only", "Top screen only")]);
+                        ui.horizontal(|ui| {
+                            dirty |= combo(ui, "ctr_layout", &mut co.layout, &[("auto", "Auto"), ("stacked", "Top over bottom"), ("side_by_side", "Side by side"), ("large_top", "Big top, small bottom"), ("top_only", "Top screen only")]);
+                            classic_only(ui, limited);
+                        });
                         hint(ui, "Auto: top screen only with widescreen, else both. F9 / F10 in the game change it until the next PLAY.");
                     });
                     grid_row(ui, "Internal resolution", |ui| {
-                        egui::ComboBox::from_id_salt("ctr_res").selected_text(format!("{}x", co.resolution)).width(170.0).show_ui(ui, |ui| {
-                            for n in 1..=8u32 {
-                                dirty |= ui.selectable_value(&mut co.resolution, n, format!("{n}x")).changed();
-                            }
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("ctr_res").selected_text(format!("{}x", co.resolution)).width(170.0).show_ui(ui, |ui| {
+                                for n in 1..=8u32 {
+                                    dirty |= ui.selectable_value(&mut co.resolution, n, format!("{n}x")).changed();
+                                }
+                            });
+                            classic_only(ui, limited);
                         });
                         hint(ui, "Times the console's resolution the 3D is drawn at. 3x is the default; higher costs more GPU.");
                     });
-                    grid_row(ui, "Sound", |ui| hint(ui, "Mute under Settings applies to this game too."));
-                    grid_row(ui, "Cover image (PNG)", |ui| {
-                        let pick = || rfd::FileDialog::new().add_filter("PNG image", &["png"]).pick_file();
-                        dirty |= path_row(ui, &mut g.cover, false, PathState::NotSet, "not set (title card)", pick);
-                    });
                 });
-                heading(ui, "ENHANCEMENTS");
+                ui.horizontal(|ui| {
+                    heading(ui, "ENHANCEMENTS");
+                    classic_only(ui, limited);
+                });
                 hint(ui, "All off by default. They apply at the next PLAY; no new preparation is needed.");
                 grid("ctr_enh").show(ui, |ui| {
                     grid_row(ui, "Widescreen", |ui| {
@@ -1135,12 +1222,38 @@ impl App {
                         hint(ui, "Every negotiation goes your way. Demons still ask for things.");
                     });
                 });
+                heading(ui, "SOUND");
+                grid("ctr_sound").show(ui, |ui| {
+                    grid_row(ui, "Sound", |ui| {
+                        dirty |= ui.checkbox(&mut s.mute, "Mute").changed();
+                        hint(ui, "The same switch as under Settings: it mutes every game.");
+                    });
+                });
+                heading(ui, "FILES");
+                grid("ctr_files").show(ui, |ui| {
+                    grid_row(ui, "Saves", |ui| {
+                        let saves = dir.join("data");
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(saves.display().to_string()).size(13.0).color(MUTED));
+                            if ui.button("Open folder").clicked() {
+                                let _ = std::fs::create_dir_all(&saves);
+                                reveal(&saves, false);
+                            }
+                        });
+                        hint(ui, "Both engines read and write the same saves. Back this folder up to keep them safe.");
+                    });
+                    grid_row(ui, "Cover image (PNG)", |ui| {
+                        let pick = || rfd::FileDialog::new().add_filter("PNG image", &["png"]).pick_file();
+                        dirty |= path_row(ui, &mut g.cover, false, PathState::NotSet, "not set (title card)", pick);
+                    });
+                });
                 heading(ui, "PROBLEMS");
                 report = ui.button("Report a problem").clicked();
                 hint(ui, report_msg.as_deref().unwrap_or("Saves the game's logs and settings in a zip to attach to a GitHub issue. No saves or game files."));
                 playtime_section(ui, pt, now, tz, confirm, all, &mut reset);
                 return;
             }
+            heading(ui, "OPTIONS");
             grid("opts").show(ui, |ui| {
                 grid_row(ui, "Language", |ui| dirty |= combo(ui, "lang", &mut s.language, &[("ja", "Japanese"), ("en", "English")]));
                 grid_row(ui, "Text speed", |ui| dirty |= combo(ui, "ts", &mut s.text_speed, &[("normal", "Normal"), ("fast", "Fast"), ("instant", "Instant")]));
@@ -1277,16 +1390,7 @@ impl App {
         let made = std::fs::create_dir_all(log_dir()).map_err(|e| e.to_string()).and_then(|_| ctr_report(&zip, &ctr_dir(&g.serials[0]), &log_dir(), &self.cfg.ctr));
         self.report_msg = Some(match made {
             Ok(()) => {
-                let mut cmd = if cfg!(windows) {
-                    let mut c = std::process::Command::new("explorer");
-                    c.arg("/select,").arg(&zip);
-                    c
-                } else {
-                    let mut c = std::process::Command::new("xdg-open");
-                    c.arg(log_dir());
-                    c
-                };
-                let _ = cmd.spawn();
+                reveal(&zip, true);
                 format!("Saved {}. Attach it to an issue with what you did and what went wrong.", zip.display())
             }
             Err(e) => format!("Could not write the report: {e}"),
@@ -1339,6 +1443,13 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl App {
+    /// One frame of the whole window (split from `ui` so the offscreen screenshot test can drive it).
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         REDUCE.store(self.cfg.reduce_motion, Ordering::Relaxed);
         let mut dirty = false;
@@ -1426,20 +1537,28 @@ impl eframe::App for App {
                     });
                 });
                 ui.separator();
+                let still = REDUCE.load(Ordering::Relaxed);
                 if let Some(e) = &self.error {
-                    ui.label(RichText::new(e).color(RED_HI));
+                    ui.horizontal_wrapped(|ui| {
+                        icon_line(ui, Icon::Cross, RED_HI, e);
+                        if e.contains("prepare.log") && ui.button("Open the log folder").clicked() {
+                            reveal(&log_dir().join("prepare.log"), true);
+                        }
+                    });
                 }
                 if let Some((p, msg, _, _)) = &self.native {
                     // Only worth a bar when there is work: a ready cache answers within a moment.
                     ui.label(RichText::new("Preparing native code for your disc\u{2026} (first time only)").color(PAPER));
-                    ui.add(egui::ProgressBar::new(*p).text(msg.as_str()).animate(true));
+                    ui.add(egui::ProgressBar::new(*p).text(msg.as_str()).animate(!still));
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
                 }
                 let mut cancel = false;
                 if let Some(p) = &self.prep {
-                    ui.label(RichText::new("Preparing the game for this PC (first time only, a few seconds)").color(PAPER));
+                    let what = if p.cancelled { "Stopping the preparation..." } else { "Preparing the game for this PC: first time only, about 15 s, nothing to install" };
+                    ui.label(RichText::new(what).color(PAPER));
                     ui.horizontal(|ui| {
-                        ui.add(egui::ProgressBar::new(p.total).text(p.step.as_str()).desired_width(ui.available_width() - 90.0).animate(!p.cancelled));
+                        let text = format!("{}   {:.0}%", p.step, p.total * 100.0);
+                        ui.add(egui::ProgressBar::new(p.total).text(text).desired_width(ui.available_width() - 90.0).animate(!p.cancelled && !still));
                         cancel = ui.add_enabled(!p.cancelled, egui::Button::new("Cancel")).clicked();
                     });
                     ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -1624,4 +1743,182 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("PersonaRM", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}
+
+/// Offscreen screenshots of the launcher, no window: egui runs headless and a small CPU rasterizer draws its
+/// triangles. Ignored by default; `PRM_SHOT_DIR=<folder> cargo test shots -- --ignored` writes the PNGs.
+/// Every file it touches is in a temp folder (APPDATA is pointed there first).
+#[cfg(test)]
+mod shots {
+    use super::*;
+
+    struct Canvas {
+        w: usize,
+        h: usize,
+        px: Vec<[f32; 4]>,
+        tex: HashMap<egui::TextureId, egui::ColorImage>,
+    }
+
+    impl Canvas {
+        fn apply(&mut self, d: &egui::TexturesDelta) {
+            for (id, delta) in d.set.iter().flat_map(|(id, v)| v.iter().map(move |d| (id, d))) {
+                let egui::ImageData::Color(img) = &delta.image;
+                match delta.pos {
+                    None => {
+                        self.tex.insert(*id, img.as_ref().clone());
+                    }
+                    Some([x0, y0]) => {
+                        let t = self.tex.get_mut(id).expect("patch before the texture");
+                        let tw = t.width();
+                        for y in 0..img.height() {
+                            for x in 0..img.width() {
+                                t.pixels[(y0 + y) * tw + x0 + x] = img.pixels[y * img.width() + x];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        fn paint(&mut self, prims: &[egui::ClippedPrimitive]) {
+            for p in prims {
+                let egui::epaint::Primitive::Mesh(m) = &p.primitive else { continue };
+                let Some(t) = self.tex.get(&m.texture_id) else { continue };
+                let c = p.clip_rect;
+                for tri in m.indices.chunks_exact(3) {
+                    let [a, b, d] = [0, 1, 2].map(|k| &m.vertices[tri[k] as usize]);
+                    let area = (b.pos - a.pos).x * (d.pos - a.pos).y - (b.pos - a.pos).y * (d.pos - a.pos).x;
+                    if area.abs() < 1e-6 {
+                        continue;
+                    }
+                    let x0 = a.pos.x.min(b.pos.x).min(d.pos.x).max(c.min.x).max(0.0) as usize;
+                    let x1 = (a.pos.x.max(b.pos.x).max(d.pos.x).min(c.max.x).ceil() as usize).min(self.w);
+                    let y0 = a.pos.y.min(b.pos.y).min(d.pos.y).max(c.min.y).max(0.0) as usize;
+                    let y1 = (a.pos.y.max(b.pos.y).max(d.pos.y).min(c.max.y).ceil() as usize).min(self.h);
+                    for y in y0..y1 {
+                        for x in x0..x1 {
+                            let q = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
+                            let e = |u: egui::Pos2, v: egui::Pos2| ((v - u).x * (q - u).y - (v - u).y * (q - u).x) / area;
+                            let (wa, wb, wd) = (e(b.pos, d.pos), e(d.pos, a.pos), e(a.pos, b.pos));
+                            if wa < -1e-4 || wb < -1e-4 || wd < -1e-4 {
+                                continue;
+                            }
+                            let uv = a.uv.to_vec2() * wa + b.uv.to_vec2() * wb + d.uv.to_vec2() * wd;
+                            let tx = ((uv.x * t.width() as f32) as usize).min(t.width() - 1);
+                            let ty = ((uv.y * t.height() as f32) as usize).min(t.height() - 1);
+                            let s = t.pixels[ty * t.width() + tx].to_array();
+                            let (ca, cb, cd) = (a.color.to_array(), b.color.to_array(), d.color.to_array());
+                            let dst = &mut self.px[y * self.w + x];
+                            let src: [f32; 4] = std::array::from_fn(|k| (ca[k] as f32 * wa + cb[k] as f32 * wb + cd[k] as f32 * wd) / 255.0 * s[k] as f32 / 255.0);
+                            for k in 0..4 {
+                                dst[k] = src[k] + dst[k] * (1.0 - src[3]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        fn save(&self, path: &std::path::Path) {
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path).unwrap()), self.w as u32, self.h as u32);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            let data: Vec<u8> = self.px.iter().flat_map(|p| [p[0], p[1], p[2]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
+            enc.write_header().unwrap().write_image_data(&data).unwrap();
+        }
+    }
+
+    fn render(app: &mut App, ctx: &egui::Context, tex: &mut HashMap<egui::TextureId, egui::ColorImage>, size: egui::Vec2, out: &std::path::Path) {
+        let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+        let mut canvas = Canvas { w: size.x as usize, h: size.y as usize, px: vec![[0.0; 4]; (size.x * size.y) as usize], tex: std::mem::take(tex) };
+        let mut last = None;
+        for _ in 0..4 {
+            // a few passes: fonts, layout sizes and the focus request settle
+            let o = ctx.run_ui(raw(), |ui| app.draw(ui));
+            canvas.apply(&o.textures_delta);
+            last = Some(o);
+        }
+        let o = last.unwrap();
+        canvas.paint(&ctx.tessellate(o.shapes, o.pixels_per_point));
+        canvas.save(out);
+        *tex = canvas.tex; // the context sends only changes after the first frame
+    }
+
+    #[test]
+    #[ignore]
+    fn shots() {
+        let Some(dir) = std::env::var_os("PRM_SHOT_DIR").map(PathBuf::from) else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = std::env::temp_dir().join(format!("prm-shots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        // SAFETY: this ignored test runs alone; nothing else reads the environment meanwhile.
+        unsafe {
+            std::env::set_var("APPDATA", &tmp);
+            std::env::set_var("XDG_DATA_HOME", &tmp);
+        }
+        // Stand-ins so the cards are playable: an empty "game exe", "personarm_ctr" next to the test binary
+        // (never run: the image verdict below is taken from the cache), and an empty "cartridge image".
+        let sdl = tmp.join("personarm_sdl.exe");
+        std::fs::write(&sdl, "").unwrap();
+        let tool = disc::ctr_tool();
+        let made_tool = !tool.exists();
+        if made_tool {
+            std::fs::write(&tool, "").unwrap();
+        }
+        let image = tmp.join("smt4.3ds");
+        std::fs::write(&image, "").unwrap();
+
+        let ctx = egui::Context::default();
+        style(&ctx);
+        let logo = load_logo().map(|i| ctx.load_texture("logo", i, egui::TextureOptions::LINEAR));
+        let (tx, rx) = mpsc::channel();
+        let mut cfg = LauncherConfig { game_exe: sdl.to_string_lossy().into_owned(), reduce_motion: true, scanned: true, ..Default::default() };
+        let mut stamp_cache = disc::Cache::new();
+        let _ = disc::identify_cached(&mut stamp_cache, &image); // fills the stamp; the tool cannot run
+        for c in stamp_cache.values_mut() {
+            c.result = Ok(disc::Disc { serial: SMT4_TITLE.into(), problem: None });
+        }
+        cfg.disc_cache = stamp_cache;
+        let settings = GameSettings::from_value(&Value::Null, &cfg.games[0].serials);
+        let mut app = App { page: Page::Library, sel: 0, covers: HashMap::new(), cfg, settings, doc: Value::Null, capture: None, hk_msg: None, dirty: false, error: None, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: None, frames: 0, focus_first: false, native: None, scanning: false, found: Vec::new(), scan_secs: None, play: Default::default(), tz: 0, confirm_reset: false, all_sessions: false, prep: None, report_msg: None };
+        let mut tex = HashMap::new();
+        let win = egui::vec2(960.0, 740.0);
+        let tall = egui::vec2(960.0, 1500.0);
+
+        render(&mut app, &ctx, &mut tex, win, &dir.join("1-library-first-run.png"));
+        app.sel = 2;
+        app.page = Page::Game;
+        render(&mut app, &ctx, &mut tex, tall, &dir.join("2-smt4-first-run.png"));
+
+        app.cfg.games[2].discs.insert("en".into(), image.to_string_lossy().into_owned());
+        app.page = Page::Library;
+        render(&mut app, &ctx, &mut tex, win, &dir.join("3-library-image-set.png"));
+        app.page = Page::Game;
+        app.prep = Some(Prep { step: "Compiling the game's code".into(), total: 0.42, pid: None, cancelled: false, library: None, errors: Vec::new(), program: PathBuf::new(), image: String::new(), extra: Vec::new(), dir: PathBuf::new() });
+        render(&mut app, &ctx, &mut tex, win, &dir.join("4-smt4-preparing.png"));
+        app.prep = None;
+        app.error = Some(format!("The game could not be prepared: not enough disk space\nFull log: {}", log_dir().join("prepare.log").display()));
+        render(&mut app, &ctx, &mut tex, win, &dir.join("5-smt4-prepare-error.png"));
+        app.error = None;
+
+        let native = ctr_dir(SMT4_TITLE).join("native");
+        std::fs::create_dir_all(&native).unwrap();
+        std::fs::write(native.join(if cfg!(windows) { "smt4.dll" } else { "smt4.so" }), "").unwrap();
+        app.cfg.ctr.engine = "native".into();
+        render(&mut app, &ctx, &mut tex, tall, &dir.join("6-smt4-native.png"));
+        app.cfg.ctr.engine = "classic".into();
+        render(&mut app, &ctx, &mut tex, tall, &dir.join("7-smt4-classic.png"));
+        app.page = Page::Library;
+        app.focus_first = true;
+        render(&mut app, &ctx, &mut tex, win, &dir.join("8-library-ready.png"));
+        app.sel = 0;
+        app.page = Page::Game;
+        render(&mut app, &ctx, &mut tex, tall, &dir.join("9-p2-game.png"));
+
+        if made_tool {
+            let _ = std::fs::remove_file(&tool);
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
