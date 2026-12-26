@@ -23,7 +23,8 @@ paths, and memory dumps of the runtime (`PRM_CTR_DUMPMEM`, below) at known frame
 The warp: write the map and sub into +0x2C / +0x30 and 0x54 into +0x24 while the field is up. The game fades
 the area out, loads the new one (model, collision, script, sky) and the player can walk there; the player keeps
 the old position, so the camera may face a wall or the edge of the area. The areas are the `map/mNNN/mNNN_SS.bam`
-files of the RomFS (166) and the three overworld maps 41..43.
+files of the RomFS (156; `mr01`, `mr02` and a stray `m28_01` do not fit the loader's name pattern) and the
+three overworld maps 41..43.
 
 ## The runtime's developer hooks
 
@@ -48,8 +49,22 @@ flags and the sheet from the captured frames.
 Flags: black or one colour, the same picture as the area before (warp not taken), the GPU frame far from the
 software one (mean luma difference of 4x smaller frames over `--diff`, default 20), a crash or a hang. The run
 summaries (GPU "not implemented" counts, `stopped:` lines) are kept per run in `log_sw.txt` / `log_gpu.txt` and
-in `results.json`.
+in `results.json`; a run that failed keeps its whole output in `run_<pass>_<first area>.txt` (with an
+AddressSanitizer build, the report).
 
-## Results
+## Results (USA, 2026-12-26)
 
-See "Known issues on the way" in docs/CTR_RUNTIME.md for what the tour found.
+159 areas (156 `mNNN_SS` and the overworld 41..43) from the owner's save on Naraku's first stratum, chains of 20,
+software then GPU 3x: about 35 minutes for both passes with `PRM_CTR_DRAW` (only the 20 frames before a capture
+are drawn; drawing every frame, the software pass alone took 2 minutes an area in Tokyo).
+
+- Every area that loaded draws the same on both renderers: the largest difference is 8.4 (`m031_03`, flames),
+  most are under 2.
+- 19 areas flagged dark: almost all are the player outside the area's geometry (the warp keeps the position), a
+  few rooms are dark. `m036_03` is one flat white picture and the warps after it in the same run are not taken;
+  maps 42 and 43 show the same picture as 41.
+- Crashes: the host access violation after 10-20 map changes in one run, at a different area per renderer (7 in
+  the software pass, 3 in the GPU pass; a use after free in the texture cache, docs/CTR_RUNTIME.md "Known issues on
+  the way"), and a game fault after warping to `m004_06` and `m018_06` on both.
+
+The bugs and their repros are in docs/CTR_RUNTIME.md, "The story tour and known issues on the way".

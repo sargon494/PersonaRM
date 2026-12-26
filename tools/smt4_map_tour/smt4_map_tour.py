@@ -142,6 +142,8 @@ def run_pass(o, pss, areas, results):
             r['flags'].append('%s: %s %s' % (pss, 'hang (timeout)' if code == 'timeout' else 'crash (exit %s)' % code, stop))
             r.setdefault('runs', {})[pss] = summary
             done += 1
+        if code != 0:  # the whole output of a run that failed
+            open(os.path.join(o.out, 'run_%s_%s.txt' % (pss, name(chain[0]))), 'w', encoding='utf-8').write(text)
         with open(os.path.join(o.out, 'log_%s.txt' % pss), 'a', encoding='utf-8') as f:
             f.write('== %s..%s exit %s\n%s\n' % (name(chain[0]), name(chain[-1]), code, '\n'.join(summary)))
         i += done

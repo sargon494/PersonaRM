@@ -482,6 +482,58 @@ skips drawing until frame N, so a late scene is reached in a few minutes.
 Not reached yet: the castle (B on the talk menu opens the kingdom map; Mikado Castle is its last entry), the first
 battle and the game's save menu. The input script is the next thing to grow.
 
+## The story tour and known issues on the way
+
+`tools/smt4_tour/smt4_tour.py` plays the steps of `tools/smt4_tour/steps.json` headless and muted with
+`--fixed-clock`, each from an empty save, from the owner's save before the tutorial battle, or from the save an
+earlier step made with the game's own save menu, and checks each step's goals with colour probes at known frames
+(`--record` stores what a run shows; check its frames by eye first). It reports per step: reached, fps,
+instructions interpreted, GPU commands not implemented, a `stopped:` line (an unimplemented call or a fault),
+crashes and hangs. The scripts are button timelines (`tools/smt4_tour/scripts/`); saves and frames stay in
+`--out`. The game image is needed, so the tour is not in CI.
+
+    python tools/smt4_tour/smt4_tour.py --exe <build>/personarm_ctr.exe --image "<SMT IV (USA)>.3ds" \
+        --native <smt4.dll> --save <the owner's save dir> --out <folder outside the repo> [--renderer software] [--quick]
+
+`--quick` draws only the frames just before each probe (the developer hook `PRM_CTR_DRAW`): about 4x faster, but
+fps is not the real speed and a screen that keeps an old picture (the field menu's top screen shows the field
+behind its tiles) shows black there.
+
+| step | from | what it does | goal frames | GPU 3x fps | software fps |
+|---|---|---|---|---|---|
+| newgame | empty save | New Game to the capital (docs above) | 30,000 | 97 | SW_NEWGAME |
+| battle1 | owner's save | Load Game; the tutorial battle won (~4,000); the field menu: Skill, Item, Stock, Equip, Status, Quest, Burroughs; Save over slot 1 (~6,300) | 6,450 | 61 | SW_BATTLE1 |
+| battle2 | battle1's save | Load Game; a battle at ~2,250; Talk to the Centaur, which joins (~4,350); battle won (~5,400); Healing Water from the Item menu, Stock, Save (~8,600) | 8,700 | 102 | SW_BATTLE2 |
+| reload | battle2's save | Load Game: the field with the Centaur in the party (~1,500) | 1,600 | 132 | SW_RELOAD |
+
+Every step reaches its goals on both renderers. No unimplemented service call and no `stopped:` line on the way.
+The battles and menus run all in generated code (0 instructions interpreted); the movie of New Game interprets
+9.9 million. Not reached by script yet: the rest of the Naraku training (walking a 3D maze by timeline is the
+next thing), a shop, the overworld and the first boss. The map tour (docs/SMT4_MAP_TOUR.md) loads every field
+area, overworld included, without playing there.
+
+Known issues on the way (repro: step or tour command, frame):
+
+- **Stack overflow in the first battle on `main`** (exit 0xC00000FD): `battle1`, frame ~2,400-2,700, any build of
+  `main` at 80f381d. The game's recompiled calls nest deeper than Windows' 1 MiB default stack. Fixed on
+  `fix/ctr-battle-freeze` (64 MiB host stack, `tools/CMakeLists.txt`), not merged yet; the tour's builds link with
+  `-DCMAKE_EXE_LINKER_FLAGS=/STACK:67108864` until then.
+- **The texture cache frees textures still bound** (host access violation, both renderers): after about 10-20 map
+  changes in one run. `smt4_map_tour.py --areas 5:1-6,5:8-11,6:1 --pass sw` crashes at the 11th warp (`m006_01`,
+  frame ~4,330), every time. An AddressSanitizer build shows a heap use after free: `Pica::Bind`
+  (`src/ctr/gpu/pica.cpp`) clears the whole cache when it holds 256 entries, and a draw binds its texture units one
+  after the other (`Rasterize`, and `pica_gpu.cpp`'s draw): when unit 1 or 2 clears it, unit 0's texels are freed
+  and then sampled (`Pica::Sample`, pica.cpp:480) or uploaded. A player who walks through many doors in one session
+  meets it too. Fix: evict before a draw binds its units (at most 3 new entries a draw), not inside `Bind`.
+- **Fault after warping to `m004_06` and `m018_06`** (`stopped in main: read of unmapped or read-only 0x00000000
+  (lr 0x001063A0)`), both renderers, every time: the map tour's warp, 230 frames after it. Probably the warp's doing
+  (the area's script expects story state a door sets up), not the runtime's; to look at when the story gets there.
+- **`m036_03` is one flat white picture** after a warp, and warps after it are not taken; maps 42 and 43 (the
+  overworld's `map/L002`, `L003`) show the same picture as 41: the warp may need another field for them.
+- **Not drawn yet** in every 3D area: cube and shadow textures and projected textures (docs/CTR_GPU.md); the
+  software renderer counts ~40,000-700,000 commands not implemented per 20 areas, the GPU renderer's count is lower
+  because it draws more of them.
+
 ## Runtime layout (`src/ctr/`)
 
 Reuses the PS1 host layer: `src/host` (SDL window, settings, the main loop), `src/rendering` (the SDL_gpu device,
