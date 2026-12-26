@@ -3,6 +3,7 @@
 
 #include "ctr/gpu/texture_pack.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -191,7 +192,7 @@ size_t TexturePack::Open(const std::string& dir, uint64_t title_id, std::string*
         unsigned long long hash = 0;
         if (std::sscanf(parts[0].c_str(), "tex1_%ux%u_%llX_%u", &w, &h, &hash, &format) == 4) hashes.push_back(hash);
         for (const uint64_t k : hashes)
-            if (entries_.emplace(k, Entry{it->path().u8string(), nullptr, false}).second) ++found;
+            if (entries_.emplace(k, Entry{it->path().u8string(), nullptr}).second) ++found;
     }
     return found;
 }
@@ -224,21 +225,72 @@ const Pica::Replacement* TexturePack::Find(uint32_t format, int w, int h, const 
     const auto it = entries_.find(hash);
     if (it == entries_.end()) return nullptr;
     Entry& e = it->second;
-    if (!e.tried) {  // shortcut: decoded on the GPU's thread and kept for the whole run; load ahead if packs stutter
-        e.tried = true;
-        std::string err;
-        if (auto png = PngCodec::DecodeFile(e.path, &err); png && png->width && png->height) {
-            auto r = std::make_unique<Pica::Replacement>();
-            r->w = int(png->width);
-            r->h = int(png->height);
-            r->texels.resize(size_t(r->w) * size_t(r->h));
-            for (int y = 0; y < r->h; ++y)
-                std::memcpy(&r->texels[size_t(y) * size_t(r->w)], &png->rgba[size_t(flip ? r->h - 1 - y : y) * size_t(r->w) * 4], size_t(r->w) * 4);
-            e.image = std::move(r);
-            ++loaded;
-        } else std::fprintf(stderr, "texture pack: cannot read %s: %s\n", e.path.c_str(), err.c_str());
+    if (!e.image) {  // first use: read on the worker, so the game never waits for a PNG
+        e.image = std::make_unique<Pica::Replacement>();
+        e.image->ready.store(false);
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.push_back(&e);
+        if (!worker_.joinable()) worker_ = std::thread([this] { Work(); });
+        wake_.notify_one();
     }
     return e.image.get();
+}
+
+void TexturePack::Work() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    for (;;) {
+        wake_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+        if (stop_) return;
+        Entry* e = queue_.front();
+        queue_.pop_front();
+        ++busy_;
+        lock.unlock();
+        // shortcut: kept for the whole run (no CPU-side budget); drop images not drawn for a while if packs get huge
+        std::string err;
+        Pica::Replacement& r = *e->image;
+        if (auto png = PngCodec::DecodeFile(e->path, &err); png && png->width && png->height) {
+            r.w = int(png->width);
+            r.h = int(png->height);
+            r.texels.resize(size_t(r.w) * size_t(r.h));
+            for (int y = 0; y < r.h; ++y)
+                std::memcpy(&r.texels[size_t(y) * size_t(r.w)], &png->rgba[size_t(flip ? r.h - 1 - y : y) * size_t(r.w) * 4], size_t(r.w) * 4);
+            r.ready.store(true, std::memory_order_release);  // Pica's Bind reads texels, w and h after seeing this
+            ++loaded;
+        } else {
+            std::fprintf(stderr, "texture pack: cannot read %s: %s\n", e->path.c_str(), err.c_str());
+            ++failed;
+        }
+        lock.lock();
+        --busy_;
+        if (queue_.empty() && !busy_) idle_.notify_all();
+    }
+}
+
+void TexturePack::Wait() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    idle_.wait(lock, [this] { return queue_.empty() && !busy_; });
+}
+
+TexturePack::~TexturePack() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stop_ = true;
+    }
+    wake_.notify_all();
+    if (worker_.joinable()) worker_.join();
+}
+
+std::vector<uint64_t> Evict(std::vector<CacheUse> items, uint64_t budget, uint64_t keep_from) {
+    uint64_t total = 0;
+    for (const CacheUse& c : items) total += c.bytes;
+    std::sort(items.begin(), items.end(), [](const CacheUse& a, const CacheUse& b) { return a.used < b.used; });
+    std::vector<uint64_t> out;
+    for (const CacheUse& c : items) {
+        if (total <= budget || c.used >= keep_from) break;
+        out.push_back(c.key);
+        total -= c.bytes;
+    }
+    return out;
 }
 
 } // namespace personarm::ctr::gpu

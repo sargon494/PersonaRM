@@ -1,6 +1,7 @@
 // Tests for src/ctr/gpu/texture_pack: CityHash64 against values from the reference implementation, both pack hashes,
-// pack folders (names, pack.json, flipped rows), and a draw that samples a larger replacement, dropped again when
-// the texture's bytes change. Synthetic textures only, no game data.
+// pack folders (names, pack.json, flipped rows), PNGs read on the worker (not ready until then, never for a bad
+// file), the GPU cache's LRU over a byte budget, and a draw that samples a larger replacement once it is ready,
+// dropped again when the texture's bytes change. Synthetic textures only, no game data.
 #undef NDEBUG
 #include <cstdio>
 #include <cstdlib>
@@ -83,7 +84,9 @@ static void TestPackFolder() {
     TexturePack pack;
     CHECK(pack.Open(root.u8string(), kTitle) == 1 && !pack.new_hash);
     const Pica::Replacement* r = pack.Find(I8, 8, 8, t.data(), texels.data());
-    CHECK(r && r->w == 16 && r->h == 4 && r->texels[3 * 16] == 0xFF0000FF && r->texels[0] == 0xFF000000 && pack.loaded == 1);
+    CHECK(r);
+    pack.Wait();
+    CHECK(r->ready && r->w == 16 && r->h == 4 && r->texels[3 * 16] == 0xFF0000FF && r->texels[0] == 0xFF000000 && pack.loaded == 1);
     CHECK(pack.Find(I8, 8, 8, t.data(), texels.data()) == r && pack.loaded == 1);  // loaded once
     texels[5] = 0xFF000000;  // the legacy hash reads the decoded texels
     CHECK(!pack.Find(I8, 8, 8, t.data(), texels.data()));
@@ -100,7 +103,8 @@ static void TestPackFolder() {
     mapped.Open((root / "00040000000E5C00").u8string(), kTitle);  // the title's own folder works too
     CHECK(mapped.new_hash && !mapped.flip);
     r = mapped.Find(I8, 8, 8, t.data(), texels.data());
-    CHECK(r && r->w == 2 && r->texels[0] == 0xFF00FF00 && r->texels[2] == 0xFF000000);
+    mapped.Wait();
+    CHECK(r && r->ready && r->w == 2 && r->texels[0] == 0xFF00FF00 && r->texels[2] == 0xFF000000);
 
     // dumping: pack-form names and a pack.json that loads them back
     const fs::path out = NewDir("prm_texdump_");
@@ -111,9 +115,52 @@ static void TestPackFolder() {
     CHECK(dump.dumped == 1 && fs::exists(out / "00040000000E5C00" / TextureFileName(8, 8, fresh, I8)));
     TexturePack back;
     CHECK(back.Open(out.u8string(), kTitle) == 1 && back.new_hash && back.Find(I8, 8, 8, t.data(), texels.data()));
+    back.Wait();
     CHECK(back.Find(I8, 8, 8, t.data(), texels.data())->texels[0] == 0xFF424242);
     fs::remove_all(root);
     fs::remove_all(out);
+}
+
+// The worker: many PNGs asked for at once all turn ready, each once; a file that is not a PNG stays not ready
+// (the original is drawn) and is not asked for again; the pack goes away with work still queued.
+static void TestAsync() {
+    constexpr uint64_t kTitle = 0x00040000000E5C00ull;
+    const fs::path root = NewDir("prm_texasync_");
+    std::vector<std::vector<uint8_t>> tex;
+    for (int i = 0; i < 40; ++i) {
+        tex.emplace_back(64, uint8_t(i));
+        Png(root / TextureFileName(8, 8, CityHash64(tex.back().data(), 64), I8), 32, 32, [](int x, int) { return 0xFF000000u | uint32_t(x); });
+    }
+    std::ofstream(root / "pack.json") << "{\"options\": {\"use_new_hash\": true}}";
+    const std::vector<uint8_t> bad(64, 0xEE);
+    std::ofstream(root / TextureFileName(8, 8, CityHash64(bad.data(), 64), I8), std::ios::binary) << "not a png";
+    const std::vector<uint32_t> texels(64);
+    {
+        TexturePack pack;
+        CHECK(pack.Open(root.u8string(), kTitle) == 41);
+        std::vector<const Pica::Replacement*> got;
+        for (const auto& t : tex) got.push_back(pack.Find(I8, 8, 8, t.data(), texels.data()));
+        const Pica::Replacement* broken = pack.Find(I8, 8, 8, bad.data(), texels.data());
+        pack.Wait();
+        for (size_t i = 0; i < got.size(); ++i) CHECK(got[i] && got[i]->ready && got[i]->w == 32 && got[i]->texels[5] == 0xFF000005u);
+        CHECK(broken && !broken->ready && pack.loaded == 40 && pack.failed == 1);
+        CHECK(pack.Find(I8, 8, 8, bad.data(), texels.data()) == broken && pack.failed == 1);  // not read again
+    }
+    {
+        TexturePack pack;  // destroyed with PNGs still queued: the worker stops, nothing waits
+        pack.Open(root.u8string(), kTitle);
+        for (const auto& t : tex) pack.Find(I8, 8, 8, t.data(), texels.data());
+    }
+    fs::remove_all(root);
+}
+
+// PicaGpu's texture cache over its byte budget: the least recently drawn go first, never those of the last flush.
+static void TestEvict() {
+    const std::vector<CacheUse> uses = {{1, 5, 100}, {2, 9, 100}, {3, 2, 100}, {4, 7, 100}};
+    CHECK(Evict(uses, 400, 9).empty());                             // fits
+    CHECK((Evict(uses, 250, 9) == std::vector<uint64_t>{3, 1}));      // the two oldest
+    CHECK((Evict(uses, 0, 7) == std::vector<uint64_t>{3, 1}));        // 4 and 2 were drawn in the frame kept
+    CHECK((Evict({{8, 1, 5000}, {9, 3, 10}}, 100, 4) == std::vector<uint64_t>{8}));  // one big one is enough
 }
 
 // guest memory for the draw
@@ -179,6 +226,7 @@ static void TestReplacedDraw() {
     auto pixel = [&](uint32_t x, uint32_t y) { return DecodeColor(Color::RGBA8, &g_mem[0x4000 + TiledOffset(x, y, 128, 4)]); };
 
     Pica::Replacement hd;
+    hd.ready = false;  // still being read: the original is drawn
     hd.w = 16;
     hd.h = 16;
     for (int y = 0; y < 16; ++y)
@@ -189,6 +237,13 @@ static void TestReplacedDraw() {
         ++asked;
         return format == RGBA8 && tw == 8 && th == 8 && std::memcmp(data, original.data(), 256) == 0 ? &hd : nullptr;
     };
+    quad();
+    CHECK(asked == 1 && pixel(127, 10) == (0xFF000000 | 7 * 16));  // the original's last texel
+    const BoundTexture plain = p.Bind(0);
+    CHECK(plain.w == 8 && !(plain.id & BoundTexture::kReplaced));
+    hd.ready = true;  // read: drawn from the next bind on, under another GPU cache key, without asking again
+    const BoundTexture replaced = p.Bind(0);
+    CHECK(replaced.w == 16 && replaced.id == (plain.id | BoundTexture::kReplaced));
     quad();
     bool ok = true;
     for (uint32_t x = 0; x < 128; ++x) ok = ok && pixel(x, 10) == (0xFF000000 | (x / 8) * 16 << 8);
@@ -204,6 +259,8 @@ int main() {
     TestCityHash();
     TestHashes();
     TestPackFolder();
+    TestAsync();
+    TestEvict();
     TestReplacedDraw();
     std::printf("unit_test_ctr_texture_pack: %d checks passed\n", g_checks);
     return 0;

@@ -10,6 +10,7 @@
 // Everything here works on physical addresses through Host, so it runs without the rest of the runtime (tests).
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -169,7 +170,10 @@ struct Vertex { float pos[4], color[4], uv[3][2], uv0w, quat[4], view[3]; };
 /// A texture unit's texture as the rasterizer samples it: upright texels (row 0 first), its parameters, and `id`,
 /// new each time it is decoded anew (a host GPU's cache key).
 /// A texture as sampled: decoded texels, or (gpu set, texels null) a buffer the host GPU drew, sampled there.
-struct BoundTexture { const uint32_t* texels = nullptr; int w = 0, h = 0; uint32_t params = 0, border = 0; uint64_t id = 0; const void* gpu = nullptr; };
+struct BoundTexture {
+    static constexpr uint64_t kReplaced = 1ull << 63;  // id bit: the texels are an HD pack's replacement
+    const uint32_t* texels = nullptr; int w = 0, h = 0; uint32_t params = 0, border = 0; uint64_t id = 0; const void* gpu = nullptr;
+};
 
 /// Draws in place of the software pixel loop (a host GPU, pica_gpu.h). The command lists, vertex shader, clipping and
 /// culling stay in Pica, which hands each triangle on; the backend keeps its own copies of color and depth buffers
@@ -231,7 +235,9 @@ public:
     /// Debugging: called for each texture a draw binds (physical address, size, format, its bytes).
     std::function<void(uint32_t paddr, int w, int h, uint32_t format, const uint8_t* data)> on_texture;
     /// A texture drawn in place of one the game binds (an HD pack, texture_pack.h): its own size, rows as `texels`.
-    struct Replacement { std::vector<uint32_t> texels; int w = 0, h = 0; };
+    /// `ready` false while it is still being read (on another thread, which fills texels, w and h before setting
+    /// it): the original is drawn until then.
+    struct Replacement { std::vector<uint32_t> texels; int w = 0, h = 0; std::atomic<bool> ready{true}; };
     /// Asked once each time a texture is decoded anew (its bytes changed): the bytes as stored and the decoded
     /// texels; returns the texture to sample instead, kept alive by the caller, or null.
     std::function<const Replacement*(uint32_t format, int w, int h, const uint8_t* data, const uint32_t* texels)> replace_texture;

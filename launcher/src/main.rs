@@ -826,6 +826,54 @@ fn grid(id: &str) -> egui::Grid {
 
 /// SMT IV's controls, both engines: a key (press it) and a controller button for each 3DS input, how the pause menu
 /// opens, and Reset. `cap`: the input waiting for a key. True when a binding changed.
+/// The SMT IV page's HD textures: on/off, the pack in the folder both engines read, and the developer's dump switch.
+fn hd_textures_section(ui: &mut egui::Ui, co: &mut CtrOptions, game_dir: &std::path::Path, title: &str) -> bool {
+    thread_local! {
+        // the folder is walked at most every 2 s, not each frame
+        static PACK: std::cell::RefCell<Option<(PathBuf, std::time::Instant, PackInfo)>> = const { std::cell::RefCell::new(None) };
+    }
+    let folder = ctr_textures_dir(game_dir, title);
+    let info = PACK.with(|p| {
+        let mut p = p.borrow_mut();
+        if !p.as_ref().is_some_and(|(d, at, _)| *d == folder && at.elapsed().as_secs() < 2) {
+            *p = Some((folder.clone(), std::time::Instant::now(), pack_info(&folder)));
+        }
+        p.as_ref().unwrap().2.clone()
+    });
+    let mut dirty = false;
+    heading(ui, "HD TEXTURES");
+    grid("ctr_hd").show(ui, |ui| {
+        grid_row(ui, "HD textures", |ui| {
+            dirty |= ui.checkbox(&mut co.hd_textures, "Use the texture pack").changed();
+            hint(ui, "Sharper textures from a pack you add. Both engines read the same folder; off draws the game's own.");
+        });
+        grid_row(ui, "Pack", |ui| {
+            ui.horizontal(|ui| {
+                let found = if info.textures == 0 {
+                    "No pack in the folder yet".to_string()
+                } else {
+                    let mb = info.bytes as f64 / (1024.0 * 1024.0);
+                    format!("{} \u{b7} {} textures \u{b7} {:.0} MB", info.name.as_deref().unwrap_or("Unnamed pack"), info.textures, mb.max(1.0))
+                };
+                ui.label(RichText::new(found).size(13.0).color(if info.textures == 0 { MUTED } else { PAPER }));
+                if ui.button("Open textures folder").clicked() {
+                    let _ = std::fs::create_dir_all(&folder);
+                    reveal(&folder, false);
+                }
+            });
+            hint(ui, "Unzip a pack made for SMT IV (USA) into this folder: its PNG files and pack.json. It shows at the next PLAY.");
+        });
+        grid_row(ui, "Dump textures", |ui| {
+            ui.horizontal(|ui| {
+                dirty |= ui.checkbox(&mut co.dump_textures, "Dump textures").changed();
+                tag(ui, "DEVELOPERS", MUTED);
+            });
+            hint(ui, "Native engine: saves each texture the game draws to data/dump/textures, to repaint for a pack. Slower; leave off to play.");
+        });
+    });
+    dirty
+}
+
 fn ctr_controls_section(ui: &mut egui::Ui, co: &mut CtrOptions, cap: &mut Option<&'static str>, msg: &mut Option<String>) -> bool {
     let mut dirty = false;
     heading(ui, "CONTROLS");
@@ -1280,6 +1328,7 @@ impl App {
                         hint(ui, "Every negotiation goes your way. Demons still ask for things.");
                     });
                 });
+                dirty |= hd_textures_section(ui, co, dir, &g.serials[0]);
                 heading(ui, "SOUND");
                 grid("ctr_sound").show(ui, |ui| {
                     grid_row(ui, "Sound", |ui| {
@@ -1938,6 +1987,13 @@ mod shots {
         }
         let image = tmp.join("smt4.3ds");
         std::fs::write(&image, "").unwrap();
+        // a small stand-in texture pack, so the HD textures section shows one found
+        let pack = ctr_textures_dir(&ctr_dir(SMT4_TITLE), SMT4_TITLE);
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join("pack.json"), r#"{"name": "Sharper Tokyo", "options": {}}"#).unwrap();
+        for i in 0..3 {
+            std::fs::write(pack.join(format!("tex1_64x64_{i:016X}_12_mip0.png")), vec![0u8; 900_000]).unwrap();
+        }
 
         let ctx = egui::Context::default();
         style(&ctx);

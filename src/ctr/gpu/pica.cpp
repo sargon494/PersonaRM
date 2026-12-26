@@ -462,10 +462,11 @@ Pica::Texture Pica::Bind(int unit) {
     }
     t.texels = d.texels.data();
     t.id = d.id;
-    if (d.hd) {  // sampled at its own size: the coordinates are fractions of the texture
+    if (d.hd && d.hd->ready.load(std::memory_order_acquire)) {  // sampled at its own size: the coordinates are fractions
         t.texels = d.hd->texels.data();
         t.w = d.hd->w;
         t.h = d.hd->h;
+        t.id |= BoundTexture::kReplaced;  // another picture than the original's under the same decode
     }
     return t;
 }
