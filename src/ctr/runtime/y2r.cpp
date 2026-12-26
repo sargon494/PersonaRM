@@ -31,21 +31,22 @@ std::vector<uint8_t> Y2rConvert(const Y2r& s, const std::vector<uint8_t>& y, con
     // a channel: the terms of Y, U and V and the channel's offset, shifted down eight and clamped to a byte (the
     // hardware shifts down three, adds the offset, then five more: ((a >> 3) + k) >> 5 is (a + 8k) >> 8)
     auto channel = [](int32_t sum) { return uint32_t(std::clamp(sum >> 8, 0, 255)); };
+    const int32_t kr = (c[5] + 0x18) * 8, kg = (c[6] + 0x18) * 8, kb = (c[7] + 0x18) * 8;
     const bool yuyv = s.input_format == 4, quarter = s.input_format == 1 || s.input_format == 3;  // 4:2:0
     for (size_t row = 0; row < lines; ++row) {
+        const uint8_t* yr = yuyv ? &y[row * width * 2] : &y[row * width];
+        const uint8_t* ur = yuyv ? yr + 1 : &u[(quarter ? row / 2 : row) * (width / 2)];
+        const uint8_t* vr = yuyv ? yr + 3 : &v[(quarter ? row / 2 : row) * (width / 2)];
+        const size_t chroma_step = yuyv ? 4 : 1;
+        // rows, or 8x8 tiles in a texture's order (a last strip of fewer lines keeps its rows' places)
+        const size_t row_at = s.tiled ? row / 8 * width * 8 + gpu::format::Morton(0, uint32_t(row)) : row * width;
         for (size_t x = 0; x < width; ++x) {
-            uint8_t Y, U, V;
-            if (yuyv) {
-                const size_t p = (row * width + (x & ~size_t(1))) * 2;
-                Y = y[p + (x & 1) * 2]; U = y[p + 1]; V = y[p + 3];
-            } else {
-                const size_t ci = (quarter ? row / 2 : row) * (width / 2) + x / 2;
-                Y = y[row * width + x]; U = u[ci]; V = v[ci];
-            }
+            const int32_t Y = yuyv ? yr[(x & ~size_t(1)) * 2 + (x & 1) * 2] : yr[x];
+            const int32_t U = ur[(x / 2) * chroma_step], V = vr[(x / 2) * chroma_step];
             const int32_t l = c[0] * Y;
-            const uint32_t r = channel(l + c[1] * V + (c[5] + 0x18) * 8);
-            const uint32_t g = channel(l - c[2] * V - c[3] * U + (c[6] + 0x18) * 8);
-            const uint32_t b = channel(l + c[4] * U + (c[7] + 0x18) * 8);
+            const uint32_t r = channel(l + c[1] * V + kr);
+            const uint32_t g = channel(l - c[2] * V - c[3] * U + kg);
+            const uint32_t b = channel(l + c[4] * U + kb);
             uint32_t px;
             switch (s.output_format) {
             case 0: px = (s.alpha & 0xFF) | b << 8 | g << 16 | r << 24; break;  // RGBA8 as the GPU stores it
@@ -53,9 +54,10 @@ std::vector<uint8_t> Y2rConvert(const Y2r& s, const std::vector<uint8_t>& y, con
             case 2: px = (r >> 3) << 11 | (g >> 3) << 6 | (b >> 3) << 1 | ((s.alpha & 0xFF) >= 0x80); break;
             default: px = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
             }
-            // rows, or 8x8 tiles in a texture's order (a last strip of fewer lines keeps its rows' places)
-            const size_t at = s.tiled ? (row / 8 * width * 8 + x / 8 * 64 + gpu::format::Morton(uint32_t(x), uint32_t(row))) : row * width + x;
-            for (int k = 0; k < bytes; ++k) out[at * size_t(bytes) + size_t(k)] = uint8_t(px >> (8 * k));
+            const size_t at = s.tiled ? row_at + x / 8 * 64 + gpu::format::Morton(uint32_t(x), 0) : row_at + x;
+            uint8_t* to = &out[at * size_t(bytes)];
+            if (bytes == 4) std::memcpy(to, &px, 4);  // little-endian, as the loop below
+            else for (int k = 0; k < bytes; ++k) to[k] = uint8_t(px >> (8 * k));
         }
     }
     return out;
@@ -159,11 +161,17 @@ void Runtime::Y2rRun() {
     // count samples of a buffer, a transfer at a time with the gaps skipped; 16-bit samples keep their low byte
     auto gather = [&](const Y2r::Buffer& from, size_t count, size_t sample) {
         const size_t transfer = std::max<size_t>(from.transfer, sample);
-        std::vector<uint8_t> out, piece(transfer);
+        std::vector<uint8_t> out(count), piece(transfer);
         uint32_t address = from.address;
-        while (out.size() < count) {
-            mem.Read(address, piece.data(), uint32_t(transfer));
-            for (size_t i = 0; i < transfer && out.size() < count; i += sample) out.push_back(piece[i]);
+        for (size_t n = 0; n < count;) {
+            if (sample == 1) {  // straight into place
+                const size_t k = std::min(transfer, count - n);
+                mem.Read(address, out.data() + n, uint32_t(k));
+                n += k;
+            } else {
+                mem.Read(address, piece.data(), uint32_t(transfer));
+                for (size_t i = 0; i < transfer && n < count; i += sample) out[n++] = piece[i];
+            }
             address += uint32_t(transfer) + from.gap;
         }
         return out;
