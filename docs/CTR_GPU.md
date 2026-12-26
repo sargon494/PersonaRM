@@ -127,13 +127,17 @@ made for the game loads unchanged. `src/ctr/gpu/texture_pack.{h,cpp}`; the only 
 
 ## Not there yet
 
-- Fragment lighting, fog, procedural textures, shadow and cube textures, mipmaps, stencil, logic ops other than
-  copy, geometry shaders (a draw that needs one is skipped and counted under "not implemented"), LITP.
+- Procedural textures, gas, shadow and cube textures, mipmaps, stencil, logic ops other than copy, geometry shaders (a draw that needs one is skipped and counted under "not implemented"), LITP.
 - `Bind` reads the magnification filter for minification too.
 - Depth values are not bit exact (24-bit float vertex math is done in host floats), nor are combiner rounding and
   dot3: close enough for the screens, to compare with the console when a scene shows a difference.
 - Vertex arrays and indexed draws are written and unit tested only in the simplest form: the first 3D scene will
   check them.
+
+Fragment lighting (`gpu/lighting.cpp`: up to eight lights, the 24 lookup tables, spotlights, distance
+attenuation, Fresnel; shadows and bump maps not yet), fog (the 128-entry table by depth) and projected textures on
+unit 0 are drawn; they came with burning Tokyo, the first lit scene. The summary line of `personarm_ctr run` names
+what a run asked for that is not drawn yet (`not drawn yet: ...`), so a new scene says what it needs.
 
 ## Later, designed for but not written
 
@@ -150,7 +154,8 @@ made for the game loads unchanged. `src/ctr/gpu/texture_pack.{h,cpp}`; the only 
 Register numbers, formats and the shader instruction set from 3dbrew.org. Behaviour (GSP commands and interrupts,
 display transfer flags, buffer orientation, clipping planes, the combiner buffer) checked against Zakuro's GPU
 (crates/zakuro-gpu and its gsp service, MIT, THIRD_PARTY_NOTICES.md), the only emulator the rasterizer adapts
-from. Texture packs follow Azahar's custom texture manager (GPLv3 or later) and use Google's CityHash64 (MIT).
+from; lighting and fog follow its lighting and fog modules. Texture packs follow Azahar's custom texture manager
+(GPLv3 or later) and use Google's CityHash64 (MIT).
 
 ## Reproducing
 
