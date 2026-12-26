@@ -40,10 +40,14 @@ from the game and settings pages. The header shows `Release vX.Y.Z` (`PRM_VERSIO
 
 ## Shin Megami Tensei IV (3DS)
 
-A third card, badge `3DS`, for the player's own decrypted cartridge image of the US release (`.3ds` / `.cci`,
-title `00040000000E5C00`). The launcher identifies an image with `personarm_ctr info --json` (next to the
-launcher; cached like discs). **Find my discs** also finds `.3ds` / `.cci` files; other 3DS titles it recognises
-(SMT IV Japan, SMT IV: Apocalypse US and Europe) are listed as "not supported yet" and never put in the field.
+A third card, badge `3DS`, for the player's own decrypted cartridge image (`.3ds` / `.cci`) of the US release
+(title `00040000000E5C00`) or the Japanese one (`0004000000088A00`), and a fourth, **Shin Megami Tensei IV:
+Apocalypse**, for its US (`000400000019A200`) or European (`00040000001A6B00`) release. The launcher identifies an
+image with `personarm_ctr info --json` (next to the launcher; cached like discs). Each card has one image field
+(`discs.en`); the image's title id says which release it is (`ctr_image_title`), and each title has its own folder
+(`ctr/<title>`: its prepared code and its saves). **Find my discs** also finds `.3ds` / `.cci` files and fills an
+empty field, the US release first; an image of the other card's game gets "set it on its own page". The
+enhancements are the US SMT IV's only (they hook into its code); the other releases' pages say so.
 
 The game page starts with a **First time** checklist until the image is set and the game was prepared on this PC
 (`ctr_prepared`: `native/smt4.dll` exists): pick the image, PLAY prepares (once, about 15 s, nothing to install), play.

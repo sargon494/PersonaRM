@@ -1,6 +1,6 @@
 #pragma once
 
-// Milestone 0 of docs/CTR_RUNTIME.md: turns the player's own decrypted Shin Megami Tensei IV (USA) image into
+// Milestone 0 of docs/CTR_RUNTIME.md: turns the player's own decrypted Shin Megami Tensei IV or IV: Apocalypse image (kCtrTitles) into
 // a library of native code on their PC, in seconds and with nothing to install. `personarm_ctr prepare <image>
 // --out <dir>` checks the image (cartridge.h), has the recompiler shipped next to personarm_ctr write the game's
 // code as C, and compiles that C in-process with libtcc (the TinyCC Persona 2 uses) into <dir>/smt4.dll (.so),
@@ -28,6 +28,26 @@ namespace personarm::ctr {
 class Cartridge;
 
 constexpr uint64_t kSmt4TitleId = 0x00040000000E5C00ull;
+
+/// The images prepare takes. Only the USA release gets the enhancements: games/smt4/overrides and kCodePatches
+/// are at its addresses, so the others are prepared without them (docs/CTR_ROADMAP.md, step 5).
+struct CtrTitle {
+    uint64_t id;
+    const char* name;
+    bool enhancements;
+};
+constexpr CtrTitle kCtrTitles[] = {
+    {kSmt4TitleId, "Shin Megami Tensei IV (USA)", true},
+    {0x0004000000088A00ull, "Shin Megami Tensei IV (Japan)", false},
+    {0x000400000019A200ull, "Shin Megami Tensei IV: Apocalypse (USA)", false},
+    {0x00040000001A6B00ull, "Shin Megami Tensei IV: Apocalypse (Europe)", false},
+};
+/// The entry of kCtrTitles with that id, or nullptr.
+inline const CtrTitle* FindCtrTitle(uint64_t id) {
+    for (const CtrTitle& t : kCtrTitles)
+        if (t.id == id) return &t;
+    return nullptr;
+}
 constexpr int kPrepareSteps = 3;
 constexpr uint64_t kPrepareFreeBytes = 1ull << 30;  // the C (194 MiB) and the library (150 MB), with room
 
@@ -77,10 +97,10 @@ bool ApplyCodePatch(std::string* text, const CodePatch& p, std::string* err);
 
 /// Compiles the generated C in `dir` (*.c, then hand/*.c) with libtcc into `library`, a DLL / .so: writes
 /// our recomp.h (and the C library headers it stands for) into `dir` first, applies kCodePatches in memory
-/// (how many it applied in `patched`), reports percent done. False with a message on any error, or when this
-/// build has no libtcc.
+/// (how many it applied in `patched`; none when `code_patches` is false), reports percent done. False with a
+/// message on any error, or when this build has no libtcc.
 bool CompileGameCode(const std::filesystem::path& dir, const std::filesystem::path& library, int* patched,
-                     const std::function<void(int)>& progress, std::string* err);
+                     const std::function<void(int)>& progress, std::string* err, bool code_patches = true);
 
 struct PrepareOptions {
     std::string image;

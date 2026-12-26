@@ -325,6 +325,8 @@ static void TestPrepare() {
     }
     fs::remove("ctr_test_prep.cci");
     fs::remove("ctr_test_prep_bad.cci");
+    // the four images prepare takes; only the USA release has the enhancements
+    CHECK(FindCtrTitle(kSmt4TitleId)->enhancements && !FindCtrTitle(0x000400000019A200ull)->enhancements && !FindCtrTitle(0x0004000000ABCD00ull));
     CHECK(TotalPercent(1, 0) == 0 && TotalPercent(3, 100) == 100);
     CHECK(TotalPercent(2, 0) == 2 && TotalPercent(2, 100) == 57 && TotalPercent(3, 50) == 78);
     CHECK(TotalPercent(9, 200) == 100 && TotalPercent(0, -5) == 0);

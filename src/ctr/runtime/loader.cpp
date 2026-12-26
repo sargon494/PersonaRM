@@ -140,6 +140,7 @@ bool Runtime::Load(Cartridge* cart, std::string* err) {
     mem.Map(kStackTop - stack, pa, stack, true);
 
     heap_top = kHeapVaddr;
+    linear_base = x.kernel_version >= 0x022C ? kNewLinearVaddr : kLinearVaddr;  // 3dbrew.org, "Memory layout"
     const uint32_t priority = cart->exheader_raw.size() > 0x20F ? cart->exheader_raw[0x20F] : 0x30;
     current = -1;
     CreateThread("main", x.text.address, kStackTop, 0, priority);

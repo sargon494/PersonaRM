@@ -133,7 +133,7 @@ void Runtime::Request(const Object& session) {
             const uint32_t w[2] = {get(1), get(2)};
             std::memcpy(name, w, 8);
             name[std::min<uint32_t>(get(3), 8)] = 0;
-            static const char* const known[] = {"APT:U", "fs:USER", "gsp::Gpu", "hid:USER", "dsp::DSP", "cfg:u",
+            static const char* const known[] = {"APT:U", "APT:A", "fs:USER", "gsp::Gpu", "hid:USER", "dsp::DSP", "cfg:u",
                                                 "ptm:u", "ndm:u", "ac:u", "am:app", "nim:aoc", "y2r:u"};
             if (std::none_of(std::begin(known), std::end(known), [&](const char* k) { return !std::strcmp(k, name); })) {
                 Stop(std::string("service ") + name + " is not implemented");
@@ -149,7 +149,7 @@ void Runtime::Request(const Object& session) {
         case 0x000E: reply({1}); break;              // IsServiceRegistered
         default: handled = false;
         }
-    } else if (service == "APT:U") {
+    } else if (service == "APT:U" || service == "APT:A") {  // the same commands; IV: Apocalypse opens APT:A
         switch (cmd) {
         case 0x0001: {  // GetLockHandle(flags) -> attributes, power state, lock
             if (apt_lock < 0) apt_lock = int(NewHandle(NewObject(Kind::Mutex, "APT:lock")));

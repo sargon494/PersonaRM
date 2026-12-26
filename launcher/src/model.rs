@@ -42,7 +42,7 @@ pub enum Status {
 
 /// Platform of the 3DS entries: their program is built on this PC by `personarm_ctr prepare`.
 pub const CTR: &str = "3DS";
-/// Shin Megami Tensei IV (USA), the one 3DS title that can be prepared (docs/CTR_ROADMAP.md).
+/// Shin Megami Tensei IV (USA), the one 3DS title with the enhancements (docs/CTR_ROADMAP.md).
 pub const SMT4_TITLE: &str = "00040000000E5C00";
 
 /// Executable for `g`: its own `exe` if set and present, else the shared one. A 3DS entry needs `personarm_ctr`.
@@ -300,7 +300,15 @@ impl Default for LauncherConfig {
                 args: Vec::new(),
             }, Game {
                 name: "Shin Megami Tensei IV".into(),
-                serials: vec![SMT4_TITLE.into()],
+                serials: vec![SMT4_TITLE.into(), "0004000000088A00".into()],
+                discs: BTreeMap::new(),
+                platform: CTR.into(),
+                cover: String::new(),
+                exe: String::new(),
+                args: Vec::new(),
+            }, Game {
+                name: "Shin Megami Tensei IV: Apocalypse".into(),
+                serials: vec!["000400000019A200".into(), "00040000001A6B00".into()],
                 discs: BTreeMap::new(),
                 platform: CTR.into(),
                 cover: String::new(),
@@ -311,11 +319,16 @@ impl Default for LauncherConfig {
     }
 }
 
-/// Adds the built-in games a saved launcher.json does not list yet (it was written by an older launcher).
+/// Adds the built-in games, and the serials of a built-in game, a saved launcher.json does not list yet (it was
+/// written by an older launcher).
 fn add_new_games(mut c: LauncherConfig) -> LauncherConfig {
     for d in LauncherConfig::default().games {
-        if !c.games.iter().any(|g| g.serials.iter().any(|s| d.serials.contains(s))) {
-            c.games.push(d);
+        match c.games.iter_mut().find(|g| g.serials.iter().any(|s| d.serials.contains(s))) {
+            Some(g) => {
+                let new: Vec<_> = d.serials.iter().filter(|s| !g.serials.contains(s)).cloned().collect();
+                g.serials.extend(new);
+            }
+            None => c.games.push(d),
         }
     }
     c
@@ -764,6 +777,13 @@ pub fn parse_native_line(line: &str) -> Option<NativeLine> {
 /// Per title, in the launcher's data dir: `native` (prepare's output: the game's code as a library) and `data`
 /// (saves, `--data`). `build` was the output of earlier versions (1.8 GB): PLAY deletes it.
 pub fn ctr_dir(title: &str) -> PathBuf { launcher_dir().join("ctr").join(title) }
+
+/// The title a 3DS entry plays: its image's, as the launcher identified it (when one of the entry's), else its first.
+/// Each title has its own `ctr_dir`: its own prepared code and saves.
+pub fn ctr_image_title(g: &Game, cache: &crate::disc::Cache) -> String {
+    let id = disc_for(g, "en").and_then(|p| cache.get(p)).and_then(|c| c.result.as_ref().ok()).map(|d| d.serial.clone());
+    id.filter(|s| g.serials.contains(s)).unwrap_or_else(|| g.serials[0].clone())
+}
 
 /// Deletes `<title dir>/build`, what earlier versions prepared there (git, Rust and gcc output, 1.8 GB), now
 /// unused. What it did, for the log; None when there was nothing.
@@ -1426,16 +1446,27 @@ mod tests {
     fn older_config_gets_new_games() {
         let old: LauncherConfig = serde_json::from_str(r#"{"games":[{"name":"P2","serials":["SLPS-02785"],"discs":{"ja":"a.cue"}}]}"#).unwrap();
         let c = add_new_games(old);
-        assert_eq!(c.games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["P2", "Persona 2: Innocent Sin", "Shin Megami Tensei IV"]);
+        assert_eq!(c.games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["P2", "Persona 2: Innocent Sin", "Shin Megami Tensei IV", "Shin Megami Tensei IV: Apocalypse"]);
         assert_eq!(add_new_games(c.clone()), c);
+        // an SMT IV entry saved with the US title only gets the Japanese one
+        let old: LauncherConfig = serde_json::from_str(r#"{"games":[{"name":"SMT","serials":["00040000000E5C00"],"platform":"3DS"}]}"#).unwrap();
+        assert_eq!(add_new_games(old).games[0].serials, [SMT4_TITLE, "0004000000088A00"]);
     }
 
     #[test]
     fn smt4_entry_boots_its_usa_image() {
         let mut g = LauncherConfig::default().games.remove(2);
-        assert_eq!((g.platform.as_str(), game_slots(&g)), (CTR, vec!["en"]));
+        assert_eq!(g.platform.as_str(), CTR);
         g.discs.insert("en".into(), "smt4.3ds".into());
-        assert_eq!((disc_to_boot(&g, "ja"), disc_to_boot(&g, "en")), (Some("smt4.3ds"), Some("smt4.3ds")));
+        assert_eq!(disc_to_boot(&g, "en"), Some("smt4.3ds")); // PLAY boots the one image field
+        // its title (own folder: code and saves) is the image's, once identified, when it is one of the entry's
+        let mut cache = crate::disc::Cache::new();
+        assert_eq!(ctr_image_title(&g, &cache), SMT4_TITLE);
+        let found = |s: &str| crate::disc::Cached { stamp: String::new(), result: Ok(crate::disc::Disc { serial: s.into(), problem: None }) };
+        cache.insert("smt4.3ds".into(), found("0004000000088A00"));
+        assert_eq!(ctr_image_title(&g, &cache), "0004000000088A00");
+        cache.insert("smt4.3ds".into(), found("000400000019A200"));
+        assert_eq!(ctr_image_title(&g, &cache), SMT4_TITLE);
     }
 
     #[test]

@@ -212,7 +212,10 @@ impl App {
     /// Fill the empty (or missing) Japanese / English disc fields with the complete discs that were found.
     fn apply_found(&mut self) -> bool {
         let mut changed = false;
-        for f in self.found.iter().filter(|f| f.disc.problem.is_none()) {
+        let mut found: Vec<_> = self.found.iter().filter(|f| f.disc.problem.is_none()).collect();
+        // a 3DS entry's one image field: its first title (the US release) before the others
+        found.sort_by_key(|f| self.cfg.games[f.game].serials.iter().position(|s| *s == f.disc.serial));
+        for f in found {
             let g = &mut self.cfg.games[f.game];
             if let Some(slot) = disc::slot_of(g, &f.disc) {
                 if path_state(g.discs.get(slot).map_or("", String::as_str), false) != PathState::Found {
@@ -330,7 +333,8 @@ impl App {
             self.go(ctx, Page::Game);
             return;
         };
-        let dir = ctr_dir(&g.serials[0]);
+        let _ = disc::identify_cached(&mut self.cfg.disc_cache, std::path::Path::new(&image)); // which release it is
+        let dir = ctr_dir(&ctr_image_title(g, &self.cfg.disc_cache));
         let extra = g.args.clone();
         self.prep = Some(Prep { step: "Starting...".into(), total: 0.0, pid: None, cancelled: false, library: None, errors: Vec::new(), program, image: image.clone(), extra, dir: dir.clone() });
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
@@ -861,7 +865,7 @@ fn hd_textures_section(ui: &mut egui::Ui, co: &mut CtrOptions, game_dir: &std::p
                     reveal(&folder, false);
                 }
             });
-            hint(ui, "Unzip a pack made for SMT IV (USA) into this folder: its PNG files and pack.json. It shows at the next PLAY.");
+            hint(ui, "Unzip a pack made for this release into this folder: its PNG files and pack.json. It shows at the next PLAY.");
         });
         grid_row(ui, "Dump textures", |ui| {
             ui.horizontal(|ui| {
@@ -1148,7 +1152,7 @@ impl App {
                 }
                 let tex = self.covers.get(&g.cover).and_then(Option::as_ref);
                 let st = status(&self.cfg, g);
-                let prepared = g.platform == CTR && ctr_prepared(&ctr_dir(&g.serials[0]));
+                let prepared = g.platform == CTR && ctr_prepared(&ctr_dir(&ctr_image_title(g, &self.cfg.disc_cache)));
                 let line = setup_note(g, st, prepared).map_or_else(|| playtime::card_line(self.play.games.get(&g.name), now, tz), String::from);
                 let a = card(ui, i, g, st, tex, i == 0 && std::mem::take(&mut self.focus_first), &line);
                 if a != Act::None {
@@ -1202,7 +1206,8 @@ impl App {
         if let Some(y) = self.shot.as_ref().and_then(|_| arg("--scroll")).and_then(|y| y.parse().ok()) {
             area = area.vertical_scroll_offset(y); // hidden `--scroll <px>`: screenshots of the lower part
         }
-        let title_dir = ctr.then(|| ctr_dir(&g.serials[0]));
+        let ctr_title = ctr.then(|| ctr_image_title(g, cache));
+        let title_dir = ctr_title.as_deref().map(ctr_dir);
         area.show(ui, |ui| {
             if let Some(dir) = &title_dir {
                 // First-run checklist: gone once the image is set and the game was prepared here.
@@ -1219,7 +1224,8 @@ impl App {
             heading(ui, if ctr { "GAME IMAGE" } else { "DISCS" });
             let slots = game_slots(g);
             hint(ui, &if ctr {
-                format!("The .3ds or .cci of your own {name} cartridge: US release, decrypted.")
+                let regions: Vec<_> = g.serials.iter().map(|s| disc::Region::of(s).label()).collect();
+                format!("The .3ds or .cci of your own {name} cartridge: {} release, decrypted.", regions.join(" or "))
             } else if slots.len() > 1 {
                 format!("Pick the .cue or .chd of your own {name} disc image (Japanese and/or US release). The Language option below chooses which disc boots.")
             } else {
@@ -1308,27 +1314,31 @@ impl App {
                     });
                 });
                 heading(ui, "ENHANCEMENTS");
-                hint(ui, "All off by default. They apply at the next PLAY; no new preparation is needed.");
-                grid("ctr_enh").show(ui, |ui| {
-                    grid_row(ui, "Widescreen", |ui| {
-                        dirty |= combo(ui, "ctr_ws", &mut co.widescreen, &[("off", "Off (5:3)"), ("16:9", "16:9"), ("21:9", "21:9")]);
-                        hint(ui, "A wider 3D view, nothing stretched. Shows from the next scene change.");
+                if ctr_title.as_deref() != Some(SMT4_TITLE) {
+                    hint(ui, "Only for the US release of Shin Megami Tensei IV for now.");
+                } else {
+                    hint(ui, "All off by default. They apply at the next PLAY; no new preparation is needed.");
+                    grid("ctr_enh").show(ui, |ui| {
+                        grid_row(ui, "Widescreen", |ui| {
+                            dirty |= combo(ui, "ctr_ws", &mut co.widescreen, &[("off", "Off (5:3)"), ("16:9", "16:9"), ("21:9", "21:9")]);
+                            hint(ui, "A wider 3D view, nothing stretched. Shows from the next scene change.");
+                        });
+                        let mult = |ui: &mut egui::Ui, v: &mut u32| ui.horizontal(|ui| [1u32, 2, 3, 5].map(|n| ui.selectable_value(v, n, if n == 1 { "Off".to_string() } else { format!("x{n}") }).changed()).contains(&true)).inner;
+                        grid_row(ui, "EXP", |ui| {
+                            dirty |= mult(ui, &mut co.exp);
+                            hint(ui, "EXP from battles, for the hero and the demons.");
+                        });
+                        grid_row(ui, "Macca", |ui| {
+                            dirty |= mult(ui, &mut co.macca);
+                            hint(ui, "Macca gained; spending is unchanged.");
+                        });
+                        grid_row(ui, "Negotiation", |ui| {
+                            dirty |= ui.checkbox(&mut co.easy_recruit, "Easy recruit").changed();
+                            hint(ui, "Every negotiation goes your way. Demons still ask for things.");
+                        });
                     });
-                    let mult = |ui: &mut egui::Ui, v: &mut u32| ui.horizontal(|ui| [1u32, 2, 3, 5].map(|n| ui.selectable_value(v, n, if n == 1 { "Off".to_string() } else { format!("x{n}") }).changed()).contains(&true)).inner;
-                    grid_row(ui, "EXP", |ui| {
-                        dirty |= mult(ui, &mut co.exp);
-                        hint(ui, "EXP from battles, for the hero and the demons.");
-                    });
-                    grid_row(ui, "Macca", |ui| {
-                        dirty |= mult(ui, &mut co.macca);
-                        hint(ui, "Macca gained; spending is unchanged.");
-                    });
-                    grid_row(ui, "Negotiation", |ui| {
-                        dirty |= ui.checkbox(&mut co.easy_recruit, "Easy recruit").changed();
-                        hint(ui, "Every negotiation goes your way. Demons still ask for things.");
-                    });
-                });
-                dirty |= hd_textures_section(ui, co, dir, &g.serials[0]);
+                }
+                dirty |= hd_textures_section(ui, co, dir, ctr_title.as_deref().unwrap_or_default());
                 heading(ui, "SOUND");
                 grid("ctr_sound").show(ui, |ui| {
                     grid_row(ui, "Sound", |ui| {
@@ -2042,6 +2052,18 @@ mod shots {
         app.sel = 0;
         app.page = Page::Game;
         render(&mut app, &ctx, &mut tex, tall, &dir.join("9-p2-game.png"));
+
+        // the other releases, the same stand-in image identified as each: SMT IV Japan on SMT IV's page, IV: Apocalypse on its own
+        let identify_as = |app: &mut App, id: &str| app.cfg.disc_cache.values_mut().for_each(|c| c.result = Ok(disc::Disc { serial: id.into(), problem: None }));
+        identify_as(&mut app, "0004000000088A00");
+        app.sel = 2;
+        render(&mut app, &ctx, &mut tex, tall, &dir.join("10-smt4-japan.png"));
+        identify_as(&mut app, "00040000001A6B00");
+        app.cfg.games[3].discs.insert("en".into(), image.to_string_lossy().into_owned());
+        app.sel = 3;
+        render(&mut app, &ctx, &mut tex, tall, &dir.join("11-apocalypse.png"));
+        app.page = Page::Library;
+        render(&mut app, &ctx, &mut tex, win, &dir.join("12-library-four.png"));
 
         if made_tool {
             let _ = std::fs::remove_file(&tool);

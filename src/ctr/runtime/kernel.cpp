@@ -565,9 +565,9 @@ void Runtime::Svc(uint32_t n) {
         const bool linear = r[0] & 0x10000;
         if (size & 0xFFF) { r[0] = kMisalignedSize; break; }
         uint32_t pa = 0;
-        if (op == 3 && linear) {  // the linear heap: virtual = physical - FCRAM + 0x14000000, which titles rely on
+        if (op == 3 && linear) {  // the linear heap: virtual = physical - FCRAM + its base, which titles rely on
             if (!mem.Allocate(Region::Application, size, false, &pa)) { r[0] = kOutOfMemory; break; }
-            const uint32_t va = kLinearVaddr + (pa - kFcramPaddr);
+            const uint32_t va = linear_base + (pa - kFcramPaddr);
             mem.Map(va, pa, size, true);
             r[0] = 0; r[1] = va;
         } else if (op == 3) {
@@ -784,6 +784,14 @@ void Runtime::Svc(uint32_t n) {
         r[1] = uint32_t(cycles >> 32);
         cycles += kSystemTickCost;
         break;
+    case 0x2B: {  // GetProcessInfo(process, type) -> s64: the memory used, or where the linear heap is
+        uint64_t v = 0;
+        if (r[2] == 0 || r[2] == 2) v = mem.RegionUsed(Region::Application);
+        else if (r[2] == 20) v = uint32_t(kFcramPaddr - linear_base);  // physical - virtual of the linear heap
+        else { Stop("GetProcessInfo type " + std::to_string(r[2]) + " is not implemented"); break; }
+        r[0] = 0; r[1] = uint32_t(v); r[2] = uint32_t(v >> 32);
+        break;
+    }
     case 0x2D: {  // ConnectToPort(name)
         const std::string name = mem.ReadCString(r[1], 12);
         if (name != "srv:") { Stop("ConnectToPort(\"" + name + "\") is not implemented"); break; }
