@@ -10,6 +10,7 @@
 // height - 1 - y; so uploads, readbacks and display transfers copy rows straight.
 
 #include "ctr/gpu/pica_gpu.h"
+#include "ctr/gpu/texture_pack.h"
 
 #include <SDL3/SDL.h>
 
@@ -72,22 +73,33 @@ int Wrap(int i, int size, uint mode) {
     if (mode == 3u) { int m = ((i % (2 * size)) + 2 * size) % (2 * size); return m < size ? m : 2 * size - 1 - m; }
     return clamp(i, 0, size - 1);
 }
-int4 Texel(Texture2D<float4> t, int x, int y, uint border) {
+int4 Texel(Texture2D<float4> t, int x, int y, uint border, int m) {
     if (x < 0 || y < 0) return Unpack(border);
-    return int4(t.Load(int3(x, y, 0)) * 255.0 + 0.5);
+    return int4(t.Load(int3(x, y, m)) * 255.0 + 0.5);
 }
 int4 Sample(Texture2D<float4> t, uint4 p, float2 st) {
     int w = int(p.z), h = int(p.w);
     if (w == 0) return int4(0, 0, 0, 0);
+    // an HD pack's replacement has mipmaps (made on the GPU): the level the pixel's footprint asks for, so a big
+    // picture drawn small does not shimmer. The game's own textures have one level and keep the software's sampling.
+    uint tw, th, levels;
+    t.GetDimensions(0, tw, th, levels);
+    int m = 0;
+    if (levels > 1u) {
+        float2 dx = ddx(st * float2(w, h)), dy = ddy(st * float2(w, h));
+        m = int(clamp(floor(0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1.0))), 0.0, float(levels - 1u)));
+        w = max(w >> m, 1);
+        h = max(h >> m, 1);
+    }
     uint ws = (p.x >> 12) & 7u, wt = (p.x >> 8) & 7u;
     float u = st.x * w, v = st.y * h;
-    if (((p.x >> 1) & 1u) == 0u) return Texel(t, Wrap(int(floor(u)), w, ws), Wrap(int(floor(v)), h, wt), p.y);
+    if (((p.x >> 1) & 1u) == 0u) return Texel(t, Wrap(int(floor(u)), w, ws), Wrap(int(floor(v)), h, wt), p.y, m);
     float fu = u - 0.5, fv = v - 0.5;
     int x0 = int(floor(fu)), y0 = int(floor(fv));
     int ax = int((fu - x0) * 256), ay = int((fv - y0) * 256);
     int xa = Wrap(x0, w, ws), xb = Wrap(x0 + 1, w, ws), ya = Wrap(y0, h, wt), yb = Wrap(y0 + 1, h, wt);
-    int4 top = Texel(t, xa, ya, p.y) * (256 - ax) + Texel(t, xb, ya, p.y) * ax;
-    int4 bottom = Texel(t, xa, yb, p.y) * (256 - ax) + Texel(t, xb, yb, p.y) * ax;
+    int4 top = Texel(t, xa, ya, p.y, m) * (256 - ax) + Texel(t, xb, ya, p.y, m) * ax;
+    int4 bottom = Texel(t, xa, yb, p.y, m) * (256 - ax) + Texel(t, xb, yb, p.y, m) * ax;
     return (top * (256 - ay) + bottom * ay + 32768) >> 16;
 }
 
@@ -522,6 +534,7 @@ void PicaGpu::Shutdown() {
     for (auto* m : {&textures_, &temps_}) {
         for (auto& [k, c] : *m) SDL_ReleaseGPUTexture(dev_, c.tex);
         m->clear();
+        texture_bytes_ = 0;
     }
     for (auto& l : luts_) SDL_ReleaseGPUTexture(dev_, l.c.tex);
     luts_.clear();
@@ -796,8 +809,19 @@ SDL_GPUTexture* PicaGpu::Texture(const BoundTexture& t) {
     Cached& c = textures_[t.id];
     c.used = flush_id_;
     if (c.tex) return c.tex;
-    c.tex = gpu_device::MakeTexture(dev_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, uint32_t(t.w), uint32_t(t.h));
+    // an HD replacement (Pica::Bind) gets every mip level, made on the GPU after the upload
+    const bool hd = t.id & BoundTexture::kReplaced;
+    uint32_t levels = 1;
+    while (hd && (uint32_t(std::max(t.w, t.h)) >> levels)) ++levels;
+    SDL_GPUTextureCreateInfo ti{};
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (levels > 1 ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0);
+    ti.width = uint32_t(t.w), ti.height = uint32_t(t.h), ti.layer_count_or_depth = 1, ti.num_levels = levels;
+    c.tex = SDL_CreateGPUTexture(dev_, &ti);
     if (!c.tex) return dummy_;
+    c.bytes = uint64_t(t.w) * uint64_t(t.h) * (levels > 1 ? 16 : 12) / 3;  // the mips add a third
+    texture_bytes_ += c.bytes;
     ++counters.textures;
     const uint32_t pitch = Align(uint32_t(t.w), 64);
     Op up;
@@ -807,6 +831,12 @@ SDL_GPUTexture* PicaGpu::Texture(const BoundTexture& t) {
     up.count = pitch;
     up.w = uint32_t(t.w), up.h = uint32_t(t.h);
     ops_.push_back(up);
+    if (levels > 1) {
+        Op mips;
+        mips.kind = Op::kMips;
+        mips.dst = c.tex;
+        ops_.push_back(mips);
+    }
     return c.tex;
 }
 
@@ -1161,6 +1191,7 @@ void PicaGpu::Flush(bool wait) {
                 SDL_DownloadFromGPUTexture(cp, &src, &dst);
                 break;
             }
+            case Op::kMips: end_cp(), end_rp(), SDL_GenerateMipmapsForGPUTexture(cb, op.dst); break;
             case Op::kClear: begin(op.dst, op.depth, op.w, op.h, &op); break;
             case Op::kBlit: {
                 begin(op.dst, op.depth, op.w, op.h, nullptr);
@@ -1217,11 +1248,19 @@ void PicaGpu::Flush(bool wait) {
     cur_valid_ = false;
     ++flush_id_;
     // textures no draw has bound for a while go (decoded anew they come back under a new id)
-    if (textures_.size() > 512) {
-        for (auto it = textures_.begin(); it != textures_.end();) {
-            if (it->second.used + 600 < flush_id_) SDL_ReleaseGPUTexture(dev_, it->second.tex), it = textures_.erase(it);
-            else ++it;
-        }
+    auto release = [&](std::unordered_map<uint64_t, Cached>::iterator it) {
+        texture_bytes_ -= it->second.bytes;
+        SDL_ReleaseGPUTexture(dev_, it->second.tex);
+        return textures_.erase(it);
+    };
+    if (textures_.size() > 512)
+        for (auto it = textures_.begin(); it != textures_.end();) it = it->second.used + 600 < flush_id_ ? release(it) : std::next(it);
+    // and over the memory budget (HD packs), the least recently drawn, all but the last flush's
+    if (texture_bytes_ > texture_budget) {
+        std::vector<CacheUse> uses;
+        uses.reserve(textures_.size());
+        for (const auto& [key, c] : textures_) uses.push_back({key, c.used, c.bytes});
+        for (const uint64_t k : Evict(std::move(uses), texture_budget, flush_id_ - 1)) release(textures_.find(k));
     }
 }
 

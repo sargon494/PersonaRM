@@ -193,11 +193,14 @@ made for the game loads unchanged. `src/ctr/gpu/texture_pack.{h,cpp}`; the only 
 `Pica::replace_texture`, asked in `Bind` each time a texture is decoded anew.
 
 - **Folder.** `personarm_ctr run ... --textures <dir>` reads `<dir>/<TITLEID>/` (or `<dir>` itself when that has no
-  title folder), all subfolders included; without the flag `<data>/load/textures` (`--data`), else
-  `./load/textures`. SMT IV USA is `00040000000E5C00` (the exheader's program id, 16 upper-case hex digits).
+  title folder), all subfolders included. Without the flag: `<data>/mods/<TITLEID>/textures`, the folder Classic
+  reads (so one pack serves both engines; the launcher's **Open textures folder** makes it), else
+  `<data>/load/textures` (`--data`; `./` without it). `texture_packs = false` in `settings.toml` (the launcher's
+  **Use the texture pack**, also Classic's key) reads none. SMT IV USA is `00040000000E5C00` (the exheader's program
+  id, 16 upper-case hex digits).
 - **Names.** `tex1_<w>x<h>_<hash>_<format>[_mip<n>].png`; only `<hash>` (hex, any case) is used. `<format>` is the
   PICA texture format number (0 RGBA8 ... 13 ETC1A4, the same in both). Files with a second extension (`.norm.png`,
-  normal maps) are skipped, and so are DDS and KTX, which this renderer does not read.
+  normal maps) are skipped, and so are DDS and KTX (below).
 - **pack.json** (optional): `options.use_new_hash`, `options.flip_png_files` (default true), and `textures`, a map
   from hash to a file name or a list of them, for one picture used under several hashes. Comments in it are not
   accepted (the emulator allows them).
@@ -209,12 +212,27 @@ made for the game loads unchanged. `src/ctr/gpu/texture_pack.{h,cpp}`; the only 
 - **Rows.** With `flip_png_files` (the default) a PNG's top row is the texture's last row in that order, which makes
   the PNGs look upright; false takes the PNG's rows as they are.
 - **Sampling.** The replacement is drawn at its own size, any size: texture coordinates are fractions of the
-  texture, so `Sample` reads the bigger picture with the original's coordinates, wrap modes and filter. Mipmaps:
-  only level 0 is sampled (as everywhere here), so `_mip1` and later files are found but never asked for.
+  texture, so `Sample` reads the bigger picture with the original's coordinates, wrap modes and filter. Software:
+  only level 0. GPU renderer: the replacement is uploaded at full size with every mip level, made on the GPU
+  (`SDL_GenerateMipmapsForGPUTexture`, an `Op::kMips` after its upload), and the shader picks the level from the
+  pixel's footprint (`ddx`/`ddy` of the texel coordinates; `GetDimensions` says how many levels a texture has, so the
+  game's own one-level textures sample exactly as before), then filters within it as the software does. `_mip1` and
+  later files are found but not read.
+- **Off the main thread.** The first `Find` of a texture queues its PNG for the pack's worker thread and returns a
+  `Pica::Replacement` whose `ready` is false; `Bind` draws the original until the worker has filled `texels`, `w`, `h`
+  and set `ready` (release / acquire), then the replacement from the next bind on. A PNG that cannot be read stays
+  not ready (the original, a line on stderr) and is not tried again. The game never waits for a PNG: in the run
+  below the slowest frame is the same with and without a pack.
 - **Cache.** A replacement belongs to the decoded copy of its texture: when the texture's bytes change it is decoded,
-  hashed and looked up again, so a texture the game rewrites shows its own picture or another replacement. A PNG is
-  read on first use (on the GPU's thread, a short stall the first time) and kept for the run.
-- **Making a pack.** `--dump-textures <dir>` writes each texture the game draws, once per hash, as
+  hashed and looked up again, so a texture the game rewrites shows its own picture or another replacement. On the GPU
+  renderer a ready replacement's `BoundTexture::id` has bit 63 (`kReplaced`) set, so it is another entry of the
+  texture cache than the original drawn before it, and a rewrite (new decode, new id) drops both. The cache keeps
+  1 GiB of textures (`PicaGpu::texture_budget`, the mips counted); over it the least recently drawn go first, never
+  those of the last submission (`Evict` in texture_pack.cpp, unit tested), besides the old rule (over 512 textures,
+  those not drawn for 600 submissions). Decoded PNGs stay in memory for the run (no CPU-side budget yet).
+- **DDS / KTX** are skipped: a pack must ship PNGs.
+- **Making a pack.** `dump_textures = true` in `settings.toml` (the launcher's **Dump textures**) is
+  `--dump-textures <data>/dump/textures`. `--dump-textures <dir>` writes each texture the game draws, once per hash, as
   `<dir>/<TITLEID>/tex1_<w>x<h>_<hash>_<format>_mip0.png` with the new hash, and a `pack.json` template (new hash,
   flipped PNGs). Repaint the PNGs at any size, keep the ones changed, and put the folder in `load/textures`. With a
   legacy pack loaded at the same time, dumps use the legacy hash, to add to it.

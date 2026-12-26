@@ -10,11 +10,14 @@
 //   --renderer: draw on the host GPU (default, settings.toml's native_renderer; software when no GPU device can be
 //   made) or in software; --resolution: the GPU's internal resolution, 1-8 times the console's (settings.toml's
 //   resolution, else 3). Frame dumps are at the console's resolution either way.
-//   --textures: HD texture packs, <dir>/<TITLEID>/ (default <data>/load/textures); --dump-textures writes each texture
-//   the game draws there in the same form (docs/CTR_GPU.md, "Texture packs").
+//   --textures: HD texture packs, <dir>/<TITLEID>/ (default the folder Classic reads, <data>/mods/<TITLEID>/textures,
+//   else <data>/load/textures; none when settings.toml says texture_packs = false); --dump-textures writes each texture
+//   the game draws there in the same form (settings.toml's dump_textures: <data>/dump/textures; docs/CTR_GPU.md,
+//   "Texture packs").
 //   --fixed-clock: the console's clock starts at 2026-01-01 instead of now, so two runs draw the same frames.
 //   --skip-pictures: every other picture is skipped, as a window behind time does (testing frame skipping headless).
-//   The summary's "time:" line gives frames per second and the host time in the game's code and in the GPU.
+//   The summary's "time:" line gives frames per second and the host time in the game's code and in the GPU, and
+//   "frame time:" the run's median, 99th percentile and slowest frame (stutter).
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
 #include <chrono>
@@ -371,9 +374,17 @@ static int Run(int argc, char** argv) {
     rt->SetTrace(t);
     personarm::ctr::gpu::TexturePack pack;
     {
-        if (pack_dir.empty()) pack_dir = (fs::u8path(data.empty() ? "." : data) / "load" / "textures").u8string();
+        const fs::path base = fs::u8path(data.empty() ? "." : data);
+        char id[24];
+        std::snprintf(id, sizeof id, "%016llX", static_cast<unsigned long long>(c.exheader.program_id));
+        if (pack_dir.empty() && settings.texture_packs) {  // the folder both engines read, else the one Native read before
+            const fs::path mods = base / "mods" / id / "textures";
+            std::error_code ec;
+            pack_dir = (fs::is_directory(mods, ec) ? mods : base / "load" / "textures").u8string();
+        }
+        if (texture_dir.empty() && settings.dump_textures) texture_dir = (base / "dump" / "textures").u8string();
         std::string log;
-        const size_t found = pack.Open(pack_dir, c.exheader.program_id, &log);
+        const size_t found = pack_dir.empty() ? 0 : pack.Open(pack_dir, c.exheader.program_id, &log);
         std::cerr << log;
         if (found) std::fprintf(stderr, "texture pack: %zu textures in %s (%s hash)\n", found, pack_dir.c_str(), pack.new_hash ? "new" : "legacy");
         if (!texture_dir.empty()) {
@@ -442,6 +453,7 @@ static int Run(int argc, char** argv) {
     if (skip_pictures) rt->Gpu().skip_picture = PerFrame(*rt, [n = 0]() mutable { return ++n % 2 == 0; });
     const auto started = std::chrono::steady_clock::now();
     auto drawn_from = started;  // --fast-until: when drawing started, for the drawn stretch's time per frame
+    std::vector<float> frame_ms;  // each frame's run time, for the summary's frame time line
     for (;;) {
         rt->hid_input = ScriptedAt(script, rt->frames);
         for (auto& p : presses)
@@ -478,6 +490,7 @@ static int Run(int argc, char** argv) {
         if ((frames >= 0 && long(rt->frames) >= frames) || quit || (!paused && !rt->RunFrame())) break;
         sound.Put(rt->audio_out);
         const auto ran_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - ran_from).count());
+        frame_ms.push_back(float(double(ran_ns) / 1e6));
         for (auto& d : dumps) {
             if (long(rt->frames) != d.first || window) continue;  // a window's are what it shows, taken below
             int w = 0, h = 0;
@@ -589,6 +602,14 @@ static int Run(int argc, char** argv) {
         const double cpu = double(rt->cpu_ns) / 1e9, gpu = double(rt->gpu_ns) / 1e9;
         std::printf("time: %.1f s, %.1f frames per second; game code %.1f s, gpu %.1f s, other %.1f s\n", s, double(rt->frames) / s, cpu, gpu,
                     s - cpu - gpu);
+        if (frame_ms.size() > 1) {
+            const size_t worst = size_t(std::max_element(frame_ms.begin() + 1, frame_ms.end()) - frame_ms.begin());  // the first frame boots
+            const float slowest = frame_ms[worst];
+            std::vector<float> sorted(frame_ms.begin() + 1, frame_ms.end());
+            std::sort(sorted.begin(), sorted.end());
+            std::printf("frame time: median %.2f ms, 99th percentile %.2f ms, slowest %.2f ms (frame %zu)\n", sorted[sorted.size() / 2],
+                        sorted[sorted.size() * 99 / 100], slowest, worst + 1);
+        }
         if (fast_until && long(rt->frames) > fast_until)
             std::printf("drawn: frames %ld-%llu, %.2f ms per frame\n", fast_until, static_cast<unsigned long long>(rt->frames),
                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - drawn_from).count() / double(long(rt->frames) - fast_until));
@@ -600,7 +621,7 @@ static int Run(int argc, char** argv) {
                   << ", " << g.unknown << " not implemented" << (g.skipped ? ", " + std::to_string(g.skipped) + " pictures skipped" : std::string()) << (g.missing ? ", not drawn yet: " + personarm::ctr::gpu::MissingNames(g.missing) : std::string())
                   << "\n";
     }
-    if (pack.loaded || pack.dumped) std::cout << "textures: " << pack.loaded << " replaced, " << pack.dumped << " dumped\n";
+    if (pack.loaded || pack.dumped) std::cout << "textures: " << pack.loaded.load() << " replaced, " << pack.dumped << " dumped\n";
     if (!rt->stop.empty()) {
         const Thread* th = rt->Current();
         std::cout << "stopped" << (th ? " in " + th->name : std::string()) << ": " << rt->stop << "\n";
