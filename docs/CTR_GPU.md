@@ -154,10 +154,13 @@ indexed at run time made the shader six times faster.
 **Buffers stay on the GPU.** Each color and depth buffer the game draws into is a GPU texture at the internal
 resolution (`Surface`: address, size, format), in the buffer's own bit depth where the GPU has it (RGB565, RGB5A1,
 RGBA4), so rounding and banding match the console's; unblended draws round down in the shader as the console does.
-Memory fills of a whole buffer clear it on the GPU; display transfers to a screen, texture copies and shrinking
+Memory fills of a whole buffer clear it on the GPU, and so do fills of a band of whole rows (through the scissor),
+whose bytes memory then holds as the GPU does, so a transfer of just that band reads nothing back (SMT IV clears and
+sends such a band, black, to the bottom screen under each movie picture: 1,036 readbacks in the movie after the name
+before, 18 now); display transfers to a screen, texture copies and shrinking
 transfers (SMT IV's bloom) are GPU copies; a buffer sampled as a texture is sampled there (render to texture). Guest
-memory gets a buffer's bytes only when the CPU side reads them (`Backend::Sync`: frame dumps, a DMA, a partial fill,
-a texture copy the GPU does not do), and a buffer the CPU wrote is copied up before its next use. The window shows
+memory gets a buffer's bytes only when the CPU side reads them (`Backend::Sync`: frame dumps, a DMA, a fill of part of a
+row, a texture copy the GPU does not do), and a buffer the CPU wrote is copied up before its next use. The window shows
 the screens' GPU textures directly (`ScreenTexture`, on the window renderer's device), at the internal resolution.
 
 **Correctness.** The same frames drawn both ways at 1x (`--fixed-clock`, the same input script, `--dump-frame`),
