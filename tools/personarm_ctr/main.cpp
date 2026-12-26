@@ -33,6 +33,7 @@
 
 #include "ctr/cartridge.h"
 #include "ctr/prepare.h"
+#include "ui/ingame_menu.h"  // kExitQuitAll
 #include "ctr/settings.h"
 #include "ctr/gpu/texture_pack.h"
 #include "ctr/runtime/runtime.h"
