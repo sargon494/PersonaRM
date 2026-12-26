@@ -467,6 +467,122 @@ static void TestTextureCacheFull() {
     CHECK(p.Bind(0).texels[0] == 0x20202020u);
 }
 
+// Unit 0's other texture types: the cube face math, shadow tests and a shadow pass's writes, then end to end a
+// shadow pass into a buffer, that buffer sampled as a shadow texture, and a cube map's faces.
+static void TestTextureTypes() {
+    float s, t, m;
+    CHECK(CubeFace(2, 0, 0, &s, &t, &m) == 0 && s == 0.5f && t == 0.5f && m == 2);
+    CHECK(CubeFace(1, 0.5f, -0.5f, &s, &t, &m) == 0 && s == 0.75f && t == 0.25f);   // +x: s from -w, t from -v
+    CHECK(CubeFace(-1, 0.5f, -0.5f, &s, &t, &m) == 1 && s == 0.25f && t == 0.25f);  // -x: s from w
+    CHECK(CubeFace(0.5f, 1, 0.5f, &s, &t, &m) == 2 && s == 0.75f && t == 0.75f);    // +y: s from u, t from w
+    CHECK(CubeFace(0.5f, -1, 0.5f, &s, &t, &m) == 3 && s == 0.75f && t == 0.25f);   // -y: t from -w
+    CHECK(CubeFace(0.5f, 0.5f, 1, &s, &t, &m) == 4 && s == 0.75f && t == 0.25f);    // +z: s from u, t from -v
+    CHECK(CubeFace(0.5f, 0.5f, -1, &s, &t, &m) == 5 && s == 0.25f && t == 0.25f);   // -z: s from -u
+    CHECK(CubeFace(0, 0, 0, &s, &t, &m) == 5 && m == 1);
+    // depth 0x123456 in alpha, blue, green; density 0xC8 in red
+    CHECK(ShadowTest(0x123456C8, 0x123456) == 0xC8 && ShadowTest(0x123456C8, 0x100000) == 0xC8 && ShadowTest(0x123456C8, 0x123457) == 0);
+    uint8_t px[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+    ShadowWrite(px, 0x400000, 0, 0x3C00);          // nearer, no density: the depth only, top byte first
+    CHECK(px[0] == 0x40 && px[1] == 0 && px[2] == 0 && px[3] == 0xFF);
+    ShadowWrite(px, 0x500000, 0, 0x3C00);          // farther: nothing
+    CHECK(px[0] == 0x40);
+    ShadowWrite(px, 0x200000, 100, 0x3C00);        // nearer with a density (constant 1, linear 0): the density only
+    CHECK(px[0] == 0x40 && px[3] == 100);
+    ShadowWrite(px, 0x200000, 150, 0x3C00);        // a higher density than the one there: nothing
+    CHECK(px[3] == 100);
+    ShadowWrite(px, 0x200000, 150, 0x3C00u << 16);  // constant 0, linear 1: 150 / (0x200000 / 0x400000) = 300, clamped
+    CHECK(px[3] == 100);
+    ShadowWrite(px, 0x200000, 40, 0x4000u << 16);  // linear 2: 40 / (2 * 0.5) = 40
+    CHECK(px[3] == 40);
+
+    std::fill(g_mem.begin(), g_mem.end(), 0);
+    Pica p(HostOf);
+    p.vs.swizzle[0] = kDesc;
+    p.vs.code[0] = Op(0x13, 0x00, 0x00);  // mov o0, v0
+    p.vs.code[1] = Op(0x13, 0x01, 0x01);  // mov o1, v1
+    p.vs.code[2] = Flow(0x22, 0, 0, 0);
+    Write(p, 0x2BB, 0x10);
+    Write(p, 0x242, 1);
+    Write(p, 0x2BD, 3);
+    Write(p, 0x04F, 2);
+    Write(p, 0x050, 0x03020100);          // o0: position
+    Write(p, 0x051, 0x100E0D0C);          // o1: texture coordinates 0 and their w
+    Write(p, 0x041, ToF24(32));           // viewport 64x32
+    Write(p, 0x043, ToF24(16));
+    Write(p, 0x11E, 64 | 31 << 12 | 1 << 24);
+    Write(p, 0x117, 0);                   // RGBA8, 8 KiB at 0x4000
+    Write(p, 0x11D, (kBase + 0x4000) >> 3);
+    Write(p, 0x113, 0xF);
+    Write(p, 0x107, 0xF00);
+    Write(p, 0x06D, 1);                   // z, not w
+    for (uint32_t st : {0xC0u, 0xC8u, 0xD0u, 0xD8u, 0xF0u, 0xF8u}) Write(p, st, 0x000F000F);
+    auto quad = [&](float s0, float s1, float tt, float r, float w) {  // coordinates (s, tt, r) and w across the screen
+        Write(p, 0x25E, 1 << 8);
+        Write(p, 0x232, 0xF);
+        const float corners[4][3] = {{-1, -1, s0}, {1, -1, s1}, {-1, 1, s0}, {1, 1, s1}};
+        for (const auto& v : corners) {
+            const float pos[4] = {v[0], v[1], 0, 1}, uv[4] = {v[2], tt, r, w};
+            for (const float* a : {pos, uv}) {
+                const uint32_t X = ToF24(a[0]), Y = ToF24(a[1]), Z = ToF24(a[2]), W = ToF24(a[3]);
+                Write(p, 0x233, W << 8 | Z >> 16);
+                Write(p, 0x234, (Z & 0xFFFF) << 16 | Y >> 8);
+                Write(p, 0x235, (Y & 0xFF) << 24 | X);
+            }
+        }
+    };
+    auto pixel = [&](uint32_t x, uint32_t y) { return DecodeColor(Color::RGBA8, &g_mem[0x4000 + TiledOffset(x, y, 64, 4)]); };
+
+    // a shadow pass: depth 0.5, density 0 over the cleared buffer, then nearer (0.25) with density 90 from the green
+    std::fill(g_mem.begin() + 0x4000, g_mem.begin() + 0x6000, 0xFF);
+    Write(p, 0x100, 3);
+    Write(p, 0x130, 0x3C00);              // constant 1, linear 0
+    Write(p, 0x04E, ToF24(0.5f));
+    Write(p, 0xC0, 0x000E000E);           // stage 0: the constant color
+    Write(p, 0xC3, 0xFF0000FF);           // green 0
+    quad(0, 1, 0, 0, 1);
+    CHECK(g_mem[0x4000] == 0x7F && g_mem[0x4001] == 0xFF && g_mem[0x4003] == 0xFF);
+    Write(p, 0x04E, ToF24(0.25f));
+    Write(p, 0xC3, 0xFF005A00);           // green 90
+    quad(0, 1, 0, 0, 1);
+    const size_t last = 0x4000 + TiledOffset(63, 31, 64, 4);
+    CHECK(g_mem[0x4000] == 0x7F && g_mem[0x4003] == 90 && g_mem[last] == 0x7F && g_mem[last + 3] == 90);
+
+    // that buffer (its first 8x8 tile) as unit 0's shadow texture, orthographic, into a buffer at 0x8000
+    Write(p, 0x100, 0);
+    Write(p, 0x11D, (kBase + 0x8000) >> 3);
+    Write(p, 0x04E, 0);
+    Write(p, 0xC0, 0x00030003);           // stage 0: texture 0
+    Write(p, 0x080, 1);
+    Write(p, 0x082, 8 << 16 | 8);
+    Write(p, 0x083, 2u << 28);            // shadow 2D, clamped to the edge
+    Write(p, 0x085, (kBase + 0x4000) >> 3);
+    Write(p, 0x08E, 0);
+    Write(p, 0x08B, 1);                   // orthographic, no bias
+    auto out = [&](uint32_t x, uint32_t y) { return DecodeColor(Color::RGBA8, &g_mem[0x8000 + TiledOffset(x, y, 64, 4)]); };
+    quad(0, 1, 0.5f, 0, 0.25f);           // nearer than the occluder (0.5): lit, the density everywhere
+    CHECK(out(0, 0) == 0x5A5A5A5Au && out(63, 31) == 0x5A5A5A5Au);
+    quad(0, 1, 0.5f, 0, 0.75f);           // behind it: in the shadow
+    CHECK(out(0, 0) == 0 && out(40, 20) == 0);
+    Write(p, 0x08B, 1 | (0x400000 >> 1) << 1);  // bias 0.25: 0.75 - 0.25 is just in front again
+    quad(0, 1, 0.5f, 0, 0.75f);
+    CHECK(out(40, 20) == 0x5A5A5A5Au);
+
+    // a cube map: six 8x8 faces of one color each at 0xC000 + face * 256, faces 1-5 by their low address bits
+    for (uint32_t f = 0; f < 6; ++f)
+        for (uint32_t i = 0; i < 64; ++i) EncodeColor(Color::RGBA8, 0xFF000000 | (f + 1) * 0x10, &g_mem[0xC000 + f * 256 + i * 4]);
+    Write(p, 0x083, 1u << 28);            // cube
+    Write(p, 0x085, (kBase + 0xC000) >> 3);
+    for (uint32_t f = 1; f < 6; ++f) Write(p, 0x085 + f, ((kBase + 0xC000 + f * 256) >> 3) & 0x3FFFFF);
+    const float dirs[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (uint32_t f = 0; f < 6; ++f) {
+        quad(dirs[f][0], dirs[f][0], dirs[f][1], 0, dirs[f][2]);
+        CHECK(out(10, 10) == (0xFF000000 | (f + 1) * 0x10) && out(60, 30) == (0xFF000000 | (f + 1) * 0x10));
+    }
+    Write(p, 0x083, 5u << 28);            // disabled: black and clear
+    quad(0, 1, 0.5f, 0, 1);
+    CHECK(out(10, 10) == 0);
+}
+
 int main() {
     TestFormats();
     TestEtc1();
@@ -474,6 +590,7 @@ int main() {
     TestShader();
     TestDraw();
     TestTexturedDraw();
+    TestTextureTypes();
     TestLighting();
     TestFog();
     TestTextureCacheFull();

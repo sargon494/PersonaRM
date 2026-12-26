@@ -279,9 +279,33 @@ made for the game loads unchanged. `src/ctr/gpu/texture_pack.{h,cpp}`; the only 
   flipped PNGs). Repaint the PNGs at any size, keep the ones changed, and put the folder in `load/textures`. With a
   legacy pack loaded at the same time, dumps use the legacy hash, to add to it.
 
+## Shadows and cube maps
+
+Texture unit 0's other types (`GPUREG_TEXUNIT0_PARAM` bits 28-30) are drawn by both renderers, as Azahar draws them
+(GPL, THIRD_PARTY_NOTICES.md):
+
+- **Shadow passes** (fragment operation mode 3, `0x100` bits 0-1): each pixel keeps the nearest depth (24 bits, top
+  byte first) and the lowest density (the combiners' green, attenuated by `GPUREG_SHADOW` 0x130) in the color buffer's
+  4 bytes (`ShadowWrite`). Nothing else of the pixel stage runs. The GPU renderer has no read-modify-write of a
+  24-bit depth in a color buffer, so it hands these triangles to the software rasterizer, which writes memory: the
+  buffer is read back first if the GPU holds it newer, and marked out of date on the GPU after.
+- **Shadow textures** (type 2): the coordinates over set 0's w unless `GPUREG_TEXUNIT0_SHADOW` (0x8B) bit 0 says
+  orthographic; the fragment's depth is |w| less twice the bias (bits 1-23). Each texel gives its density where its
+  depth is at least the fragment's, else 0 (`ShadowTest`), filtered bilinearly whatever the filter says, lit off a
+  texture clamped to the border.
+- **Cube maps** (type 1, shadow cubes type 4): (s, t, w of set 0) picks the face and the coordinates on it
+  (`CubeFace`); faces 1-5 take the low 22 bits of their address from 0x86-0x8A and the rest from the first face's.
+  `Bind` decodes the six faces into one picture, stacked from +x down, which the GPU renderer uploads as it is.
+- **Disabled** (type 5): the unit reads black and clear.
+
+Measured on the map tour (159 field areas, the frames drawn): of 357,260 draws, 38,134 sample a shadow texture and
+15,804 are shadow passes; 972 use projected coordinates (drawn before), none a cube map. 72,031 ask for a
+minification filter or mipmaps (below). No draw uses stencil, logic ops, gas, procedural textures or fragment
+lighting's shadow or bump terms.
+
 ## Not there yet
 
-- Procedural textures, gas, shadow and cube textures, mipmaps, stencil, logic ops other than copy, geometry shaders (a draw that needs one is skipped and counted under "not implemented"), LITP.
+- Procedural textures, gas, mipmaps, stencil, logic ops other than copy, geometry shaders (a draw that needs one is skipped and counted under "not implemented"), LITP.
 - `Bind` reads the magnification filter for minification too.
 - Depth values are not bit exact (24-bit float vertex math is done in host floats), nor are combiner rounding and
   dot3: close enough for the screens, to compare with the console when a scene shows a difference.
@@ -289,7 +313,7 @@ made for the game loads unchanged. `src/ctr/gpu/texture_pack.{h,cpp}`; the only 
   check them.
 
 Fragment lighting (`gpu/lighting.cpp`: up to eight lights, the 24 lookup tables, spotlights, distance
-attenuation, Fresnel; shadows and bump maps not yet), fog (the 128-entry table by depth) and projected textures on
+attenuation, Fresnel, the shadow and bump map terms), fog (the 128-entry table by depth) and projected textures on
 unit 0 are drawn; they came with burning Tokyo, the first lit scene. The summary line of `personarm_ctr run` names
 what a run asked for that is not drawn yet (`not drawn yet: ...`), so a new scene says what it needs.
 
@@ -298,7 +322,8 @@ what a run asked for that is not drawn yet (`not drawn yet: ...`), so a new scen
 Register numbers, formats and the shader instruction set from 3dbrew.org. Behaviour (GSP commands and interrupts,
 display transfer flags, buffer orientation, clipping planes, the combiner buffer) checked against Zakuro's GPU
 (crates/zakuro-gpu and its gsp service, MIT, THIRD_PARTY_NOTICES.md), the only emulator the rasterizer adapts
-from; lighting and fog follow its lighting and fog modules. Texture packs follow Azahar's custom texture manager
+from; lighting and fog follow its lighting and fog modules. Shadow passes, shadow textures and cube faces follow
+Azahar's software renderer (GPLv3 or later). Texture packs follow Azahar's custom texture manager
 (GPLv3 or later) and use Google's CityHash64 (MIT).
 
 ## Reproducing
