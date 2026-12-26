@@ -540,7 +540,10 @@ Pica::Texture Pica::Bind(int unit) {
     stats.texture_formats |= 1u << format;
     if (on_texture) on_texture(paddr, t.w, t.h, format, data);
     const uint64_t key = uint64_t(paddr) << 26 | uint64_t(t.w) << 15 | uint64_t(t.h) << 4 | format;
-    if (decoded_.size() >= 256 && !decoded_.count(key)) decoded_.clear();  // shortcut: all go when full, a size cap if memory shows
+    // shortcut: all go when full, a size cap if memory shows. Only at a draw's first enabled unit (draws bind 0, 1, 2 in
+    // order): a lower unit's texels are still to be sampled, so the cache may run two over until the next draw.
+    const bool first = !(regs[kTexConfig] & ((1u << unit) - 1));
+    if (first && decoded_.size() >= 256 && !decoded_.count(key)) decoded_.clear();
     Decoded& d = decoded_[key];
     if (d.checked != generation_) {
         if (d.raw.size() != bytes || std::memcmp(d.raw.data(), data, bytes) != 0) {

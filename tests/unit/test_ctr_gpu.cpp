@@ -439,6 +439,34 @@ static void TestFog() {
     CHECK(p.stats.pixels == 64 && DecodeColor(Color::RGBA8, &g_mem[0x1000 + TiledOffset(3, 3, 8, 4)]) == 0xFFFF0000);
 }
 
+// The decoded-texture cache fills (256) while a draw binds its three units: unit 0's texels must outlive the binds
+// of units 1 and 2 (they were freed and then sampled, a use-after-free ASan catches); the next draw empties it.
+static void TestTextureCacheFull() {
+    Pica p(HostOf);
+    auto at = [](uint32_t off, uint8_t v) { std::memset(&g_mem[off], v, 256); return (kBase + off) >> 3; };
+    auto unit = [&](int u, uint32_t addr) {
+        static const uint32_t kRegs[3][2] = {{0x82, 0x85}, {0x92, 0x95}, {0x9A, 0x9D}};  // size, address; RGBA8
+        p.WriteRegister(kRegs[u][0], 8u << 16 | 8);
+        p.WriteRegister(kRegs[u][1], addr);
+    };
+    p.WriteRegister(0x080, 7);
+    std::memset(&g_mem[0x8000], 0x11, 0x1000);
+    for (uint32_t i = 0; i < 255; ++i) {  // 255 textures, each bound by a draw of its own
+        unit(0, (kBase + 0x8000 + i * 8) >> 3);
+        CHECK(p.Bind(0).texels);
+    }
+    unit(0, at(0xA000, 0x40));
+    unit(1, at(0xB000, 0x80));
+    unit(2, at(0xC000, 0xC0));
+    const auto t0 = p.Bind(0), t1 = p.Bind(1), t2 = p.Bind(2);  // the 256th, 257th and 258th
+    CHECK(t0.texels && t1.texels && t2.texels);
+    bool ok = true;
+    for (int i = 0; i < 64; ++i) ok = ok && t0.texels[i] == 0x40404040u && t1.texels[i] == 0x80808080u && t2.texels[i] == 0xC0C0C0C0u;
+    CHECK(ok);
+    unit(0, at(0xD000, 0x20));  // the next draw's first unit: the cache starts over
+    CHECK(p.Bind(0).texels[0] == 0x20202020u);
+}
+
 int main() {
     TestFormats();
     TestEtc1();
@@ -448,6 +476,7 @@ int main() {
     TestTexturedDraw();
     TestLighting();
     TestFog();
+    TestTextureCacheFull();
     std::printf("unit_test_ctr_gpu: %d checks passed\n", g_checks);
     return 0;
 }
