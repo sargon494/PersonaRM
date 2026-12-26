@@ -12,7 +12,7 @@ personarm_ctr run <image> --native <library> --mute [--frames N] [--trace <file>
                   [--input-script <file>] [--save-dir <dir> | --data <dir>] [--window [--scale N]]
 ```
 
-- **Window**: `--window` shows both screens until it is closed (Esc); `--scale N` (1-8, default 2) sizes it at
+- **Window**: `--window` shows both screens until it is closed (the window's close button, or the pause menu's Quit); `--scale N` (1-8, default 2) sizes it at
   N times 400x480. The launcher's Native engine passes both (docs/LAUNCHER.md).
 
 - **Saves** go to `--save-dir`, else `<--data>/user`, else `./user`. The launcher passes Zakuro
@@ -33,16 +33,28 @@ personarm_ctr run <image> --native <library> --mute [--frames N] [--trace <file>
 - **Touch** in the window: the left mouse button on the bottom screen.
 - `--fast-until N` skips drawing (and the transfers to the screens) until frame N, to reach a late scene quickly.
 - **Keyboard and gamepads** (built with `-DPRM_WITH_SDL3=ON`), added on top of the script. Gamepads work without a
-  window; the keyboard once the window has focus (the GPU part of milestone 1 opens it). Defaults, as SDL names
-  the way the PS1 host's `input.keyboard` / `input.gamepad` tables write them:
+  window; the keyboard once the window has focus. The bindings are the player's, from `<data>/../zakuro/settings.toml`'s
+  `[keys]` and `[pad]` tables, which the launcher's Controls section writes for both engines (docs/LAUNCHER.md) in the
+  names Classic reads: keys as keyboard codes (`KeyW`, `ArrowUp`, `Enter`, `ShiftLeft`; `KeyScancode` in
+  `src/ctr/settings.cpp` turns them into SDL scancodes), buttons by their place (`South`, `East`, `LeftTrigger` = the
+  shoulder, `LeftTrigger2` = the trigger, `Select`, `DPadUp`; `SdlPadButton` in `sdl_input.cpp`). Inputs the file
+  leaves out keep the defaults (`kCtrInputs`, the launcher's `CTR_INPUTS`):
 
-  | 3DS | keyboard | gamepad |
+  | 3DS (`[keys]` / `[pad]` name) | keyboard | gamepad |
   |---|---|---|
-  | A / B / X / Y | X / Z / S / A | a / b / x / y |
-  | L / R | Q / W | leftshoulder / rightshoulder |
-  | START / SELECT | Return / Backspace | start / back |
-  | D-pad | T / G / F / H | dpup / dpdown / dpleft / dpright |
-  | Circle pad | arrow keys | left stick (dead zone 0.15) |
+  | A / B / X / Y (`a` `b` `x` `y`) | L / K / I / J | South / East / West / North (Xbox A / B / X / Y) |
+  | L / R (`l` `r`) | Q / E | LeftTrigger / RightTrigger (the shoulders) |
+  | START / SELECT (`start` `select`) | Enter / Backspace | Start / Select |
+  | D-pad (`up` `down` `left` `right`) | arrow keys | DPadUp / DPadDown / DPadLeft / DPadRight |
+  | Circle pad (`circle_up` ...) | W / S / A / D | left stick (dead zone 0.15) |
+
+- **Pause menu** (`pause_menu.cpp`, with `--window`): Esc, the gamepad's Guide, or Start and Select held together
+  open it over the screens; Esc / Guide / B go back. Resume, Controls (the bindings above, read only), Screens (the
+  next layout, as F9), Volume (left / right, 10 % steps, until the run ends) and Quit to launcher. While it is open
+  the game does not run, its sound is silenced and it gets no keyboard, gamepad or touch input; the key or button
+  that closes it is held back from the game until it is let go. It is drawn by the window's present code with SDL's
+  8x8 debug font, never into the game's picture or a frame dump. Other keys: F9 / F10 layouts, F11 or Alt+Enter
+  fullscreen.
 
 ## hid:USER
 

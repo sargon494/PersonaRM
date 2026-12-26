@@ -834,6 +834,87 @@ fn grid(id: &str) -> egui::Grid {
     egui::Grid::new(id).num_columns(2).min_col_width(130.0).spacing([10.0, 7.0])
 }
 
+/// SMT IV's controls, both engines: a key (press it) and a controller button for each 3DS input, how the pause menu
+/// opens, and Reset. `cap`: the input waiting for a key. True when a binding changed.
+fn ctr_controls_section(ui: &mut egui::Ui, co: &mut CtrOptions, cap: &mut Option<&'static str>, msg: &mut Option<String>) -> bool {
+    let mut dirty = false;
+    heading(ui, "CONTROLS");
+    hint(ui, "Keyboard: click a key, then press the one you want (Esc cancels). Both engines use these from the next PLAY.");
+    hint(ui, "Changes made in Classic's own menu are replaced by these at each PLAY.");
+    ui.add_space(4.0);
+    egui::Grid::new("ctr_controls").num_columns(3).min_col_width(130.0).spacing([10.0, 7.0]).show(ui, |ui| {
+        ui.label("");
+        ui.label(RichText::new("KEYBOARD").family(cond()).color(MUTED).size(13.0).extra_letter_spacing(2.0));
+        ui.label(RichText::new("CONTROLLER").family(cond()).color(MUTED).size(13.0).extra_letter_spacing(2.0));
+        ui.end_row();
+        for (input, label, _, default_pad) in CTR_INPUTS {
+            ui.label(label);
+            let waiting = *cap == Some(input);
+            let shown = if waiting { "press a key...".to_string() } else { ctr_key_label(&co.key(input)).unwrap_or_default() };
+            if ui.add(egui::Button::new(shown).min_size(egui::vec2(170.0, 0.0)).selected(waiting)).clicked() {
+                *cap = if waiting { None } else { Some(input) };
+                *msg = None;
+            }
+            if default_pad.is_empty() {
+                ui.label(RichText::new("Left stick").color(MUTED));
+            } else {
+                let mut b = co.button(input);
+                if combo(ui, &format!("ctr_pad_{input}"), &mut b, &CTR_PAD_BUTTONS) && b != co.button(input) {
+                    match co.bind_ctr_pad(input, &b) {
+                        Ok(()) => (*msg, dirty) = (None, true),
+                        Err(e) => *msg = Some(e),
+                    }
+                }
+            }
+            ui.end_row();
+        }
+        ui.label("Touch screen");
+        ui.label(RichText::new("Left mouse button").color(MUTED));
+        ui.label(RichText::new("on the bottom screen").color(MUTED));
+        ui.end_row();
+    });
+    if let Some(m) = msg.as_deref() {
+        icon_line(ui, Icon::Cross, RED_HI, m);
+    }
+    for (a, b) in co.ctr_conflicts() {
+        let name = |n: &str| CTR_INPUTS.iter().find(|i| i.0 == n).map_or("", |i| i.1);
+        icon_line(ui, Icon::Cross, RED_HI, &format!("{} and {} share a key or button: change one", name(a), name(b)));
+    }
+    if ui.button("Reset to defaults").clicked() {
+        co.reset_controls();
+        (*cap, *msg, dirty) = (None, None, true);
+    }
+    grid("ctr_pause").show(ui, |ui| {
+        grid_row(ui, "Pause menu", |ui| {
+            let (classic, native) = ("Classic: Esc, or Home / Guide on a controller.", "Native: Esc, Guide, or Start + Select together.");
+            let (first, second) = if co.engine == "native" { (native, classic) } else { (classic, native) };
+            ui.label(first);
+            hint(ui, second);
+            hint(ui, "Both: F9 / F10 change the screens, F11 is fullscreen.");
+        });
+    });
+    if let Some(input) = *cap {
+        // a key, or Shift / Ctrl / Alt alone (egui sends those as modifiers only)
+        let pressed = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } => Some(None),
+                egui::Event::Key { key, pressed: true, repeat: false, .. } => ctr_key_code(key.name()).map(Some),
+                _ => None,
+            })
+            .or_else(|| [(i.modifiers.shift, "ShiftLeft"), (i.modifiers.ctrl, "ControlLeft"), (i.modifiers.alt, "AltLeft")].into_iter().find(|m| m.0).map(|m| Some(m.1.to_string())))
+        });
+        match pressed {
+            Some(None) => *cap = None, // Esc
+            Some(Some(code)) => match co.bind_ctr_key(input, &code) {
+                Ok(()) => (*cap, *msg, dirty) = (None, None, true),
+                Err(e) => (*cap, *msg) = (None, Some(e)),
+            },
+            None => {} // nothing yet, or a key the games do not take: keep waiting
+        }
+    }
+    dirty
+}
+
 fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> bool {
     let mut dirty = false;
     heading(ui, "VIDEO");
@@ -1167,9 +1248,9 @@ impl App {
                         hint(ui, if co.engine != "native" {
                             "The tested way to play. Native is PersonaRM's own runtime: try it any time, saves are shared by both."
                         } else if limited {
-                            "PersonaRM's own runtime, still growing. Every option here applies except Internal resolution (tagged CLASSIC ONLY). Esc closes the game. Saves are shared by both."
+                            "PersonaRM's own runtime, still growing. Every option here applies except Internal resolution (tagged CLASSIC ONLY). Saves are shared by both."
                         } else {
-                            "PersonaRM's own runtime, still growing. Esc closes the game. Saves are shared by both."
+                            "PersonaRM's own runtime, still growing. Saves are shared by both."
                         });
                     });
                 });
@@ -1223,6 +1304,7 @@ impl App {
                         hint(ui, "The same switch as under Settings: it mutes every game.");
                     });
                 });
+                dirty |= ctr_controls_section(ui, co, cap, hk_msg);
                 heading(ui, "FILES");
                 grid("ctr_files").show(ui, |ui| {
                     grid_row(ui, "Saves", |ui| {
@@ -1506,7 +1588,7 @@ impl App {
             }
         }
         self.screenshot(&ctx);
-        if self.page != Page::Library && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
+        if self.page != Page::Library && self.capture.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
             { self.error = None; self.go(&ctx, Page::Library); }
         }
         egui::CentralPanel::default().show(ui, |ui| {
@@ -1828,8 +1910,9 @@ mod shots {
         let mut last = None;
         for _ in 0..4 {
             // a few passes: fonts, layout sizes and the focus request settle
-            let o = ctx.run_ui(raw(), |ui| app.draw(ui));
+            let mut o = ctx.run_ui(raw(), |ui| app.draw(ui));
             canvas.apply(&o.textures_delta);
+            o.textures_delta.clear(); // applied: epaint asserts on dropping unhandled deltas in debug builds
             last = Some(o);
         }
         let o = last.unwrap();
@@ -1901,6 +1984,7 @@ mod shots {
         std::fs::write(native.join(if cfg!(windows) { "smt4.dll" } else { "smt4.so" }), "").unwrap();
         app.cfg.ctr.engine = "native".into();
         render(&mut app, &ctx, &mut tex, tall, &dir.join("6-smt4-native.png"));
+        render(&mut app, &ctx, &mut tex, egui::vec2(960.0, 2400.0), &dir.join("6b-smt4-native-controls.png")); // down to Controls
         app.cfg.ctr.engine = "classic".into();
         render(&mut app, &ctx, &mut tex, tall, &dir.join("7-smt4-classic.png"));
         app.page = Page::Library;

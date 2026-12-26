@@ -109,11 +109,13 @@ Since then: fragment lighting is worked out only for draws whose combiners read 
 draws that never do), a flat triangle's normal once, and a spotlight's half vector only for the lights that have one
 (title menu GPU time about halved, same pictures).
 
-**Frame skipping.** A window running behind the console's time skips pictures, at most 3 in a row: their draws and
-their transfer to the screen (`Pica::skip_picture`, asked at each picture's transfer). The game and its sound keep
-their speed, which a software GPU at 15 frames a second could not (the sound broke up as the game ran slower than
-real time); the summary line counts the pictures skipped. Headless runs and frame dumps never skip. The opening, to
-frame 3,400 with an offscreen window: 51 frames a second on average (at most 59.83), 1,677 pictures skipped.
+**Frame skipping.** A window running behind the console's time skips pictures: their draws and their transfer to
+the screen (`Pica::skip_picture`, asked at each picture's transfer), drawing one at least each 100 ms. The game and its
+sound keep their speed, which a software GPU at 15-25 pictures a second could not (the sound broke up as the game ran
+slower than real time); only a stall of a quarter second gives up catching up. The summary line counts the pictures
+skipped. Headless runs and frame dumps never skip. The title, 1,500 frames with an offscreen window: 59.8 frames a
+second (was 21.5), 1,757 pictures skipped; the offscreen driver's own drawing costs about 15 ms a frame, more than a
+real window's, so a real window skips fewer.
 
 ## Texture packs
 

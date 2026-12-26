@@ -27,6 +27,8 @@
 
 #ifdef PRM_CTR_WINDOW
 #include <SDL3/SDL.h>
+
+#include "pause_menu.h"
 #endif
 
 #include "ctr/cartridge.h"
@@ -171,7 +173,7 @@ static int Extract(Cartridge& c, const fs::path& out, bool code, bool romfs) {
 
 #ifdef PRM_CTR_SDL
 namespace personarm::ctr {
-bool SdlInputOpen();  // sdl_input.cpp
+bool SdlInputOpen(const CtrSettings& s);  // sdl_input.cpp
 HidInput SdlInputRead();
 }
 #endif
@@ -190,6 +192,7 @@ public:
         if (!mute && SDL_Init(SDL_INIT_AUDIO)) {
             const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, int(audio::kSampleRate)};
             stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+            gain_ = volume;
             if (stream_) { SDL_SetAudioStreamGain(stream_, volume); SDL_ResumeAudioStreamDevice(stream_); }
             else std::cerr << "no sound: " << SDL_GetError() << "\n";
         }
@@ -208,6 +211,12 @@ public:
 #endif
         pcm.clear();
     }
+    void Gain(float g) {  // the pause menu: 0 while it is open, its Volume after
+#ifdef PRM_HAVE_SDL3
+        if (stream_ && g != gain_) SDL_SetAudioStreamGain(stream_, g);
+#endif
+        gain_ = g;
+    }
     ~AudioOut() {
         if (wav_) { std::fseek(wav_, 0, SEEK_SET); Header(bytes_); std::fclose(wav_); }
 #ifdef PRM_HAVE_SDL3
@@ -225,6 +234,7 @@ private:
     }
     FILE* wav_ = nullptr;
     uint32_t bytes_ = 0;
+    float gain_ = 1.0f;
 #ifdef PRM_HAVE_SDL3
     SDL_AudioStream* stream_ = nullptr;
 #endif
@@ -358,17 +368,22 @@ static int Run(int argc, char** argv) {
     AudioOut sound;
     if (!sound.Open(wav, mute, settings.volume)) { std::cerr << "cannot write " << wav << "\n"; return 1; }
 #ifdef PRM_CTR_SDL
-    const bool pads = SdlInputOpen();
+    const bool pads = SdlInputOpen(settings);
 #endif
-    bool quit = false;
 #ifdef PRM_CTR_WINDOW
-    // a window running behind the console's time skips pictures, up to 3 in a row, so the game and its sound keep
-    // their speed when drawing is the slow part
+    PauseMenu menu(settings);
+#endif
+    bool quit = false, paused = false;
+#ifdef PRM_CTR_WINDOW
+    // a window running behind the console's time skips pictures, so the game and its sound keep their speed when
+    // drawing is the slow part; one is drawn at least each 100 ms
     bool late = false;
-    int skipped_run = 0;
+    Uint64 drawn_ns = 0;
     if (window) rt->Gpu().skip_picture = [&] {
-        skipped_run = late && skipped_run < 3 ? skipped_run + 1 : 0;
-        return skipped_run > 0;
+        const Uint64 now = SDL_GetTicksNS();
+        if (late && now - drawn_ns < 100000000ull) return true;
+        drawn_ns = now;
+        return false;
     };
 #endif
     const auto started = std::chrono::steady_clock::now();
@@ -377,7 +392,13 @@ static int Run(int argc, char** argv) {
         for (auto& p : presses)
             if (long(rt->frames) >= p.first && long(rt->frames) < p.first + 8) rt->hid_input.buttons |= p.second;
 #ifdef PRM_CTR_SDL
-        if (pads) {  // the player's input on top of the script's
+#ifdef PRM_CTR_WINDOW
+        paused = menu.open;
+        sound.Gain(paused ? 0.0f : menu.volume);
+        if (pads && !menu.Blocking()) {  // the player's input on top of the script's
+#else
+        if (pads) {
+#endif
             const HidInput live = SdlInputRead();
             rt->hid_input.buttons |= live.buttons;
             if (live.circle_x || live.circle_y) { rt->hid_input.circle_x = live.circle_x; rt->hid_input.circle_y = live.circle_y; }
@@ -385,7 +406,7 @@ static int Run(int argc, char** argv) {
 #endif
         ApplyCheats(cheats, rt->mem);  // once a frame, as Classic does
 #ifdef PRM_CTR_WINDOW
-        if (window) {  // the left mouse button on the bottom screen, wherever the layout puts it, touches it
+        if (window && !menu.Blocking()) {  // the left mouse button on the bottom screen, wherever the layout puts it, touches it
             const Rect& b = screens.bottom;
             float mx = 0, my = 0, x = 0, y = 0;
             if (b.w > 0 && (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK) && SDL_RenderCoordinatesFromWindow(ren, mx, my, &x, &y) &&
@@ -397,7 +418,7 @@ static int Run(int argc, char** argv) {
         }
 #endif
         if (fast_until) rt->Gpu().skip_draws = long(rt->frames) < fast_until;
-        if ((frames >= 0 && long(rt->frames) >= frames) || quit || !rt->RunFrame()) break;
+        if ((frames >= 0 && long(rt->frames) >= frames) || quit || (!paused && !rt->RunFrame())) break;
         sound.Put(rt->audio_out);
         for (auto& d : dumps) {
             if (long(rt->frames) != d.first) continue;
@@ -411,12 +432,14 @@ static int Run(int argc, char** argv) {
 #ifdef PRM_CTR_WINDOW
         if (window) {
             for (SDL_Event e; SDL_PollEvent(&e);) {
-                if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE)) quit = true;
-                if (e.type != SDL_EVENT_KEY_DOWN || e.key.repeat) continue;
+                PauseMenu::Act act = PauseMenu::kNone;  // Esc, Guide or Start+Select open the pause menu
+                const bool took = menu.Event(e, &act), cycle = act == PauseMenu::kScreens;
+                if (e.type == SDL_EVENT_QUIT || act == PauseMenu::kQuit) quit = true;
+                if (!cycle && (took || e.type != SDL_EVENT_KEY_DOWN || e.key.repeat)) continue;
                 const bool full = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN;
-                if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))) SDL_SetWindowFullscreen(win, !full);
-                if (e.key.key == SDLK_F9 || e.key.key == SDLK_F10) {  // the next layout, or the other screen alone, until the run ends
-                    layout = e.key.key == SDLK_F9 ? NextLayout(layout) : OtherScreen(layout);
+                if (!cycle && (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT)))) SDL_SetWindowFullscreen(win, !full);
+                if (cycle || e.key.key == SDLK_F9 || e.key.key == SDLK_F10) {  // the next layout, or the other screen alone, until the run ends
+                    layout = cycle || e.key.key == SDLK_F9 ? NextLayout(layout) : OtherScreen(layout);
                     screens = LayoutScreens(layout, settings.top_shape);
                     SDL_SetRenderLogicalPresentation(ren, int(std::ceil(screens.width)), int(screens.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
                     if (!full) SDL_SetWindowSize(win, int(std::ceil(screens.width)) * scale, int(screens.height) * scale);
@@ -431,11 +454,13 @@ static int Run(int argc, char** argv) {
                 const SDL_FRect r{place[i]->x, place[i]->y, place[i]->w, place[i]->h};
                 SDL_RenderTexture(ren, tex[i], nullptr, &r);
             }
+            menu.Draw(ren, screens.width, screens.height);
             SDL_RenderPresent(ren);
-            // a frame each 1/59.83 s; after a stall the frames go on from now rather than hurry to catch up
+            // a frame each 1/59.83 s; behind time, pictures are skipped to catch up (skip_picture), and only after a
+            // stall of a quarter second do the frames go on from now instead
             const Uint64 frame_ns = kCyclesPerFrame * 1000000000ull / kCpuHz, now = SDL_GetTicksNS();
-            late = due_ns && now > due_ns + frame_ns;
-            if (!due_ns || now > due_ns + 4 * frame_ns) due_ns = now;
+            late = due_ns && now > due_ns;
+            if (!due_ns || now > due_ns + 15 * frame_ns) due_ns = now;
             due_ns += frame_ns;
             if (due_ns > now) SDL_DelayPrecise(due_ns - now);
         }
