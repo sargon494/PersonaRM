@@ -272,7 +272,7 @@ bool ShaderProgram::Run(const ShaderUnit& s, uint32_t entry, float (*r)[4]) cons
 // a shader has no side effects, so starting over gives the same result.
 bool ShaderProgram::RunBatch(const ShaderUnit& s, uint32_t entry, ShaderBatch& b) const {
     constexpr uint32_t kAll = (1u << L) - 1;
-    auto (&r)[kShaderRegs][4][L] = b.r;
+    float (&r)[kShaderRegs][4][L] = b.r;
     int a0[2][L] = {}, al = 0;
     bool cmp[2][L] = {};
     struct BatchFrame { uint32_t end, ret, repeat, increment, start, restore, else_mask, else_start, else_end; };
