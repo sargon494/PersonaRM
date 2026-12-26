@@ -97,6 +97,36 @@ struct ShaderUnit {
 /// Runs a vertex shader from `entry` on inputs v0..v15, writing outputs o0..o15. False when it ran too long.
 bool RunShader(const ShaderUnit& s, uint32_t entry, const float in[16][4], float out[16][4]);
 
+/// A shader register file in one piece: v0-v15 at 0, r0-r15 at 0x10, c0-c95 at 0x20, o0-o15 at kShaderOut.
+constexpr int kShaderOut = 0x80, kShaderRegs = 0x90;
+
+/// Registers as kShaderRegs above for kShaderLanes vertices: r[register][component][lane]. c0-c95 the same in every lane.
+constexpr int kShaderLanes = 8;
+struct ShaderBatch { float r[kShaderRegs][4][kShaderLanes]; };
+
+/// A shader unit's program decoded for running many vertices (shader.cpp); RunShader in steps.
+class ShaderProgram {
+public:
+    /// Decodes the unit's code and swizzles, unless they are the ones decoded last.
+    void Load(const ShaderUnit& s);
+    /// Runs from `entry` over `r` (kShaderRegs registers: inputs, zeroed temporaries, the uniforms and outputs
+    /// filled by the caller), with the unit's integer and boolean uniforms. False when it ran too long.
+    bool Run(const ShaderUnit& s, uint32_t entry, float (*r)[4]) const;
+    /// Run for kShaderLanes vertices at once; false when they could not run together (Run each of them instead).
+    bool RunBatch(const ShaderUnit& s, uint32_t entry, ShaderBatch& b) const;
+
+private:
+    struct Op {
+        uint32_t w = 0;           // the instruction word (flow control reads its fields as it runs)
+        uint8_t kind = 0;         // the opcode, its inverted forms folded in, or kMad / kBad
+        uint8_t dest = 0, mask = 0, idx = 0, rel = 3;  // rel: the source the address register moves, 3 none
+        uint8_t src[3] = {}, neg[3] = {}, sel[3][4] = {};
+    };
+    Op ops_[512];
+    uint32_t code_[512] = {}, swizzle_[128] = {};
+    bool valid_ = false;
+};
+
 /// A PICA float with the given mantissa and exponent widths, whose zero exponent is just the smallest one.
 float PicaFloat(uint32_t bits, uint32_t mantissa, uint32_t exponent);
 
@@ -247,7 +277,8 @@ private:
     void Draw(bool indexed);
     void NoteMissing();  // the features this draw asks for that are not drawn, into stats.missing
     void LoadVertex(uint32_t index, float in[16][4]) const;
-    bool Shade(const float attrs[16][4], Vertex* v) const;  // false when the shader ran too long
+    bool Shade(float (*r)[4], Vertex* v) const;  // runs the shader over `r` (ShaderProgram::Run); false when it ran too long
+    void Output(const float (*out)[4], Vertex* v) const;  // a vertex from the shader's outputs
     void Assemble(const Vertex& v);
     void Triangle(const Vertex& a, const Vertex& b, const Vertex& c);
     void Rasterize(const Vertex* v);
@@ -266,6 +297,8 @@ private:
     bool skipping_ = false;  // the picture being drawn is skipped (skip_picture)
     std::vector<uint32_t> skipped_;  // where skipped pictures would have gone, until a screen swaps to them
     std::unique_ptr<Pool> pool_;  // made at the first big triangle
+    ShaderProgram program_;  // vs, decoded
+    std::vector<uint32_t> slot_of_;  // Draw: a vertex index's place among the draw's distinct ones, ~0 when none
 
     Host host_;
     LightTables light_tables_;
