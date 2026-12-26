@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 
 #include "ctr/runtime/memory.h"
@@ -14,12 +15,59 @@ static std::string Trim(const std::string& s) {
     return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
 }
 
+const CtrInput kCtrInputs[16] = {
+    {"a", "A", "KeyL", "South"}, {"b", "B", "KeyK", "East"}, {"x", "X", "KeyI", "West"}, {"y", "Y", "KeyJ", "North"},
+    {"l", "L", "KeyQ", "LeftTrigger"}, {"r", "R", "KeyE", "RightTrigger"},
+    {"start", "Start", "Enter", "Start"}, {"select", "Select", "Backspace", "Select"},
+    {"up", "D-pad up", "ArrowUp", "DPadUp"}, {"down", "D-pad down", "ArrowDown", "DPadDown"},
+    {"left", "D-pad left", "ArrowLeft", "DPadLeft"}, {"right", "D-pad right", "ArrowRight", "DPadRight"},
+    {"circle_up", "Circle pad up", "KeyW", ""}, {"circle_down", "Circle pad down", "KeyS", ""},
+    {"circle_left", "Circle pad left", "KeyA", ""}, {"circle_right", "Circle pad right", "KeyD", ""},
+};
+
+CtrSettings::CtrSettings() {
+    for (const CtrInput& i : kCtrInputs) {
+        keys[i.name] = i.key;
+        if (*i.pad) pad[i.name] = i.pad;
+    }
+}
+
+int KeyScancode(const std::string& code) {
+    auto starts = [&](const char* prefix) { return code.size() > std::strlen(prefix) && !code.compare(0, std::strlen(prefix), prefix); };
+    if (code.size() == 4 && starts("Key") && code[3] >= 'A' && code[3] <= 'Z') return 4 + (code[3] - 'A');
+    if (code.size() == 6 && starts("Digit") && code[5] >= '0' && code[5] <= '9') return code[5] == '0' ? 39 : 30 + (code[5] - '1');
+    if (code.size() == 7 && starts("Numpad") && code[6] >= '0' && code[6] <= '9') return code[6] == '0' ? 98 : 89 + (code[6] - '1');
+    if (starts("F") && code.find_first_not_of("0123456789", 1) == std::string::npos) {
+        const int n = std::atoi(code.c_str() + 1);
+        if (n >= 1 && n <= 12) return 57 + n;
+        if (n >= 13 && n <= 24) return 91 + n;
+        return 0;
+    }
+    static const std::pair<const char*, int> kNamed[] = {
+        {"Enter", 40}, {"Escape", 41}, {"Backspace", 42}, {"Tab", 43}, {"Space", 44}, {"Minus", 45}, {"Equal", 46},
+        {"BracketLeft", 47}, {"BracketRight", 48}, {"Backslash", 49}, {"Semicolon", 51}, {"Quote", 52}, {"Backquote", 53},
+        {"Comma", 54}, {"Period", 55}, {"Slash", 56}, {"CapsLock", 57}, {"Insert", 73}, {"Home", 74}, {"PageUp", 75},
+        {"Delete", 76}, {"End", 77}, {"PageDown", 78}, {"ArrowRight", 79}, {"ArrowLeft", 80}, {"ArrowDown", 81}, {"ArrowUp", 82},
+        {"NumpadDivide", 84}, {"NumpadMultiply", 85}, {"NumpadSubtract", 86}, {"NumpadAdd", 87}, {"NumpadEnter", 88},
+        {"NumpadDecimal", 99}, {"ControlLeft", 224}, {"ShiftLeft", 225}, {"AltLeft", 226}, {"SuperLeft", 227},
+        {"ControlRight", 228}, {"ShiftRight", 229}, {"AltRight", 230}, {"SuperRight", 231},
+    };
+    for (const auto& [name, usage] : kNamed)
+        if (code == name) return usage;
+    return 0;
+}
+
 CtrSettings ParseSettings(const std::string& toml) {
     CtrSettings s;
     std::istringstream in(toml.compare(0, 3, "\xEF\xBB\xBF") ? toml : toml.substr(3));
+    std::string table;  // "" at the top level
     for (std::string line; std::getline(in, line);) {
         line = Trim(line);
-        if (!line.empty() && line[0] == '[') break;  // a table: the top-level keys are done
+        if (!line.empty() && line[0] == '[') {
+            const size_t end = line.find(']');
+            table = end == std::string::npos ? "?" : Trim(line.substr(1, end - 1));
+            continue;
+        }
         const size_t eq = line.find('=');
         if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
         const std::string key = Trim(line.substr(0, eq));
@@ -34,6 +82,12 @@ CtrSettings ParseSettings(const std::string& toml) {
         char* end = nullptr;
         const double n = std::strtod(v.c_str(), &end);
         const bool number = !v.empty() && end && !*end && std::isfinite(n);
+        if (table == "keys" || table == "pad") {  // only the inputs the player binds, and only to something
+            std::map<std::string, std::string>& to = table == "keys" ? s.keys : s.pad;
+            if (to.count(key) && !v.empty()) to[key] = v;
+            continue;
+        }
+        if (!table.empty()) continue;
         if (key == "layout") s.layout = v;
         else if (key == "top_shape") s.top_shape = v;
         else if (key == "scale" && number) s.scale = std::clamp(int(n), 1, 8);

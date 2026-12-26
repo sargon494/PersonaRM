@@ -1,0 +1,37 @@
+show_fps = true
+layout = "stacked"
+top_shape = "console"
+resolution = 3
+
+[keys]
+a = "Space"
+zl = "Digit1"
+b = "KeyK"
+x = "KeyI"
+y = "KeyJ"
+l = "KeyQ"
+r = "KeyE"
+start = "Enter"
+select = "Backspace"
+up = "ArrowUp"
+down = "ArrowDown"
+left = "ArrowLeft"
+right = "ArrowRight"
+circle_up = "KeyW"
+circle_down = "KeyS"
+circle_left = "KeyA"
+circle_right = "KeyD"
+
+[pad]
+a = "North"
+b = "East"
+x = "West"
+y = "South"
+l = "LeftTrigger"
+r = "RightTrigger"
+start = "Start"
+select = "Select"
+up = "DPadUp"
+down = "DPadDown"
+left = "DPadLeft"
+right = "DPadRight"

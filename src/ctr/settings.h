@@ -1,15 +1,26 @@
 // What the player chose for a 3DS game, read from the same files the Classic engine reads, so the launcher writes
 // them once for both engines (docs/CTR_RUNTIME.md, "Settings and enhancements"):
-//   <data>/../zakuro/settings.toml   the screens, volume, window scale (top-level keys only)
+//   <data>/../zakuro/settings.toml   the screens, volume, window scale (top-level keys), the controls ([keys], [pad])
 //   <data>/cheats/<TITLEID>.txt      cheats, the enhancements among them (games/smt4/overrides read the bytes they write)
 #pragma once
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
 namespace personarm::ctr {
 
 class Memory;
+
+/// A console input the player binds: its name in settings.toml's [keys] / [pad] tables (the names Classic reads),
+/// and the defaults the launcher starts from (CTR_INPUTS in launcher/src/model.rs, the same table). Keys are
+/// keyboard codes as Classic writes them ("KeyW", "ArrowUp", "Enter"), buttons a controller's by place ("South").
+/// The circle pad has keys only: on a controller it is the left stick.
+struct CtrInput { const char* name; const char* label; const char* key; const char* pad; };
+extern const CtrInput kCtrInputs[16];
+
+/// The USB HID usage (= SDL's scancode) of a keyboard code like "KeyW", "Digit1", "ArrowUp", "ShiftLeft"; 0 if unknown.
+int KeyScancode(const std::string& code);
 
 struct CtrSettings {
     std::string layout = "stacked";    // stacked, side_by_side, large_top, top_only, bottom_only
@@ -18,9 +29,12 @@ struct CtrSettings {
     int resolution = 3;                  // read but not used: the rasterizer draws at the console's resolution
     float volume = 1.0f;                 // 0 to 1
     bool mute = false;
+    std::map<std::string, std::string> keys, pad;  // input name -> key code / button; the defaults unless the file says
+    CtrSettings();
 };
 
-/// The keys above from a settings.toml's top level (before its first [table]); unknown keys and bad values are skipped.
+/// The keys above from a settings.toml's top level (before its first [table]) and its [keys] and [pad] tables;
+/// unknown keys and bad values are skipped.
 CtrSettings ParseSettings(const std::string& toml);
 
 /// One cheat of a Citra-format cheat file: `[name]`, `*citra_enabled` when on, `*` notes, then "XXXXXXXX YYYYYYYY" lines.
