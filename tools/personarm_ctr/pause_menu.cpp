@@ -1,5 +1,6 @@
 #include "pause_menu.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -7,7 +8,8 @@
 #include <fstream>
 #include <iterator>
 
-#include "ctr/runtime/memory.h"
+#include "ctr/state.h"
+#include "host/host_logic.h"  // AgoText
 #include "ui/ingame_menu_sdl.h"
 
 namespace personarm::ctr {
@@ -36,8 +38,8 @@ bool IsWidescreen(const Cheat& c) { return c.name.rfind("Widescreen", 0) == 0; }
 } // namespace
 
 PauseMenu::PauseMenu(SDL_Renderer* r, const CtrSettings& s, std::string settings_path, std::string cheats_path, bool smt4,
-                     std::vector<Cheat>* cheats, Memory* mem)
-    : ren_(r), settings_path_(std::move(settings_path)), cheats_path_(std::move(cheats_path)), cheats_(cheats), mem_(mem) {
+                     std::vector<Cheat>* cheats, Runtime* rt)
+    : ren_(r), settings_path_(std::move(settings_path)), cheats_path_(std::move(cheats_path)), cheats_(cheats), rt_(rt) {
     page_.title = smt4 ? "Shin Megami Tensei IV" : "3DS game";
     page_.how = "Native engine: running its recompiled code";
     page_.from_launcher = std::getenv("PRM_LAUNCHER") != nullptr;
@@ -46,11 +48,55 @@ PauseMenu::PauseMenu(SDL_Renderer* r, const CtrSettings& s, std::string settings
     page_.started_shape = s.top_shape;
     saved_layout_ = s.layout;
     if (!cheats_path_.empty()) page_.cheats = ReadFile(cheats_path_);
+    page_.states = r && rt;
+    if (page_.states) boot_ = SaveState(*rt);
+    page_.slot_age = [this](int slot) -> int64_t {
+        std::error_code ec;
+        const auto t = std::filesystem::last_write_time(std::filesystem::u8path(SlotPath(slot)), ec);
+        return ec ? -1 : std::chrono::duration_cast<std::chrono::seconds>(std::filesystem::file_time_type::clock::now() - t).count();
+    };
+}
+
+std::string PauseMenu::SlotPath(int slot) const {
+    return (std::filesystem::u8path(rt_->save_dir) / "states" / ("slot" + std::to_string(slot + 1) + ".state")).u8string();
+}
+
+void PauseMenu::Notify(const std::string& text) {  // the log and, for a few seconds, the window's title
+    SDL_Log("%s", text.c_str());
+    SDL_SetWindowTitle(SDL_GetRenderWindow(ren_), ("PersonaRM - " + text).c_str());
+    title_until_ = SDL_GetTicksNS() + 3 * SDL_NS_PER_SECOND;
+}
+
+void PauseMenu::State(const std::string& action) {
+    const std::string slot = "slot " + std::to_string(page_.slot + 1), path = SlotPath(page_.slot);
+    std::string err;
+    if (action == "reset") {
+        if (LoadState(*rt_, boot_, &err)) Notify("reset");
+        else Notify("could not reset: " + err);
+    } else if (action == "save_state") {
+        if (SaveStateFile(*rt_, path, &err)) Notify("saved to " + slot);
+        else Notify("could not save " + slot + ": " + err);
+    } else if (page_.slot_age(page_.slot) < 0) {
+        Notify("could not load: " + slot + " is empty");
+    } else {
+        if (LoadStateFile(*rt_, path, &err)) Notify("loaded " + slot);
+        else Notify("could not load " + slot + ": " + err);
+    }
 }
 
 bool PauseMenu::Event(const SDL_Event& e) {
     const bool key = e.type == SDL_EVENT_KEY_DOWN, pad = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     if (!menu_.IsOpen()) {
+        if (page_.states && key && !e.key.repeat && e.key.key >= SDLK_F5 && e.key.key <= SDLK_F8) {
+            if (e.key.key == SDLK_F5) State("save_state");
+            else if (e.key.key == SDLK_F8) State("load_state");
+            else {
+                page_.slot = (page_.slot + (e.key.key == SDLK_F7 ? 1 : 3)) % 4;
+                const int64_t age = page_.slot_age(page_.slot);
+                Notify("slot " + std::to_string(page_.slot + 1) + (age < 0 ? " - empty" : " - saved " + host::AgoText(age)));
+            }
+            return true;
+        }
         const bool up = e.type == SDL_EVENT_KEY_UP || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
         if (up && menu_.Blocking()) {  // the key or button that closed the menu, let go
             ui::AddEvent(e, ren_, &in_);
@@ -92,6 +138,7 @@ PauseMenu::Act PauseMenu::Draw(std::string& layout, int& scale) {
         static const std::string kKeys = "udlrob";
         if (const size_t k = kKeys.find(qa_nav[qa_nav_at_++]); k != std::string::npos) in_.nav.push_back(ui::Nav(k));
     }
+    if (title_until_ && SDL_GetTicksNS() > title_until_) SDL_SetWindowTitle(SDL_GetRenderWindow(ren_), "PersonaRM"), title_until_ = 0;
     if (!menu_.IsOpen()) {
         menu_.Feed(in_);
         in_ = ui::Input();
@@ -111,6 +158,10 @@ PauseMenu::Act PauseMenu::Draw(std::string& layout, int& scale) {
     if (qa_at && shot && !(qa_nav && qa_nav[qa_nav_at_]))
         if (SDL_Surface* s = SDL_RenderReadPixels(ren_, nullptr)) SDL_SaveBMP(s, shot), SDL_DestroySurface(s), act = kQuit;
     if (page_.action == "resume") menu_.Close();
+    else if (page_.action == "reset" || page_.action == "save_state" || page_.action == "load_state") {
+        State(page_.action);
+        if (page_.action != "save_state") menu_.Close();  // back in the game, at the moment loaded
+    }
     else if (page_.action == "fullscreen") SDL_SetWindowFullscreen(win, !page_.fullscreen);
     else if (page_.action == "launcher") act = kLauncher;
     else if (page_.action == "quit") act = kQuit;
@@ -124,7 +175,7 @@ PauseMenu::Act PauseMenu::Draw(std::string& layout, int& scale) {
             SDL_SetWindowSize(win, int(std::ceil(l.width)) * scale, int(l.height) * scale);
         } else if (c == "keys" || c == "pad") {
             SdlInputOpen(page_.edit);
-        } else if (c == "enhancements" && cheats_ && mem_) {
+        } else if (c == "enhancements" && cheats_ && rt_) {
             // the new ones run from this frame; one turned off has its control byte cleared (0 = off, the overrides'
             // x1). The widescreen ones stay as the run started: the screens' shape changes after a restart.
             std::vector<Cheat> next;
@@ -137,7 +188,7 @@ PauseMenu::Act PauseMenu::Draw(std::string& layout, int& scale) {
                     for (const auto& [first, value] : old.code) {
                         const uint32_t zero = 0;
                         (void)value;
-                        mem_->Write(first & 0x0FFFFFFF, &zero, 4u >> (first >> 28));
+                        rt_->mem.Write(first & 0x0FFFFFFF, &zero, 4u >> (first >> 28));
                     }
             }
             *cheats_ = next;

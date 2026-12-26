@@ -10,6 +10,7 @@
 // Everything here works on physical addresses through Host, so it runs without the rest of the runtime (tests).
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -17,6 +18,10 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+namespace personarm::ctr {
+class StateIo;
+}
 
 namespace personarm::ctr::gpu {
 
@@ -97,6 +102,36 @@ struct ShaderUnit {
 /// Runs a vertex shader from `entry` on inputs v0..v15, writing outputs o0..o15. False when it ran too long.
 bool RunShader(const ShaderUnit& s, uint32_t entry, const float in[16][4], float out[16][4]);
 
+/// A shader register file in one piece: v0-v15 at 0, r0-r15 at 0x10, c0-c95 at 0x20, o0-o15 at kShaderOut.
+constexpr int kShaderOut = 0x80, kShaderRegs = 0x90;
+
+/// Registers as kShaderRegs above for kShaderLanes vertices: r[register][component][lane]. c0-c95 the same in every lane.
+constexpr int kShaderLanes = 8;
+struct ShaderBatch { float r[kShaderRegs][4][kShaderLanes]; };
+
+/// A shader unit's program decoded for running many vertices (shader.cpp); RunShader in steps.
+class ShaderProgram {
+public:
+    /// Decodes the unit's code and swizzles, unless they are the ones decoded last.
+    void Load(const ShaderUnit& s);
+    /// Runs from `entry` over `r` (kShaderRegs registers: inputs, zeroed temporaries, the uniforms and outputs
+    /// filled by the caller), with the unit's integer and boolean uniforms. False when it ran too long.
+    bool Run(const ShaderUnit& s, uint32_t entry, float (*r)[4]) const;
+    /// Run for kShaderLanes vertices at once; false when they could not run together (Run each of them instead).
+    bool RunBatch(const ShaderUnit& s, uint32_t entry, ShaderBatch& b) const;
+
+private:
+    struct Op {
+        uint32_t w = 0;           // the instruction word (flow control reads its fields as it runs)
+        uint8_t kind = 0;         // the opcode, its inverted forms folded in, or kMad / kBad
+        uint8_t dest = 0, mask = 0, idx = 0, rel = 3;  // rel: the source the address register moves, 3 none
+        uint8_t src[3] = {}, neg[3] = {}, sel[3][4] = {};
+    };
+    Op ops_[512];
+    uint32_t code_[512] = {}, swizzle_[128] = {};
+    bool valid_ = false;
+};
+
 /// A PICA float with the given mantissa and exponent widths, whose zero exponent is just the smallest one.
 float PicaFloat(uint32_t bits, uint32_t mantissa, uint32_t exponent);
 
@@ -165,7 +200,10 @@ struct Vertex { float pos[4], color[4], uv[3][2], uv0w, quat[4], view[3]; };
 /// A texture unit's texture as the rasterizer samples it: upright texels (row 0 first), its parameters, and `id`,
 /// new each time it is decoded anew (a host GPU's cache key).
 /// A texture as sampled: decoded texels, or (gpu set, texels null) a buffer the host GPU drew, sampled there.
-struct BoundTexture { const uint32_t* texels = nullptr; int w = 0, h = 0; uint32_t params = 0, border = 0; uint64_t id = 0; const void* gpu = nullptr; };
+struct BoundTexture {
+    static constexpr uint64_t kReplaced = 1ull << 63;  // id bit: the texels are an HD pack's replacement
+    const uint32_t* texels = nullptr; int w = 0, h = 0; uint32_t params = 0, border = 0; uint64_t id = 0; const void* gpu = nullptr;
+};
 
 /// Draws in place of the software pixel loop (a host GPU, pica_gpu.h). The command lists, vertex shader, clipping and
 /// culling stay in Pica, which hands each triangle on; the backend keeps its own copies of color and depth buffers
@@ -196,6 +234,9 @@ public:
     explicit Pica(Host host);
     ~Pica();
     void Reset();
+    /// Save states (src/ctr/state.h): the registers, the shader unit and the tables, a draw in progress. Loading
+    /// forgets the decoded textures; a backend must be told memory changed (Wrote).
+    void Serialize(StateIo& io);
 
     /// Runs a command list (GX ProcessCommandList), following its jumps to other buffers.
     void RunList(uint32_t paddr, uint32_t size);
@@ -224,7 +265,9 @@ public:
     /// Debugging: called for each texture a draw binds (physical address, size, format, its bytes).
     std::function<void(uint32_t paddr, int w, int h, uint32_t format, const uint8_t* data)> on_texture;
     /// A texture drawn in place of one the game binds (an HD pack, texture_pack.h): its own size, rows as `texels`.
-    struct Replacement { std::vector<uint32_t> texels; int w = 0, h = 0; };
+    /// `ready` false while it is still being read (on another thread, which fills texels, w and h before setting
+    /// it): the original is drawn until then.
+    struct Replacement { std::vector<uint32_t> texels; int w = 0, h = 0; std::atomic<bool> ready{true}; };
     /// Asked once each time a texture is decoded anew (its bytes changed): the bytes as stored and the decoded
     /// texels; returns the texture to sample instead, kept alive by the caller, or null.
     std::function<const Replacement*(uint32_t format, int w, int h, const uint8_t* data, const uint32_t* texels)> replace_texture;
@@ -233,7 +276,8 @@ public:
     Backend* backend = nullptr;
     /// A register the pixel stage reads was written since the backend last looked (it clears this).
     bool state_dirty = true;
-    /// A texture unit's texture, decoded (cached) from guest memory; for the backend.
+    /// A texture unit's texture, decoded (cached) from guest memory; for the backend. A draw binds its enabled units
+    /// in order, 0 to 2: the texels stay alive until the next draw's first unit is bound.
     BoundTexture Bind(int unit);
     /// Writes back what the backend holds newer than memory over [addr, addr + size), before the CPU reads it.
     void SyncMemory(uint32_t addr, uint32_t size);
@@ -250,7 +294,8 @@ private:
     void Draw(bool indexed);
     void NoteMissing();  // the features this draw asks for that are not drawn, into stats.missing
     void LoadVertex(uint32_t index, float in[16][4]) const;
-    bool Shade(const float attrs[16][4], Vertex* v) const;  // false when the shader ran too long
+    bool Shade(float (*r)[4], Vertex* v) const;  // runs the shader over `r` (ShaderProgram::Run); false when it ran too long
+    void Output(const float (*out)[4], Vertex* v) const;  // a vertex from the shader's outputs
     void Assemble(const Vertex& v);
     void Triangle(const Vertex& a, const Vertex& b, const Vertex& c);
     void Rasterize(const Vertex* v);
@@ -270,6 +315,8 @@ private:
     std::vector<uint32_t> skipped_;  // where skipped pictures would have gone, until a screen swaps to them
     int refused_ = 0;  // swaps refused in a row (TakeSkipped)
     std::unique_ptr<Pool> pool_;  // made at the first big triangle
+    ShaderProgram program_;  // vs, decoded
+    std::vector<uint32_t> slot_of_;  // Draw: a vertex index's place among the draw's distinct ones, ~0 when none
 
     Host host_;
     LightTables light_tables_;

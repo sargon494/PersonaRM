@@ -137,7 +137,7 @@ picks it with `--renderer gpu|software` or settings.toml's `native_renderer` (gp
 software, with a line on stderr, when no device can be made; `--resolution N` (settings.toml's `resolution`, the
 launcher's Internal resolution, 3 by default) is the internal resolution, 1-8 times the console's.
 
-**What stays on the CPU:** command lists, vertex loading and the vertex shader, primitive assembly, clipping, culling
+**What stays on the CPU:** command lists, vertex loading and the vertex shader (eight vertices at a time, below), primitive assembly, clipping, culling
 and the sixteenth-pixel snap (all in `Pica`, which hands each triangle on in window coordinates), and texture decoding
 (`Pica::Bind`'s decoded textures, uploaded once per decode, ETC1 and every other format included). **On the GPU:**
 rasterizing, perspective-correct interpolation, the three texture units (nearest and bilinear with the software's
@@ -154,10 +154,13 @@ indexed at run time made the shader six times faster.
 **Buffers stay on the GPU.** Each color and depth buffer the game draws into is a GPU texture at the internal
 resolution (`Surface`: address, size, format), in the buffer's own bit depth where the GPU has it (RGB565, RGB5A1,
 RGBA4), so rounding and banding match the console's; unblended draws round down in the shader as the console does.
-Memory fills of a whole buffer clear it on the GPU; display transfers to a screen, texture copies and shrinking
+Memory fills of a whole buffer clear it on the GPU, and so do fills of a band of whole rows (through the scissor),
+whose bytes memory then holds as the GPU does, so a transfer of just that band reads nothing back (SMT IV clears and
+sends such a band, black, to the bottom screen under each movie picture: 1,036 readbacks in the movie after the name
+before, 18 now); display transfers to a screen, texture copies and shrinking
 transfers (SMT IV's bloom) are GPU copies; a buffer sampled as a texture is sampled there (render to texture). Guest
-memory gets a buffer's bytes only when the CPU side reads them (`Backend::Sync`: frame dumps, a DMA, a partial fill,
-a texture copy the GPU does not do), and a buffer the CPU wrote is copied up before its next use. The window shows
+memory gets a buffer's bytes only when the CPU side reads them (`Backend::Sync`: frame dumps, a DMA, a fill of part of a
+row, a texture copy the GPU does not do), and a buffer the CPU wrote is copied up before its next use. The window shows
 the screens' GPU textures directly (`ScreenTexture`, on the window renderer's device), at the internal resolution.
 
 **Correctness.** The same frames drawn both ways at 1x (`--fixed-clock`, the same input script, `--dump-frame`),
@@ -179,7 +182,46 @@ including the game's code; the PC was in use, so a few ms either way):
 | the capital (29000-29400) | 11 | 2.7 | 2.5 |
 
 A real window at 3x keeps 59.8 frames a second through the opening (3,400 frames, 52 pictures skipped while loading;
-software skipped 970 in the same stretch). In burning Tokyo most of what is left is the CPU's vertex shader.
+software skipped 970 in the same stretch). In burning Tokyo most of what was left was the CPU's vertex shader (below).
+
+**The vertex shader, eight vertices at a time.** Burning Tokyo shades 14,000 distinct vertices a frame (27,700
+indexed, about 16 draws), all through one uber-shader of about 98 instructions a vertex: a third of them flow control
+(CALL, IFU, IFC, CALLC into skinning and lighting subroutines), then MOV, DP4, MUL. The interpreter decoded every
+operand of every instruction for every vertex, about 15 ns an instruction, so the vertex path cost 50 million CPU
+cycles a frame (summed over the threads). Now (`shader.cpp`):
+
+- Each program is decoded once (`ShaderProgram::Load`, again only when the code or swizzles change): registers,
+  swizzles, negation and write masks taken apart, in one register file (v, r, c, o in a row).
+- `ShaderProgram::RunBatch` runs `kShaderLanes` (8) vertices together, each register component a row of lanes, so
+  a swizzle picks rows and each decoded instruction does eight vertices' work with SSE (two rows of four). Flow
+  control on uniforms (CALL, CALLU, IFU, JMPU, LOOP) is the same for every lane; an IFC or CALLC whose condition
+  differs between lanes runs each side for the lanes that take it, writes masked, as a GPU does. Anything that would
+  split the lanes for good (a JMPC or BREAKC that differs, END or LOOP inside a divided region, a bad instruction, too
+  many steps) gives up, and those eight run one by one with `Run`: a shader has no side effects, so the result is the
+  same. In the scenes below every batch ran together but 200 of 164,000 in the battle.
+- The products keep the PICA's 0 * inf = 0, the dot products add left to right as before, SSE's max and min are the
+  old `x > y ? x : y`: the outputs are the old interpreter's bit for bit (`unit_test_ctr_shader` runs 3,000 random
+  programs, every opcode and field, special values and diverging lanes, against the old interpreter kept in the
+  test; the frames below are byte for byte the same PNGs).
+- `Draw` finds each attribute loader's memory once per draw instead of per vertex and attribute, and finds repeated
+  indices with a flat table instead of a hash map.
+
+CPU cycles spent loading and shading vertices (all threads, `QueryThreadCycleTime`, a 400-frame stretch at 1x, the
+battle's 200 at 4x; the same frames dumped by both builds, identical):
+
+| scene | vertices a frame | before, Mcycles a frame | after | |
+|---|---|---|---|---|
+| title menu (1300-1700) | 135 | 0.6 | 0.4 | |
+| the opening dream (3000-3400) | 940 | 3.7-4.0 | 1.7-2.0 | 2x |
+| burning Tokyo (10400-10800) | 14,100 | 50-51 | 19.2-19.7 | 2.6x |
+| the first battle (2600-2800, 4x) | 6,550 | 26.5-26.8 | 9.7-10.1 | 2.7x |
+
+The capital (29000-29400) draws no vertex arrays. At 4 GHz Tokyo's vertices went from about 12.5 ms of CPU time a
+frame to 5, spread over the threads. Of what is left, 60% is `RunBatch` (about 100 cycles a decoded instruction for
+eight vertices) and 40% loading attributes and moving them in and out of lanes. The first battle costs about the
+same at 1x and 4x on the CPU side; what grows with the resolution is the GPU's work. Next: translate each program
+to native code (x86-64 SSE, or C through libtcc as the recompiler does) so the per-instruction decoding and copies
+go too, or run the vertex shader on the GPU.
 
 Shortcuts, each marked in the code: the CPU reading or writing a buffer's bytes directly (not through GSP) is not
 seen; depth buffers are never read back; a buffer drawn over in another shape keeps its own old picture there; a
@@ -193,11 +235,14 @@ made for the game loads unchanged. `src/ctr/gpu/texture_pack.{h,cpp}`; the only 
 `Pica::replace_texture`, asked in `Bind` each time a texture is decoded anew.
 
 - **Folder.** `personarm_ctr run ... --textures <dir>` reads `<dir>/<TITLEID>/` (or `<dir>` itself when that has no
-  title folder), all subfolders included; without the flag `<data>/load/textures` (`--data`), else
-  `./load/textures`. SMT IV USA is `00040000000E5C00` (the exheader's program id, 16 upper-case hex digits).
+  title folder), all subfolders included. Without the flag: `<data>/mods/<TITLEID>/textures`, the folder Classic
+  reads (so one pack serves both engines; the launcher's **Open textures folder** makes it), else
+  `<data>/load/textures` (`--data`; `./` without it). `texture_packs = false` in `settings.toml` (the launcher's
+  **Use the texture pack**, also Classic's key) reads none. SMT IV USA is `00040000000E5C00` (the exheader's program
+  id, 16 upper-case hex digits).
 - **Names.** `tex1_<w>x<h>_<hash>_<format>[_mip<n>].png`; only `<hash>` (hex, any case) is used. `<format>` is the
   PICA texture format number (0 RGBA8 ... 13 ETC1A4, the same in both). Files with a second extension (`.norm.png`,
-  normal maps) are skipped, and so are DDS and KTX, which this renderer does not read.
+  normal maps) are skipped, and so are DDS and KTX (below).
 - **pack.json** (optional): `options.use_new_hash`, `options.flip_png_files` (default true), and `textures`, a map
   from hash to a file name or a list of them, for one picture used under several hashes. Comments in it are not
   accepted (the emulator allows them).
@@ -209,12 +254,27 @@ made for the game loads unchanged. `src/ctr/gpu/texture_pack.{h,cpp}`; the only 
 - **Rows.** With `flip_png_files` (the default) a PNG's top row is the texture's last row in that order, which makes
   the PNGs look upright; false takes the PNG's rows as they are.
 - **Sampling.** The replacement is drawn at its own size, any size: texture coordinates are fractions of the
-  texture, so `Sample` reads the bigger picture with the original's coordinates, wrap modes and filter. Mipmaps:
-  only level 0 is sampled (as everywhere here), so `_mip1` and later files are found but never asked for.
+  texture, so `Sample` reads the bigger picture with the original's coordinates, wrap modes and filter. Software:
+  only level 0. GPU renderer: the replacement is uploaded at full size with every mip level, made on the GPU
+  (`SDL_GenerateMipmapsForGPUTexture`, an `Op::kMips` after its upload), and the shader picks the level from the
+  pixel's footprint (`ddx`/`ddy` of the texel coordinates; `GetDimensions` says how many levels a texture has, so the
+  game's own one-level textures sample exactly as before), then filters within it as the software does. `_mip1` and
+  later files are found but not read.
+- **Off the main thread.** The first `Find` of a texture queues its PNG for the pack's worker thread and returns a
+  `Pica::Replacement` whose `ready` is false; `Bind` draws the original until the worker has filled `texels`, `w`, `h`
+  and set `ready` (release / acquire), then the replacement from the next bind on. A PNG that cannot be read stays
+  not ready (the original, a line on stderr) and is not tried again. The game never waits for a PNG: in the run
+  below the slowest frame is the same with and without a pack.
 - **Cache.** A replacement belongs to the decoded copy of its texture: when the texture's bytes change it is decoded,
-  hashed and looked up again, so a texture the game rewrites shows its own picture or another replacement. A PNG is
-  read on first use (on the GPU's thread, a short stall the first time) and kept for the run.
-- **Making a pack.** `--dump-textures <dir>` writes each texture the game draws, once per hash, as
+  hashed and looked up again, so a texture the game rewrites shows its own picture or another replacement. On the GPU
+  renderer a ready replacement's `BoundTexture::id` has bit 63 (`kReplaced`) set, so it is another entry of the
+  texture cache than the original drawn before it, and a rewrite (new decode, new id) drops both. The cache keeps
+  1 GiB of textures (`PicaGpu::texture_budget`, the mips counted); over it the least recently drawn go first, never
+  those of the last submission (`Evict` in texture_pack.cpp, unit tested), besides the old rule (over 512 textures,
+  those not drawn for 600 submissions). Decoded PNGs stay in memory for the run (no CPU-side budget yet).
+- **DDS / KTX** are skipped: a pack must ship PNGs.
+- **Making a pack.** `dump_textures = true` in `settings.toml` (the launcher's **Dump textures**) is
+  `--dump-textures <data>/dump/textures`. `--dump-textures <dir>` writes each texture the game draws, once per hash, as
   `<dir>/<TITLEID>/tex1_<w>x<h>_<hash>_<format>_mip0.png` with the new hash, and a `pack.json` template (new hash,
   flipped PNGs). Repaint the PNGs at any size, keep the ones changed, and put the folder in `load/textures`. With a
   legacy pack loaded at the same time, dumps use the legacy hash, to add to it.

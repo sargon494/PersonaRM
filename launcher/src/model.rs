@@ -131,6 +131,10 @@ pub struct CtrOptions {
     pub macca: u32,
     /// Every demon negotiation goes the player's way.
     pub easy_recruit: bool,
+    /// Draw the HD texture pack in `ctr_textures_dir` (settings.toml's `texture_packs`, both engines).
+    pub hd_textures: bool,
+    /// Developer: Native writes each texture it draws to `<data>/dump/textures` (settings.toml's `dump_textures`).
+    pub dump_textures: bool,
     /// The controls, both engines: input of `CTR_INPUTS` -> keyboard code ("KeyW") / controller button ("South").
     pub keys: BTreeMap<String, String>,
     pub pad: BTreeMap<String, String>,
@@ -140,7 +144,7 @@ impl Default for CtrOptions {
     fn default() -> Self {
         let keys = CTR_INPUTS.iter().map(|i| (i.0.to_string(), i.2.to_string())).collect();
         let pad = CTR_INPUTS.iter().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
-        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, keys, pad }
+        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, keys, pad }
     }
 }
 
@@ -829,7 +833,48 @@ pub fn ctr_settings(o: &CtrOptions) -> Vec<(&'static str, String)> {
         "21:9" => "wide21x9",
         _ => "console",
     };
-    vec![("layout", format!("\"{layout}\"")), ("top_shape", format!("\"{shape}\"")), ("resolution", o.resolution.clamp(1, 8).to_string())]
+    vec![
+        ("layout", format!("\"{layout}\"")),
+        ("top_shape", format!("\"{shape}\"")),
+        ("resolution", o.resolution.clamp(1, 8).to_string()),
+        ("texture_packs", o.hd_textures.to_string()),
+        ("dump_textures", o.dump_textures.to_string()),
+    ]
+}
+
+/// The HD texture pack folder both engines read: `<game folder>/data/mods/<title>/textures`.
+pub fn ctr_textures_dir(game_dir: &std::path::Path, title: &str) -> PathBuf {
+    game_dir.join("data").join("mods").join(title).join("textures")
+}
+
+/// What is in a texture pack folder: its name (pack.json's "name", else its "description"), how many PNG textures
+/// (normal maps not counted) and their bytes, subfolders included.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PackInfo {
+    pub name: Option<String>,
+    pub textures: usize,
+    pub bytes: u64,
+}
+
+pub fn pack_info(dir: &std::path::Path) -> PackInfo {
+    let mut info = PackInfo::default();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let (path, meta) = (e.path(), e.metadata());
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if meta.as_ref().is_ok_and(|m| m.is_dir()) {
+                todo.push(path);
+            } else if name.ends_with(".png") && name.matches('.').count() == 1 {
+                info.textures += 1;
+                info.bytes += meta.map_or(0, |m| m.len());
+            }
+        }
+    }
+    let json = std::fs::read_to_string(dir.join("pack.json")).ok().and_then(|t| serde_json::from_str::<Value>(strip_bom(&t)).ok());
+    let text = |k: &str| json.as_ref().and_then(|j| j[k].as_str()).map(str::trim).filter(|t| !t.is_empty()).map(String::from);
+    info.name = text("name").or_else(|| text("description"));
+    info
 }
 
 /// The controls as settings.toml's [keys] and [pad] lines (TOML strings); the rest of those tables is the runtime's.
@@ -1442,13 +1487,40 @@ mod tests {
     #[test]
     fn ctr_settings_follow_widescreen() {
         let mut o = CtrOptions::default();
-        assert_eq!(ctr_settings(&o), [("layout", "\"stacked\"".to_string()), ("top_shape", "\"console\"".into()), ("resolution", "3".into())]);
+        assert_eq!(ctr_settings(&o)[..3], [("layout", "\"stacked\"".to_string()), ("top_shape", "\"console\"".into()), ("resolution", "3".into())]);
+        assert_eq!(ctr_settings(&o)[3..], [("texture_packs", "true".to_string()), ("dump_textures", "false".into())]);
         o.widescreen = "16:9".into();
         assert_eq!(ctr_settings(&o)[..2], [("layout", "\"top_only\"".to_string()), ("top_shape", "\"wide16x9\"".into())]);
         o.layout = "side_by_side".into();
         o.resolution = 20;
         assert_eq!(ctr_settings(&o)[0].1, "\"side_by_side\"");
         assert_eq!(ctr_settings(&o)[2].1, "8");
+    }
+
+    #[test]
+    fn hd_textures_round_trip() {
+        // older launcher.json without the keys: packs on, dumping off; both survive a save and load
+        let old: LauncherConfig = serde_json::from_str(r#"{"ctr":{"layout":"stacked"}}"#).unwrap();
+        assert!(old.ctr.hd_textures && !old.ctr.dump_textures);
+        let mut c = LauncherConfig::default();
+        c.ctr.hd_textures = false;
+        c.ctr.dump_textures = true;
+        let back: LauncherConfig = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(!back.ctr.hd_textures && back.ctr.dump_textures);
+        // into the runtime's settings.toml, and the folder and pack read back
+        let text = toml_set("texture_packs = true\nrenderer = \"Vulkan\"\n", &ctr_settings(&back.ctr));
+        assert!(text.contains("texture_packs = false\n") && text.contains("dump_textures = true\n") && text.contains("renderer = \"Vulkan\"\n"));
+        let home = std::env::temp_dir().join(format!("prm_hd_{}", std::process::id()));
+        let dir = ctr_textures_dir(&home, SMT4_TITLE);
+        assert!(dir.ends_with("data/mods/00040000000E5C00/textures"));
+        assert_eq!(pack_info(&dir), PackInfo::default()); // no folder yet
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("pack.json"), r#"{"description": " Sharper demons ", "options": {}}"#).unwrap();
+        std::fs::write(dir.join("tex1_8x8_00_0_mip0.png"), [0u8; 10]).unwrap();
+        std::fs::write(dir.join("sub").join("tex1_8x8_01_0_mip0.PNG"), [0u8; 5]).unwrap();
+        std::fs::write(dir.join("tex1_8x8_01_0_mip0.norm.png"), [0u8; 7]).unwrap();
+        assert_eq!(pack_info(&dir), PackInfo { name: Some("Sharper demons".into()), textures: 2, bytes: 15 });
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -1585,7 +1657,7 @@ mod tests {
         let o = CtrOptions { widescreen: "21:9".into(), easy_recruit: true, ..Default::default() };
         ctr_apply(&home, &o).unwrap();
         let toml = std::fs::read_to_string(home.join("zakuro").join("settings.toml")).unwrap();
-        assert!(toml.contains("show_fps = true\nconsole_id = 7\nlayout = \"top_only\"\ntop_shape = \"wide21x9\"\nresolution = 3\n\n[keys]"));
+        assert!(toml.contains("show_fps = true\nconsole_id = 7\nlayout = \"top_only\"\ntop_shape = \"wide21x9\"\nresolution = 3\ntexture_packs = true\ndump_textures = false\n\n[keys]"));
         let cheats = std::fs::read_to_string(home.join("data").join("cheats").join(format!("{SMT4_TITLE}.txt"))).unwrap();
         assert!(cheats.contains("[Widescreen 21:9]") && cheats.contains("[Easy Recruit]"));
         // the report: logs and settings, never the saves

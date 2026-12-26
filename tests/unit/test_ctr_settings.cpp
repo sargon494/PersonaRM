@@ -28,6 +28,10 @@ static void TestSettings() {
     // the renderer: Native's own key (Classic's "renderer" names its Vulkan or OpenGL), gpu unless it says software
     CHECK(d.renderer == "gpu" && ParseSettings("renderer = \"OpenGl\"\n").renderer == "gpu");
     CHECK(ParseSettings("native_renderer = \"software\"\n").renderer == "software" && ParseSettings("native_renderer = \"x\"\n").renderer == "gpu");
+    // HD textures: on unless the file says false (Classic's key, its default true); dumping off unless true
+    CHECK(d.texture_packs && !d.dump_textures);
+    const CtrSettings hd = ParseSettings("texture_packs = false\ndump_textures = true\n");
+    CHECK(!hd.texture_packs && hd.dump_textures);
 }
 
 static void TestControls() {

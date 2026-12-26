@@ -28,6 +28,7 @@
 namespace personarm::ctr {
 
 class Cartridge;
+class StateIo;
 
 constexpr uint64_t kCpuHz = 268111856;
 constexpr uint64_t kCyclesPerFrame = 4481136;        // the screens refresh at about 59.83 Hz
@@ -143,6 +144,8 @@ public:
     /// Runs one frame; false once the run stopped (stop says why).
     bool RunFrame();
     void SetTrace(FILE* f) { trace_ = f; }
+    /// Save states (src/ctr/state.h): everything above that a frame changes, the services' state, the GPU and the DSP.
+    void Serialize(StateIo& io);
 
     Library library;
     Memory mem;
@@ -152,6 +155,7 @@ public:
     std::set<uint32_t> missed;  // entry points the library lacks, met at run time (hints, prepare.h), odd for Thumb
     uint64_t cpu_ns = 0, gpu_ns = 0;  // host time spent in the game's code and in the GPU, for the run's summary
     uint64_t clock_ms = 0;     // the console's clock at boot, ms since 1900; 0 takes the local time (set before Load)
+    uint64_t title_id = 0, code_hash = 0;  // the game Load loaded and its code (FNV-1a 64), which a save state must match
 
     // kernel (kernel.cpp)
     std::vector<Object> objects;

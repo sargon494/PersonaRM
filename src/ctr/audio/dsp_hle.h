@@ -12,6 +12,10 @@
 #include <functional>
 #include <vector>
 
+namespace personarm::ctr {
+class StateIo;
+}
+
 namespace personarm::ctr::audio {
 
 constexpr int kVoices = 24;
@@ -49,6 +53,8 @@ public:
     Dsp();
     /// The firmware starting afresh (initialize on the audio pipe).
     void Reset();
+    /// Save states (src/ctr/state.h): every voice where it is, the mixer.
+    void Serialize(StateIo& io);
     /// One audio frame on `dsp_ram` (0x80000 bytes); returns what the speakers play.
     Frame Tick(uint8_t* dsp_ram, const SampleMemory& memory);
 

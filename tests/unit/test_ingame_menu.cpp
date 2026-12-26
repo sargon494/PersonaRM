@@ -195,7 +195,20 @@ static void TestCtr() {
     auto frame = [&](const ui::Input& in = ui::Input()) { m.Begin(in, 800, 960), ctr::BuildCtrMenu(m, p), m.End(); };
     m.Open("paused");
     frame();
-    CHECK(Drew(m, "PAUSED") && !Drew(m, "Reset") && !Drew(m, "Slot"));  // the runtime has neither
+    CHECK(Drew(m, "PAUSED") && !Drew(m, "Reset") && !Drew(m, "Slot"));  // no runtime to reset or save (headless)
+    p.states = true;
+    p.slot_age = [](int slot) -> int64_t { return slot == 1 ? 120 : -1; };
+    frame();
+    CHECK(Drew(m, "Reset") && Drew(m, "SLOT 1") && Drew(m, "Empty"));
+    frame(Nav({ui::Nav::kDown, ui::Nav::kDown, ui::Nav::kDown, ui::Nav::kRight}));  // Slot: 2
+    frame();
+    CHECK(p.slot == 1 && Drew(m, "SLOT 2") && Drew(m, "Saved 2 min ago"));
+    frame(Nav({ui::Nav::kDown, ui::Nav::kOk}));
+    CHECK(p.action == "save_state");
+    frame(Nav({ui::Nav::kDown, ui::Nav::kOk}));
+    CHECK(p.action == "load_state");
+    frame(Nav({ui::Nav::kUp, ui::Nav::kUp, ui::Nav::kUp, ui::Nav::kUp, ui::Nav::kOk}));
+    CHECK(p.action == "reset");
     m.Push("settings");
     frame();
     m.Push("controls");

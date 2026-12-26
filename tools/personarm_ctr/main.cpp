@@ -10,11 +10,16 @@
 //   --renderer: draw on the host GPU (default, settings.toml's native_renderer; software when no GPU device can be
 //   made) or in software; --resolution: the GPU's internal resolution, 1-8 times the console's (settings.toml's
 //   resolution, else 3). Frame dumps are at the console's resolution either way.
-//   --textures: HD texture packs, <dir>/<TITLEID>/ (default <data>/load/textures); --dump-textures writes each texture
-//   the game draws there in the same form (docs/CTR_GPU.md, "Texture packs").
+//   --textures: HD texture packs, <dir>/<TITLEID>/ (default the folder Classic reads, <data>/mods/<TITLEID>/textures,
+//   else <data>/load/textures; none when settings.toml says texture_packs = false); --dump-textures writes each texture
+//   the game draws there in the same form (settings.toml's dump_textures: <data>/dump/textures; docs/CTR_GPU.md,
+//   "Texture packs").
 //   --fixed-clock: the console's clock starts at 2026-01-01 instead of now, so two runs draw the same frames.
 //   --skip-pictures: every other picture is skipped, as a window behind time does (testing frame skipping headless).
-//   The summary's "time:" line gives frames per second and the host time in the game's code and in the GPU.
+//   --save-state N <file>: the whole machine at the end of frame N (src/ctr/state.h); --load-state <file>: the run starts
+//   from one, at its frame. The window's F5 / F8 and pause menu keep them in <save dir>/states/slotN.state.
+//   The summary's "time:" line gives frames per second and the host time in the game's code and in the GPU, and
+//   "frame time:" the run's median, 99th percentile and slowest frame (stutter).
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
 #include <chrono>
@@ -42,12 +47,23 @@
 #include "ctr/prepare.h"
 #include "ui/ingame_menu.h"  // kExitQuitAll
 #include "ctr/settings.h"
+#include "ctr/state.h"
 #include "ctr/gpu/texture_pack.h"
 #include "ctr/runtime/runtime.h"
+#include "audio_out.h"
 #include "loader/png_codec.h"
 
 #ifdef PRM_HAVE_SDL3
 #include <SDL3/SDL.h>
+#endif
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
+#if defined(_MSC_VER) && defined(_DEBUG)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <crtdbg.h>
+#include <windows.h>
 #endif
 
 #if defined(_WIN32) && defined(PRM_CTR_WINDOW)
@@ -186,68 +202,6 @@ HidInput SdlInputRead();
 }
 #endif
 
-// Where the game's sound goes: a WAV file (--dump-audio) and the speakers (SDL, which resamples to the device's
-// rate). Without --mute and with a device, the run is paced by the sound, a tenth of a second ahead at most.
-class AudioOut {
-public:
-    bool Open(const std::string& wav, bool mute, float volume) {
-        if (!wav.empty()) {
-            wav_ = std::fopen(wav.c_str(), "wb");
-            if (!wav_) return false;
-            Header(0);
-        }
-#ifdef PRM_HAVE_SDL3
-        if (!mute && SDL_Init(SDL_INIT_AUDIO)) {
-            const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, int(audio::kSampleRate)};
-            stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-            gain_ = volume;
-            if (stream_) { SDL_SetAudioStreamGain(stream_, volume); SDL_ResumeAudioStreamDevice(stream_); }
-            else std::cerr << "no sound: " << SDL_GetError() << "\n";
-        }
-#else
-        (void)mute; (void)volume;
-#endif
-        return true;
-    }
-    void Put(std::vector<int16_t>& pcm) {
-        if (wav_ && !pcm.empty()) { std::fwrite(pcm.data(), 2, pcm.size(), wav_); bytes_ += uint32_t(pcm.size() * 2); }
-#ifdef PRM_HAVE_SDL3
-        if (stream_ && !pcm.empty()) {
-            SDL_PutAudioStreamData(stream_, pcm.data(), int(pcm.size() * 2));
-            for (int i = 0; i < 1000 && SDL_GetAudioStreamQueued(stream_) > int(audio::kSampleRate) * 4 / 10; ++i) SDL_Delay(1);
-        }
-#endif
-        pcm.clear();
-    }
-    void Gain(float g) {  // the pause menu: 0 while it is open, its Volume after
-#ifdef PRM_HAVE_SDL3
-        if (stream_ && g != gain_) SDL_SetAudioStreamGain(stream_, g);
-#endif
-        gain_ = g;
-    }
-    ~AudioOut() {
-        if (wav_) { std::fseek(wav_, 0, SEEK_SET); Header(bytes_); std::fclose(wav_); }
-#ifdef PRM_HAVE_SDL3
-        if (stream_) { SDL_DestroyAudioStream(stream_); SDL_Quit(); }
-#endif
-    }
-
-private:
-    void Header(uint32_t data) {  // RIFF WAVE, PCM 16-bit stereo at the DSP's rate
-        auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, wav_); };
-        auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, wav_); };
-        std::fwrite("RIFF", 1, 4, wav_); u32(36 + data); std::fwrite("WAVEfmt ", 1, 8, wav_);
-        u32(16); u16(1); u16(2); u32(audio::kSampleRate); u32(audio::kSampleRate * 4); u16(4); u16(16);
-        std::fwrite("data", 1, 4, wav_); u32(data);
-    }
-    FILE* wav_ = nullptr;
-    uint32_t bytes_ = 0;
-    float gain_ = 1.0f;
-#ifdef PRM_HAVE_SDL3
-    SDL_AudioStream* stream_ = nullptr;
-#endif
-};
-
 // Frame skipping's question, asked once a frame and the answer kept for every picture of that frame (both screens',
 // bloom's copies): asked at each transfer, the one drawn after a skipped run would always be a frame's first, so the
 // same screen would always miss out (the top one, in SMT IV's battles).
@@ -275,7 +229,8 @@ static int Run(int argc, char** argv) {
     int scale = 0;     // window size, times the screens' layout (settings.toml's, else 2)
     long fast_until = 0;  // draws skipped before this frame
     bool window = false, hidden = false, mute = false, fixed_clock = false, skip_pictures = false;
-    std::vector<std::pair<long, std::string>> dumps;  // (frame, png)
+    std::vector<std::pair<long, std::string>> dumps, state_saves;  // (frame, png), (frame, state file)
+    std::string load_state;
     std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
     static const char* const kButtons[12] = {"A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L", "X", "Y"};
     for (int i = 3; i < argc; ++i) {
@@ -290,6 +245,8 @@ static int Run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--skip-pictures")) skip_pictures = true;
         else if (!std::strcmp(argv[i], "--dump-audio") && i + 1 < argc) wav = argv[++i];
         else if (!std::strcmp(argv[i], "--dump-frame") && i + 2 < argc) { dumps.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
+        else if (!std::strcmp(argv[i], "--save-state") && i + 2 < argc) { state_saves.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
+        else if (!std::strcmp(argv[i], "--load-state") && i + 1 < argc) load_state = argv[++i];
         else if (!std::strcmp(argv[i], "--press") && i + 2 < argc) {
             const auto b = std::find_if(std::begin(kButtons), std::end(kButtons), [&](const char* k) { return !std::strcmp(k, argv[i + 1]); });
             if (b == std::end(kButtons)) { std::cerr << "unknown button " << argv[i + 1] << " (A B X Y L R START SELECT UP DOWN LEFT RIGHT)\n"; return 2; }
@@ -319,6 +276,7 @@ static int Run(int argc, char** argv) {
     }
     if (frames < 0 && !window) frames = 600;
     for (auto& d : dumps) if (frames >= 0) frames = std::max(frames, d.first);
+    for (auto& d : state_saves) if (frames >= 0) frames = std::max(frames, d.first);
     // the player's settings, from the file the launcher writes for both engines
     const CtrSettings settings = data.empty() ? CtrSettings() : ParseSettings(ReadText(fs::u8path(data) / ".." / "zakuro" / "settings.toml"));
     if (!scale) scale = settings.scale ? settings.scale : 2;
@@ -371,9 +329,17 @@ static int Run(int argc, char** argv) {
     rt->SetTrace(t);
     personarm::ctr::gpu::TexturePack pack;
     {
-        if (pack_dir.empty()) pack_dir = (fs::u8path(data.empty() ? "." : data) / "load" / "textures").u8string();
+        const fs::path base = fs::u8path(data.empty() ? "." : data);
+        char id[24];
+        std::snprintf(id, sizeof id, "%016llX", static_cast<unsigned long long>(c.exheader.program_id));
+        if (pack_dir.empty() && settings.texture_packs) {  // the folder both engines read, else the one Native read before
+            const fs::path mods = base / "mods" / id / "textures";
+            std::error_code ec;
+            pack_dir = (fs::is_directory(mods, ec) ? mods : base / "load" / "textures").u8string();
+        }
+        if (texture_dir.empty() && settings.dump_textures) texture_dir = (base / "dump" / "textures").u8string();
         std::string log;
-        const size_t found = pack.Open(pack_dir, c.exheader.program_id, &log);
+        const size_t found = pack_dir.empty() ? 0 : pack.Open(pack_dir, c.exheader.program_id, &log);
         std::cerr << log;
         if (found) std::fprintf(stderr, "texture pack: %zu textures in %s (%s hash)\n", found, pack_dir.c_str(), pack.new_hash ? "new" : "legacy");
         if (!texture_dir.empty()) {
@@ -423,7 +389,7 @@ static int Run(int argc, char** argv) {
     char title_id[24];
     std::snprintf(title_id, sizeof title_id, "%016llX.txt", static_cast<unsigned long long>(c.exheader.program_id));
     PauseMenu menu(ren, settings, data.empty() ? "" : (fs::u8path(data) / ".." / "zakuro" / "settings.toml").u8string(),
-                   data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id == kSmt4TitleId, &cheats, &rt->mem);
+                   data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id == kSmt4TitleId, &cheats, rt.get());
 #endif
     bool quit = false, paused = false, quit_all = false;
 #ifdef PRM_CTR_WINDOW
@@ -440,8 +406,10 @@ static int Run(int argc, char** argv) {
     personarm::ctr::gpu::Stats was = rt->Gpu().stats;
 #endif
     if (skip_pictures) rt->Gpu().skip_picture = PerFrame(*rt, [n = 0]() mutable { return ++n % 2 == 0; });
+    if (!load_state.empty() && !LoadStateFile(*rt, load_state, &err)) { std::cerr << load_state << ": " << err << "\n"; return 1; }
     const auto started = std::chrono::steady_clock::now();
     auto drawn_from = started;  // --fast-until: when drawing started, for the drawn stretch's time per frame
+    std::vector<float> frame_ms;  // each frame's run time, for the summary's frame time line
     for (;;) {
         rt->hid_input = ScriptedAt(script, rt->frames);
         for (auto& p : presses)
@@ -478,6 +446,7 @@ static int Run(int argc, char** argv) {
         if ((frames >= 0 && long(rt->frames) >= frames) || quit || (!paused && !rt->RunFrame())) break;
         sound.Put(rt->audio_out);
         const auto ran_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - ran_from).count());
+        frame_ms.push_back(float(double(ran_ns) / 1e6));
         for (auto& d : dumps) {
             if (long(rt->frames) != d.first || window) continue;  // a window's are what it shows, taken below
             int w = 0, h = 0;
@@ -487,6 +456,8 @@ static int Run(int argc, char** argv) {
                 return 1;
             }
         }
+        for (auto& d : state_saves)
+            if (long(rt->frames) == d.first && !SaveStateFile(*rt, d.second, &err)) { std::cerr << err << "\n"; return 1; }
 #ifdef PRM_CTR_WINDOW
         if (window) {
             const Uint64 win_from = SDL_GetTicksNS();
@@ -589,6 +560,14 @@ static int Run(int argc, char** argv) {
         const double cpu = double(rt->cpu_ns) / 1e9, gpu = double(rt->gpu_ns) / 1e9;
         std::printf("time: %.1f s, %.1f frames per second; game code %.1f s, gpu %.1f s, other %.1f s\n", s, double(rt->frames) / s, cpu, gpu,
                     s - cpu - gpu);
+        if (frame_ms.size() > 1) {
+            const size_t worst = size_t(std::max_element(frame_ms.begin() + 1, frame_ms.end()) - frame_ms.begin());  // the first frame boots
+            const float slowest = frame_ms[worst];
+            std::vector<float> sorted(frame_ms.begin() + 1, frame_ms.end());
+            std::sort(sorted.begin(), sorted.end());
+            std::printf("frame time: median %.2f ms, 99th percentile %.2f ms, slowest %.2f ms (frame %zu)\n", sorted[sorted.size() / 2],
+                        sorted[sorted.size() * 99 / 100], slowest, worst + 1);
+        }
         if (fast_until && long(rt->frames) > fast_until)
             std::printf("drawn: frames %ld-%llu, %.2f ms per frame\n", fast_until, static_cast<unsigned long long>(rt->frames),
                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - drawn_from).count() / double(long(rt->frames) - fast_until));
@@ -600,7 +579,7 @@ static int Run(int argc, char** argv) {
                   << ", " << g.unknown << " not implemented" << (g.skipped ? ", " + std::to_string(g.skipped) + " pictures skipped" : std::string()) << (g.missing ? ", not drawn yet: " + personarm::ctr::gpu::MissingNames(g.missing) : std::string())
                   << "\n";
     }
-    if (pack.loaded || pack.dumped) std::cout << "textures: " << pack.loaded << " replaced, " << pack.dumped << " dumped\n";
+    if (pack.loaded || pack.dumped) std::cout << "textures: " << pack.loaded.load() << " replaced, " << pack.dumped << " dumped\n";
     if (!rt->stop.empty()) {
         const Thread* th = rt->Current();
         std::cout << "stopped" << (th ? " in " + th->name : std::string()) << ": " << rt->stop << "\n";
@@ -609,7 +588,27 @@ static int Run(int argc, char** argv) {
     return quit_all && std::getenv("PRM_LAUNCHER") ? personarm::ui::kExitQuitAll : 0;  // Quit: the launcher stays closed
 }
 
+// The game's calls nest on the main thread's stack, up to RECOMP_DEPTH_LIMIT (src/ctr/recomp.h) frames of up to 4 KiB:
+// 8 MiB at worst, past Linux's usual 8 MiB limit (Windows and macOS link 64 MiB, tools/CMakeLists.txt). Linux grows
+// the main thread's stack up to the soft limit as it stands when it grows, so raising it here is enough.
+static void GrowStack() {
+#ifdef __linux__
+    constexpr rlim_t kStack = 64ull << 20;
+    rlimit r{};
+    if (getrlimit(RLIMIT_STACK, &r) || r.rlim_cur == RLIM_INFINITY || r.rlim_cur >= kStack) return;
+    r.rlim_cur = r.rlim_max == RLIM_INFINITY ? kStack : std::min(kStack, r.rlim_max);
+    if (setrlimit(RLIMIT_STACK, &r) || r.rlim_cur < kStack)
+        std::fprintf(stderr, "the stack limit stays under 64 MiB (ulimit -Hs): a deep call chain may crash\n");
+#endif
+}
+
 int main(int argc, char** argv) {
+#if defined(_MSC_VER) && defined(_DEBUG)
+    // a debug build (tools/ctr_exit_test.sh): the CRT's heap checks and a crash report on stderr, never in a dialog
+    for (int type : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) _CrtSetReportMode(type, _CRTDBG_MODE_FILE), _CrtSetReportFile(type, _CRTDBG_FILE_STDERR);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
     if (std::getenv("PRM_CTR_NO_CC")) return NoCompiler(argc, argv);  // run by the recompiler as its C compiler (prepare.h)
     if (argc < 3) {
         std::cerr << "usage: personarm_ctr info <image> [--json]\n"
@@ -619,7 +618,7 @@ int main(int argc, char** argv) {
                      "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]\n"
                      "                         [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]\n"
                      "                         [--textures <dir>] [--fast-until N] [--mute] [--dump-audio <wav>] [--fixed-clock] [--skip-pictures]\n"
-                     "                         [--renderer gpu|software] [--resolution N]\n";
+                     "                         [--renderer gpu|software] [--resolution N] [--save-state N <file>]... [--load-state <file>]\n";
         return 2;
     }
     const std::string cmd = argv[1];
@@ -636,7 +635,7 @@ int main(int argc, char** argv) {
         if (o.out.empty()) { std::cerr << "prepare needs --out <dir>\n"; return 2; }
         return Prepare(o);
     }
-    if (cmd == "run") return Run(argc, argv);
+    if (cmd == "run") { GrowStack(); return Run(argc, argv); }
     bool json = false, code = false, romfs = false;
     std::vector<std::string> args;
     for (int i = 3; i < argc; ++i) {

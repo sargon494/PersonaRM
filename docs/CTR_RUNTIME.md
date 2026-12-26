@@ -482,6 +482,157 @@ skips drawing until frame N, so a late scene is reached in a few minutes.
 Not reached yet: the castle (B on the talk menu opens the kingdom map; Mikado Castle is its last entry), the first
 battle and the game's save menu. The input script is the next thing to grow.
 
+## Save states and Reset
+
+`src/ctr/state.{h,cpp}`, tested by `unit_test_ctr_state` (and the DSP's part in `unit_test_ctr_audio`). A state is
+the whole emulated machine at the end of a frame:
+
+- **Memory**: FCRAM, VRAM, DSP RAM and AXI WRAM (the config and shared pages), stored as their pages that are not all
+  zeros; the pages handed out per region; both page tables, as (virtual page, physical page, writable).
+- **Kernel**: every thread (its CPU context, VFP registers, priority, TLS, what it waits on and until when), every
+  object (events, mutexes, semaphores, address arbiters and their waiters, shared memory blocks, sessions and ports,
+  the thread and process objects), the handle table, the scheduler's clocks (cycles, the next frame, audio frame and
+  preemption), free TLS slots, pulsed events and the heap's top. There are no timers in the kernel yet.
+- **Services**: fs:USER's open files (path, where in the image or the host file) and directories with their cursor,
+  archives (a writable archive's folder and a file's host path are kept relative to the run's save folder, so a state
+  follows it), the card's and SD card's busy times; APT, srv:; gsp::Gpu's shared block, interrupt event, the screens'
+  registers and a queue held for a refresh; hid:USER's shared memory, events and ring positions; y2r:u's settings;
+  dsp::DSP's pipes, semaphore, interrupts, and the DSP's 24 voices (queues, the buffer playing, its position, filters,
+  ramps) and mixer.
+- **GPU**: the register file, the vertex shader unit (program, swizzles, uniforms), the lighting and fog tables, a
+  draw in progress (immediate vertices, the strip and list being assembled, a pending jump), and frame skipping's
+  skipped buffers. The pictures themselves are in memory: before saving, what the host GPU renderer holds newer than
+  memory is read back (`Pica::SyncMemory`); after loading, all its surfaces are marked stale and the decoded textures
+  forgotten, so both rebuild from memory.
+
+Not saved: the recompiled library (the code it runs is the game's), the host's pointers (set again on loading), the
+counters of host time, and the save data itself (it lives in host files, which a state names but does not hold:
+loading a state does not undo a save the game wrote since). The file is a 48-byte header (`PRMCTRST`, the format
+version `kStateVersion`, a word over the sizes of the structs kept as their bytes, the title id, a 64-bit FNV-1a of the
+game's decompressed code, the body's size and CRC-32) and the body; a state of another game, another version of it,
+another format or a damaged one is refused with a message and the run untouched. A field added to a component goes
+into its function in `state.cpp` and bumps `kStateVersion`. One function per component walks the fields both ways
+(`StateIo` writing or reading), so saving and loading cannot disagree; a state loaded and saved again is the same
+bytes, which the unit test checks for each component and for a whole runtime, also five frames after loading.
+
+**Reset** loads a state taken in memory right after `Load`, before the first frame (the pause menu takes it when it
+is made, a few MB as most memory is still zeros): a fresh kernel, the exe reloaded, frame 0; the console's clock is
+the one it booted with.
+
+**Where.** `personarm_ctr run --save-state N <file>` saves at the end of frame N (repeatable), `--load-state <file>`
+starts the run from a state, at its frame (frame dumps and the input script go by the frame counter, which the state
+carries). In the window, F5 saves to the current slot, F8 loads it, F6 / F7 pick slot 1-4, and the pause menu has
+Reset and the slot row ("Saved N min ago" / "Empty"); files `<save dir>/states/slotN.state` (`--save-dir`, else
+`<data>/user`), written whole or not at all (a `.tmp` renamed).
+
+**Checked** headless (USA, `--fixed-clock --mute`, the owner's save and `scripts/b1.txt` of the first battle; both
+renderers, the GPU one at 3x): states saved at frame 600 (the boot notice), 2500 (the tutorial battle), 4000 (its
+result screen), 4600 (walking the dungeon between the battles) and 5500 (the second battle, Bufu being cast),
+34-43 MB each. A run from each state, to 300 frames on,
+dumped the same frames as a run that never saved (10 dumps per point, byte for byte) and the same sound (every
+sample), and the runs that saved dumped the same frames and sound as the ones that never did. A state the software
+renderer saved, loaded with the GPU renderer, goes on as the GPU run that never saved. Reset from the pause menu (a
+hidden window, `PRM_MENU_AT`/`PRM_MENU_NAV`) at frame 200, then 450 frames: the same 22,559 svcs and 3,065 requests as
+a fresh run of 450 frames; Save state and Load state there wrote and read `states/slot1.state`. With
+`--skip-pictures` the frames after a load differ (the sound does not): its every-other counter is the frontend's and
+starts again, so other pictures are skipped.
+## The host stack, movies on the GPU renderer, leaving a run
+
+**The host stack.** Guest calls are C calls (the ABI above), so the game's call chains nest on the main thread's
+stack, up to `RECOMP_DEPTH_LIMIT` (2,048) frames. Past it `CALL` unwinds every frame (`EXIT_UNWIND`) and the run
+loop goes on from r15 on a fresh stack: the limit already fails gracefully, as long as the stack holds 2,048 frames.
+TinyCC's frames in SMT IV's library are 416 bytes at the median and up to 4,080 (every prologue's `sub rsp`), so
+8 MiB at worst. Measured in the first battle (the owner's save, Load Game, `scripts/b1.txt`, 7,000 frames, GPU
+renderer): calls 814 deep at most (sampled where the code calls the host), 1.3 MiB of stack: Windows' default 1 MiB
+overflowed there, Linux's and macOS's 8 MiB hold today's depth but not the worst case. So the emulation stays on the
+main thread (SDL's video and events need it, and the GPU renderer records from inside a frame) with 64 MiB there on
+every OS: linked on Windows (`/STACK`) and macOS (`-stack_size`), and on Linux the soft stack limit raised at the
+start of `run` (`main.cpp`, `GrowStack`; Linux grows the main thread's stack up to the limit as it stands when it
+grows). In WSL Linux (Ubuntu, gcc 15, the library prepared there with the same hints) the battle runs the same: 814
+deep, 1.3 MiB; with the soft limit at 1 MiB it passes (raised at the start), with the hard limit at 1 MiB it crashes
+as Windows did, and `run` says on stderr that the limit could not be raised.
+
+**Movies on the GPU renderer.** Each movie seen so far, headless from a New Game with `--fixed-clock`, frames dumped
+along the way and the sound written with `--dump-audio`, software against GPU 1x and 4x (the owner's PC, in use for
+a game meanwhile, so the times are a few ms either way):
+
+| movie | frames | software ms/frame | GPU 1x | GPU 4x | pictures against software | readbacks (before -> after) |
+|---|---|---|---|---|---|---|
+| title logos | 1,000-1,600 | 190 | 8.0 | 12.1 | same up to rounding (PSNR 42 / 39 dB at 1x / 4x, the 3D title) | 113 -> 10 |
+| after the name | 7,000-9,800 | 97 | 21 | 18 | the movie identical (PSNR 99 dB, 7,200-9,000) | 1,036 -> 18 |
+| the opening, credits over the castle | 19,500-25,000 | 22 | 27 | 23 | identical to 24,500 | 12 |
+
+The sound is the same bytes on all three (the renderer does not touch it): no gaps beyond the movies' own pauses, no
+jumps out of proportion with the music around them; the opening's music reaches full scale and clips 176 samples in
+92 seconds, the same in software. What is left of a movie's time is the game's own decoder: about 22 ms of game code
+per picture in the opening against 3 ms of GPU, the same on either renderer.
+
+The readbacks were SMT IV clearing a 160-row band of its 480x400 buffer (black, for the bottom screen) under each
+movie picture, then sending that band on: a fill of part of a GPU buffer read the whole buffer back first, a stall
+each picture. A band of whole rows is now filled on the GPU too (a blit through the scissor), and memory's copy of it
+counts as current, so sending it on reads nothing back (`PicaGpu::Fill`, `Surface::synced_from/to`;
+`unit_test_ctr_gpu_renderer` checks it against the software's bytes).
+
+**Leaving a run.** The sound's teardown (`audio_out.h`) quits SDL's audio alone, not SDL as a whole, so the window
+and the GPU renderer free their own things in any order: a run that stops early with its window open no longer has
+it closed under it. `unit_test_ctr_teardown` closes the two in both orders on SDL's dummy drivers (no game data;
+built with `PRM_WITH_SDL3=ON`, which CI's test jobs do not use yet, like the other SDL tests). `tools/ctr_exit_test.sh` drives the in-game menu (`PRM_MENU_AT` / `PRM_MENU_NAV`, docs/SETTINGS.md) with the
+game: Back to the launcher (exit 0), Quit with `PRM_LAUNCHER=1` (3), Quit without it (0) and the end of `--frames`
+(0), hidden window, GPU renderer, sound on through SDL's dummy driver. All four pass on a Debug build (the debug CRT,
+whose reports a debug `personarm_ctr` sends to stderr instead of a dialog); with the double free of PR 186 put back,
+all four crash.
+## The story tour and known issues on the way
+
+`tools/smt4_tour/smt4_tour.py` plays the steps of `tools/smt4_tour/steps.json` headless and muted with
+`--fixed-clock`, each from an empty save, from the owner's save before the tutorial battle, or from the save an
+earlier step made with the game's own save menu, and checks each step's goals with colour probes at known frames
+(`--record` stores what a run shows; check its frames by eye first). It reports per step: reached, fps,
+instructions interpreted, GPU commands not implemented, a `stopped:` line (an unimplemented call or a fault),
+crashes and hangs. The scripts are button timelines (`tools/smt4_tour/scripts/`); saves and frames stay in
+`--out`. The game image is needed, so the tour is not in CI.
+
+    python tools/smt4_tour/smt4_tour.py --exe <build>/personarm_ctr.exe --image "<SMT IV (USA)>.3ds" \
+        --native <smt4.dll> --save <the owner's save dir> --out <folder outside the repo> [--renderer software] [--quick]
+
+`--quick` draws only the frames just before each probe (the developer hook `PRM_CTR_DRAW`): about 4x faster, but
+fps is not the real speed and a screen that keeps an old picture (the field menu's top screen shows the field
+behind its tiles) shows black there.
+
+| step | from | what it does | goal frames | GPU 3x fps | software fps |
+|---|---|---|---|---|---|
+| newgame | empty save | New Game to the capital (docs above) | 30,000 | 97 | 30 |
+| battle1 | owner's save | Load Game; the tutorial battle won (~4,000); the field menu: Skill, Item, Stock, Equip, Status, Quest, Burroughs; Save over slot 1 (~6,300) | 6,450 | 61 | 29 |
+| battle2 | battle1's save | Load Game; a battle at ~2,250; Talk to the Centaur, which joins (~4,350); battle won (~5,400); Healing Water from the Item menu, Stock, Save (~8,600) | 8,700 | 102 | 25 |
+| reload | battle2's save | Load Game: the field with the Centaur in the party (~1,500) | 1,600 | 132 | 43 |
+
+Every step reaches its goals on both renderers. No unimplemented service call and no `stopped:` line on the way.
+The battles and menus run all in generated code (0 instructions interpreted); the movie of New Game interprets
+9.9 million. Not reached by script yet: the rest of the Naraku training (walking a 3D maze by timeline is the
+next thing), a shop, the overworld and the first boss. The map tour (docs/SMT4_MAP_TOUR.md) loads every field
+area, overworld included, without playing there.
+
+Known issues on the way (repro: step or tour command, frame):
+
+- **Stack overflow in the first battle on `main`** (exit 0xC00000FD): `battle1`, frame ~2,400-2,700, any build of
+  `main` at 80f381d. The game's recompiled calls nest deeper than Windows' 1 MiB default stack. Fixed on
+  `fix/ctr-battle-freeze` (64 MiB host stack, `tools/CMakeLists.txt`), not merged yet; the tour's builds link with
+  `-DCMAKE_EXE_LINKER_FLAGS=/STACK:67108864` until then.
+- **The texture cache frees textures still bound** (host access violation, both renderers): after about 10-20 map
+  changes in one run. `smt4_map_tour.py --areas 5:1-6,5:8-11,6:1 --pass sw` crashes at the 11th warp (`m006_01`,
+  frame ~4,330), every time. An AddressSanitizer build shows a heap use after free: `Pica::Bind`
+  (`src/ctr/gpu/pica.cpp`) clears the whole cache when it holds 256 entries, and a draw binds its texture units one
+  after the other (`Rasterize`, and `pica_gpu.cpp`'s draw): when unit 1 or 2 clears it, unit 0's texels are freed
+  and then sampled (`Pica::Sample`, pica.cpp:480) or uploaded. A player who walks through many doors in one session
+  meets it too. Fix: evict before a draw binds its units (at most 3 new entries a draw), not inside `Bind`.
+- **Fault after warping to `m004_06` and `m018_06`** (`stopped in main: read of unmapped or read-only 0x00000000
+  (lr 0x001063A0)`), both renderers, every time: the map tour's warp, 230 frames after it. Probably the warp's doing
+  (the area's script expects story state a door sets up), not the runtime's; to look at when the story gets there.
+- **`m036_03` is one flat white picture** after a warp, and warps after it are not taken; maps 42 and 43 (the
+  overworld's `map/L002`, `L003`) show the same picture as 41: the warp may need another field for them.
+- **Not drawn yet** in every 3D area: cube and shadow textures and projected textures (docs/CTR_GPU.md); the
+  software renderer counts ~40,000-700,000 commands not implemented per 20 areas, the GPU renderer's count is lower
+  because it draws more of them.
+
 ## Runtime layout (`src/ctr/`)
 
 Reuses the PS1 host layer: `src/host` (SDL window, settings, the main loop), `src/rendering` (the SDL_gpu device,

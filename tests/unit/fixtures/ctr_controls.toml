@@ -2,6 +2,8 @@ show_fps = true
 layout = "stacked"
 top_shape = "console"
 resolution = 3
+texture_packs = true
+dump_textures = false
 
 [keys]
 a = "Space"

@@ -33,6 +33,8 @@ struct CtrSettings {
     std::string renderer = "gpu";        // native_renderer: gpu (the host GPU, software when there is none) or software
     float volume = 1.0f;                 // 0 to 1
     bool mute = false;
+    bool texture_packs = true;           // draw the title's HD texture pack (both engines read this key)
+    bool dump_textures = false;          // Native: write each texture drawn to <data>/dump/textures (making a pack)
     std::map<std::string, std::string> keys, pad;  // input name -> key code / button; the defaults unless the file says
     CtrSettings();
 };

@@ -292,3 +292,10 @@ in this file. Native's renderer keys, also on `personarm_ctr run`'s command line
 |-----|--------|---------|-------|
 | `native_renderer` | `gpu`, `software` | `gpu` | same as `--renderer`. `gpu` draws the 3DS GPU's work on the host GPU (SDL_gpu; D3D12 on Windows, Vulkan elsewhere); where no device can be made the software renderer runs, with a line on stderr. Classic's own `renderer` key is not read. See [CTR_GPU.md](CTR_GPU.md) |
 | `resolution` | 1..8 | 3 | same as `--resolution`; the launcher's Internal resolution. Times the console's resolution the GPU renderer draws at; the software renderer draws at 1x. Frame dumps are at the console's resolution either way |
+
+Save states and Reset on Native (docs/CTR_RUNTIME.md, "Save states and Reset"): F5 saves the whole machine to the
+current slot, F8 loads it, F6 / F7 pick slot 1-4 (fixed keys, not in the `[keys]` table), and the pause menu has
+Reset and the same slots. Files go to `<save dir>/states/slotN.state`, the save dir being `--save-dir`, else
+`<data>/user` (where the launcher keeps the game's saves). A state of another game or another version of it, or one
+made by another version of PersonaRM, is refused with a message. Headless: `--save-state N <file>`, `--load-state
+<file>`.

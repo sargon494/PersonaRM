@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "host/host_logic.h"  // AgoText
+
 namespace personarm::ctr {
 
 namespace {
@@ -39,7 +41,16 @@ std::string KeyLabel(const std::string& code) {  // "KeyW" -> "W", "ArrowUp" -> 
 void Paused(ui::Menu& m, CtrMenu& p) {
     m.Header("Paused", p.title, p.how);
     if (m.Button("Resume")) p.action = "resume";
+    if (p.states && m.Button("Reset")) p.action = "reset";
     if (m.Button("Fullscreen", p.fullscreen ? "ON" : "OFF")) p.action = "fullscreen";
+    if (p.states) {
+        m.Section("Save states");
+        const int64_t age = p.slot_age ? p.slot_age(p.slot) : -1;
+        m.Choice("Slot", &p.slot, {"SLOT 1", "SLOT 2", "SLOT 3", "SLOT 4"}, age < 0 ? "Empty" : "Saved " + host::AgoText(age));
+        if (m.Button("Save state")) p.action = "save_state";
+        if (m.Button("Load state")) p.action = "load_state";
+        m.Section("Game");
+    }
     if (m.Button("Settings")) m.Push("settings");
     if (p.from_launcher && m.Button("Back to the launcher")) p.action = "launcher";
     if (m.Button("Quit")) p.action = "quit";

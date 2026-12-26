@@ -113,6 +113,8 @@ CtrSettings ParseSettings(const std::string& toml) {
         else if (key == "native_renderer" && (v == "gpu" || v == "software")) s.renderer = v;  // not "renderer": Classic's own
         else if (key == "volume" && number) s.volume = std::clamp(float(n), 0.0f, 1.0f);
         else if (key == "mute") s.mute = v == "true";
+        else if (key == "texture_packs") s.texture_packs = v != "false";
+        else if (key == "dump_textures") s.dump_textures = v == "true";
     }
     return s;
 }

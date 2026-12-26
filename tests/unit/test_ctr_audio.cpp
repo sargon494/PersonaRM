@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "ctr/audio/dsp_hle.h"
+#include "ctr/state.h"
 
 using namespace personarm::ctr::audio;
 
@@ -131,6 +132,21 @@ static void TestMixing() {
     CHECK(f[0][0] == 1000 && f[159][0] == 1000);
     for (int i = 0; i < 10; ++i) f = dsp.Tick(ram.data(), memory);
     CHECK(dsp.voice(5).enabled && f[80][1] == 1000);
+    {  // a save state (src/ctr/state.h) in the middle of the looping buffer: the copy plays on the same
+        std::vector<uint8_t> state, again;
+        personarm::ctr::StateIo w(&state);
+        dsp.Serialize(w);
+        Dsp copy;
+        personarm::ctr::StateIo r(state.data(), state.size());
+        copy.Serialize(r);
+        CHECK(r.Ok() && r.Left() == 0 && copy.voice(5).position == dsp.voice(5).position && copy.voice(5).queue.size() == dsp.voice(5).queue.size());
+        personarm::ctr::StateIo w2(&again);
+        copy.Serialize(w2);
+        CHECK(again == state);
+        std::vector<uint8_t> ram2 = ram;
+        for (int i = 0; i < 3; ++i) CHECK(dsp.Tick(ram.data(), memory) == copy.Tick(ram2.data(), memory));
+        CHECK(ram == ram2);
+    }
 
     // the master volume and a mono output: (l + r) / 2 of each mix channel pair
     W32(ram, mixer, 1u << 16 | 1u << 26);

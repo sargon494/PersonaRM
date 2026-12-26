@@ -58,6 +58,7 @@ struct Surface {
     Kind kind = kColor;
     bool gpu_newer = false;     // drawn since memory last got its bytes
     bool stale = false;         // memory or another shape of these bytes holds newer ones: copied again before the next use
+    uint32_t synced_from = 0, synced_to = 0;  // while gpu_newer, bytes (from addr) memory holds as the GPU does: a band Fill did
     uint64_t used = 0;
     uint64_t version = 0;       // counts writes, for `sampled`
     SDL_GPUTexture* tex = nullptr;
@@ -100,12 +101,14 @@ public:
 
     struct Counters { uint64_t flushes = 0, readbacks = 0, uploads = 0, textures = 0, pipelines = 0, draws = 0; };
     Counters counters;
+    /// Bytes of decoded textures kept on the GPU before the least recently drawn go (HD packs are the big ones).
+    uint64_t texture_budget = 1ull << 30;
 
 private:
     struct GpuVertex { float pos[4], color[4], uv01[4], uv2[4], quat[4], view[4]; };  // uv2: set 2, set 0's w, 1/w; view.w: z/w
     struct BlitParams { float ax[4], ay[4], org[4]; uint32_t n[4]; };  // source texel = ax * x + ay * y + org, n.x by n.y averaged
     struct Op {
-        enum Kind : uint8_t { kDraw, kUpload, kDownload, kBlit, kClear } kind = kDraw;
+        enum Kind : uint8_t { kDraw, kUpload, kDownload, kBlit, kClear, kMips } kind = kDraw;  // kMips: dst's levels from level 0
         SDL_GPUTexture* dst = nullptr;    // draw, blit, clear: the color target (null: depth only); upload: the texture
         SDL_GPUTexture* depth = nullptr;  // draw: its depth buffer; blit, clear: the depth target
         SDL_GPUTexture* src = nullptr;    // blit, download: the source
@@ -118,7 +121,7 @@ private:
         float color[4] = {};              // draw: blend constant; clear: color, or depth in [0]
         BlitParams blit{};
     };
-    struct Cached { SDL_GPUTexture* tex = nullptr; uint64_t used = 0; uint32_t w = 0, h = 0; };
+    struct Cached { SDL_GPUTexture* tex = nullptr; uint64_t used = 0; uint32_t w = 0, h = 0; uint64_t bytes = 0; };
 
     Surface* GetSurface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, Surface::Kind kind, bool fresh);
     void Overwrite(Surface* s);
@@ -148,6 +151,7 @@ private:
     SDL_GPUTexture* dummy_ = nullptr;
     std::vector<std::unique_ptr<Surface>> surfaces_;
     std::unordered_map<uint64_t, Cached> textures_;  // by BoundTexture::id
+    uint64_t texture_bytes_ = 0;  // of textures_
     std::unordered_map<uint64_t, Cached> temps_;     // by size and kind
     struct Lut { uint64_t version = 0; Cached c; };
     std::vector<Lut> luts_;

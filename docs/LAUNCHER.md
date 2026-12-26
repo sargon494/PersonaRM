@@ -49,7 +49,7 @@ The game page starts with a **First time** checklist until the image is set and 
 (`ctr_prepared`: `native/smt4.dll` exists): pick the image, PLAY prepares (once, about 15 s, nothing to install), play.
 Then the image field and the sections **Engine**, **Display** (**Window scale**, `--scale`; Default = the runtime's own
 setting; fullscreen is F11 in the game, there is no flag or setting for it; Screens; Internal resolution),
-**Enhancements**, **Sound** (**Mute**, the same switch as Settings > Mute, adds `--mute`), **Controls**, **Files** (the
+**Enhancements**, **HD textures**, **Sound** (**Mute**, the same switch as Settings > Mute, adds `--mute`), **Controls**, **Files** (the
 saves folder with **Open folder**, the cover), Problems and Playtime.
 
 **Controls** (`ctr.keys` / `ctr.pad` in `launcher.json`, both engines): each 3DS input (A, B, X, Y, L, R, Start,
@@ -73,6 +73,8 @@ else in the file, such as volume or what the player changed in its menu, is kept
 | **Screens**: Auto, Top over bottom, Side by side, Big top small bottom, Top screen only | `layout` | Auto: `top_only` with widescreen, else `stacked` (the runtime's default) |
 | **Internal resolution** 1x-8x | `resolution` | 3x (the runtime's default) |
 | **Widescreen** (below) | `top_shape` | `console` (5:3); `wide16x9` / `wide21x9` with widescreen |
+| **HD textures** (below) | `texture_packs` | `true` (Classic's own default) |
+| **Dump textures** (below) | `dump_textures` | `false`; read by Native only |
 
 The runtime has no fullscreen-at-start, vsync or frame-limit setting, so the launcher offers none. F9 / F10 in the
 game still change the screens until the next PLAY.
@@ -84,6 +86,15 @@ the program by every preparation (`games/smt4/overrides`, and `kCodePatches` in 
 that are not function entries) and does nothing until its control byte is written; the launcher turns them on as
 cheats in `<data>/ctr/<title>/data/cheats/<title>.txt` (`smt4_cheats`, `cheats_merge`): its own named entries are
 replaced at each PLAY, the player's other cheats are kept. So toggling one never re-prepares the game; the overrides and patches are part of the preparation's key.
+
+**HD textures** (`ctr.hd_textures` / `ctr.dump_textures` in `launcher.json`): **Use the texture pack** on/off, the
+pack found in `<data>/ctr/<title>/data/mods/<title>/textures/` (its name from `pack.json`'s `name`, else its
+`description`; how many PNGs, normal maps not counted, and their size; walked at most every 2 s, `pack_info`), **Open
+textures folder** (made if missing) and one line on how to add a pack. That folder is the one Classic reads (its mods
+folder, as Luma3DS and the emulators lay mods out) and Native reads it first too (docs/CTR_GPU.md, "Texture packs"),
+so one pack serves both engines; Classic draws it only with its hardware renderer. **Dump textures** (tagged
+DEVELOPERS, off by default) makes Native write each texture it draws to `data/dump/textures/<title>/`, to repaint for a
+pack. The UI names no emulator: packs are "made for SMT IV (USA)".
 
 **Report a problem** (under PROBLEMS) writes `logs/problem-report-<game>-<time>.zip` and shows it in the file
 manager: `about.txt` (launcher version, OS, the options above), the runtime's log and the previous one, the game's
