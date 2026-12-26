@@ -32,7 +32,9 @@ release archive.
   mixer, the dsp::DSP service), `src/ctr/runtime/y2r.cpp` its y2r:u service;
   its GPU (`src/ctr/gpu`, `src/ctr/runtime/gsp.cpp`) follows Zakuro's GSP service and software rasterizer (display
   transfer, buffer orientation, clipping, texture combiners), and `src/ctr/gpu/lighting.cpp` and the fog its
-  fragment lighting and fog.
+  fragment lighting and fog. The in-game menu both game hosts share (`src/ui/ingame_menu.h`) follows the layout of
+  Zakuro's in-game menus (a Paused page, then Settings in sections, controls bound by choosing and pressing); ideas
+  only, no code.
 - **smt4-recomp** (github.com/Invictus-potens/smt4-recomp), Copyright (c) 2026 felip: `games/smt4` (the program's
   crate and its `Cargo.lock`), the enhancements in `games/smt4/overrides` (widescreen, EXP and Macca multipliers,
   easy recruit), their code patches (`kCodePatches` in `src/ctr/prepare.cpp`) and their cheat codes (`smt4_cheats`

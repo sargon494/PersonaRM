@@ -12,7 +12,7 @@ personarm_ctr run <image> --native <library> --mute [--frames N] [--trace <file>
                   [--input-script <file>] [--save-dir <dir> | --data <dir>] [--window [--scale N]]
 ```
 
-- **Window**: `--window` shows both screens until it is closed (the window's close button, or the pause menu's Quit); `--scale N` (1-8, default 2) sizes it at
+- **Window**: `--window` shows both screens until it is closed (the window's close button, or the pause menu's Quit or Back to the launcher); `--scale N` (1-8, default 2) sizes it at
   N times 400x480. The launcher's Native engine passes both (docs/LAUNCHER.md).
 
 - **Saves** go to `--save-dir`, else `<--data>/user`, else `./user`. The launcher passes Zakuro
@@ -48,13 +48,19 @@ personarm_ctr run <image> --native <library> --mute [--frames N] [--trace <file>
   | D-pad (`up` `down` `left` `right`) | arrow keys | DPadUp / DPadDown / DPadLeft / DPadRight |
   | Circle pad (`circle_up` ...) | W / S / A / D | left stick (dead zone 0.15) |
 
-- **Pause menu** (`pause_menu.cpp`, with `--window`): Esc, the gamepad's Guide, or Start and Select held together
-  open it over the screens; Esc / Guide / B go back. Resume, Controls (the bindings above, read only), Screens (the
-  next layout, as F9), Volume (left / right, 10 % steps, until the run ends) and Quit to launcher. While it is open
-  the game does not run, its sound is silenced and it gets no keyboard, gamepad or touch input; the key or button
-  that closes it is held back from the game until it is let go. It is drawn by the window's present code with SDL's
-  8x8 debug font, never into the game's picture or a frame dump. Other keys: F9 / F10 layouts, F11 or Alt+Enter
-  fullscreen.
+- **Pause menu** (`pause_menu.cpp`, `menu_pages.cpp`, with `--window`): Esc, the gamepad's Guide, or Start and Select
+  held together open the in-game menu both hosts share (docs/SETTINGS.md, "In-game menu", for the keys, mouse and
+  look). Paused: Resume, Fullscreen, Settings, Back to the launcher (when the launcher started the game) and Quit; no
+  Reset (the runtime cannot restart a title in place yet) and no save states. Settings: Screens (layout, window size,
+  and for SMT IV Widescreen, "Applies after restart"), Sound (volume, mute), Enhancements (SMT IV: EXP and Macca
+  multipliers, Easy recruit), Controls and Controller (the bindings above: choose one, press a key or button; Esc
+  cancels; the defaults). Layout, window size, sound, bindings and enhancements apply at once; an enhancement turned
+  off has its control byte cleared. Each change is saved to `settings.toml` (the player's other lines kept; F9 / F10
+  layouts still last only until the run ends) and to the cheat file, and the launcher reads both back after the run.
+  While it is open the game does not run, its sound is silenced and it gets no keyboard, gamepad or touch input; the
+  key or button that closes it is held back until let go. It is drawn over the screens at the window's own pixels,
+  never into the game's picture or a frame dump. Quit exits with 3 when the launcher started the game (the launcher
+  stays closed). Other keys: F9 / F10 layouts, F11 or Alt+Enter fullscreen.
 
 ## hid:USER
 

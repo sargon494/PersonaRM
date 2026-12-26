@@ -25,6 +25,7 @@
 #include "engine/file_mods.h"
 #include "engine/gameplay_patches.h"
 #include "host/host_logic.h"
+#include "host/ingame_pages.h"
 #include "host/settings.h"
 #include "loader/png_codec.h"
 #include "recomp/runtime/generated_modules.h"
@@ -35,6 +36,7 @@
 #include "rendering/gpu_renderer.h"
 #include "rendering/movie_enhancer.h"
 #include "rendering/vram_texture_hook.h"
+#include "ui/ingame_menu_sdl.h"
 #include "glyph_data.h"  // generated: the Kenney glyph PNGs (cmake/embed_glyphs.cmake)
 
 using namespace personarm;
@@ -103,7 +105,7 @@ static void Usage() {
                          "  input.gamepad_hotkeys): F1 encounters, F2 battle speed, F3 skip movies, F4 text speed (cycle, saved to the\n"
                          "  settings file), F5 save state, F8 load state, F6/F7 previous/next slot (0-9; files\n"
                          "  <save_dir>/<serial>.state<N>), Tab or gamepad right-stick click held = fast-forward\n"
-                         "  (up to video.fast_forward_max x, audio muted), Alt+Enter fullscreen, Esc quit.\n"
+                         "  (up to video.fast_forward_max x, audio muted), Alt+Enter fullscreen, Esc the in-game menu (Quit is there).\n"
                          "  Gamepad: Guide + R1 save, + L1 load, + D-pad left/right slot, + R2 fast-forward, + Triangle/Square/\n"
                          "  Circle/Cross the four tricks\n");
 }
@@ -123,6 +125,8 @@ int main(int argc, char** argv) {
     const host::Settings file = settings_path.empty() ? host::DefaultSettings() : host::LoadSettings(settings_path, &warnings);
     for (const std::string& w : warnings) std::fprintf(stderr, "[settings] %s\n", w.c_str());
     const host::Settings cfg = host::ApplyCli(file, opt, "");  // everything but the per-game part
+    host::P2Menu pm;  // the in-game menu's view of the settings: what it changes live is read from pm.edit
+    pm.edit = pm.started = cfg;
     const int interp_hz = host::InterpHz(cfg.video);
     int scale = cfg.video.resolution_scale;
     bool use_gpu = cfg.video.renderer == "gpu";
@@ -220,7 +224,7 @@ int main(int argc, char** argv) {
     const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 44100};
     SDL_AudioStream* audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
     auto set_gain = [&](bool silent) {
-        if (audio) SDL_SetAudioStreamGain(audio, silent || cfg.audio.mute ? 0.0f : cfg.audio.master_volume / 100.0f);
+        if (audio) SDL_SetAudioStreamGain(audio, silent || pm.edit.audio.mute ? 0.0f : pm.edit.audio.master_volume / 100.0f);
     };
     set_gain(false);
     if (audio) SDL_ResumeAudioStreamDevice(audio);
@@ -238,6 +242,9 @@ int main(int argc, char** argv) {
     // Per-game options (file section "game"/<serial>, then the command line), known once the disc is.
     const host::Settings eff = host::ApplyCli(file, opt, engine.DiscSerial());
     host::GameSettings game = host::GameFor(eff, engine.DiscSerial());
+    pm.edit = pm.started = eff;
+    pm.serial = engine.DiscSerial();
+    if (!pm.serial.empty()) pm.edit.games[pm.serial] = pm.started.games[pm.serial] = game;
     if (opt.save_settings && !settings_path.empty()) {
         std::string err;
         if (host::SaveSettings(settings_path, eff, &err)) std::printf("[settings] saved %s\n", settings_path.c_str());
@@ -247,6 +254,7 @@ int main(int argc, char** argv) {
     if (game.fast_loading.value_or(false)) std::printf("[settings] fast loading on\n");
     // Native code (on by default): the modules prepared for this disc by personarm_native (or linked
     // into a developer build). Missing or stale: the interpreter runs everything, never an error.
+    bool native_on = false;  // shown in the in-game menu
     if (game.recomp.value_or(true)) {
         std::string note;
         const auto mods = recomp::NativeModulesFor(disc, recomp::GeneratedModules(), note);
@@ -255,6 +263,7 @@ int main(int argc, char** argv) {
         } else {
             std::printf("[native] %zu recompiled modules (%s)\n", mods.size(), note.c_str());
             engine.SetRecompModules(mods, opt.recomp_quantum);
+            native_on = true;
         }
     } else {
         std::printf("[native] off (setting), running interpreted\n");
@@ -337,21 +346,25 @@ int main(int argc, char** argv) {
     for (int slot = 0; slot < 2; ++slot)
         if (!card_path[slot].empty()) engine.SetMemoryCard(slot, &cards[slot]);
 
-    // Resolve the name tables to SDL codes once.
+    // Resolve the name tables to SDL codes: at start, and again when the in-game menu changes them.
     struct KeyBit { SDL_Scancode code; uint16_t bit; };
     std::vector<KeyBit> keys;
-    for (const auto& m : host::FlattenBindings(cfg.keyboard)) {
-        if (SDL_Scancode sc = SDL_GetScancodeFromName(m.name.c_str()); sc != SDL_SCANCODE_UNKNOWN) keys.push_back({sc, m.bit});
-        else std::fprintf(stderr, "[settings] input.keyboard: unknown key \"%s\"\n", m.name.c_str());
-    }
     struct PadBit { SDL_GamepadButton button; SDL_GamepadAxis axis; uint16_t bit; };
     std::vector<PadBit> pad_bits;
-    for (const auto& m : host::FlattenBindings(cfg.gamepad)) {
-        const PadBit p{SDL_GetGamepadButtonFromString(m.name.c_str()), SDL_GetGamepadAxisFromString(m.name.c_str()), m.bit};
-        if (p.button == SDL_GAMEPAD_BUTTON_INVALID && p.axis == SDL_GAMEPAD_AXIS_INVALID)
-            std::fprintf(stderr, "[settings] input.gamepad: unknown button \"%s\"\n", m.name.c_str());
-        else pad_bits.push_back(p);
-    }
+    auto bind_inputs = [&](const host::Settings& s) {
+        keys.clear(), pad_bits.clear();
+        for (const auto& m : host::FlattenBindings(s.keyboard)) {
+            if (SDL_Scancode sc = SDL_GetScancodeFromName(m.name.c_str()); sc != SDL_SCANCODE_UNKNOWN) keys.push_back({sc, m.bit});
+            else std::fprintf(stderr, "[settings] input.keyboard: unknown key \"%s\"\n", m.name.c_str());
+        }
+        for (const auto& m : host::FlattenBindings(s.gamepad)) {
+            const PadBit p{SDL_GetGamepadButtonFromString(m.name.c_str()), SDL_GetGamepadAxisFromString(m.name.c_str()), m.bit};
+            if (p.button == SDL_GAMEPAD_BUTTON_INVALID && p.axis == SDL_GAMEPAD_AXIS_INVALID)
+                std::fprintf(stderr, "[settings] input.gamepad: unknown button \"%s\"\n", m.name.c_str());
+            else pad_bits.push_back(p);
+        }
+    };
+    bind_inputs(cfg);
     std::vector<SDL_Gamepad*> gamepads;
 
     // --record-input: the effective pad mask of every emulated frame (paused frames never get here).
@@ -542,7 +555,7 @@ int main(int argc, char** argv) {
     }
     const int pad_ff_alone = host::PadButtonId(cfg.pad_hotkeys.at("fast_forward_alone"));
     uint32_t text_default = 0;  // the game's own text delay, seen while text_speed was normal
-    auto toggle_option = [&](host::Hotkey h) {
+    auto toggle_option = [&](host::Hotkey h, const host::GameSettings* to = nullptr) {  // to: the in-game menu's value
         const std::string image = engine.StateDiscId();  // "<serial>#<boot EXE hash>": patches are per image
         if (engine.DiscSerial().empty()) { notify("hotkeys: disc not recognised"); return; }
         const uint32_t text_addr = TextSpeedGlobal(image);
@@ -550,7 +563,13 @@ int main(int argc, char** argv) {
             if (const uint32_t v = engine.Read(text_addr, 4)) text_default = v;
         }
         for (const GamePatch& r : BuildRevertPatches(option_patches)) engine.ApplyPatchNow(r);  // undo rewritten code
-        const std::string value = host::CycleGameOption(game, h);
+        std::string value;
+        if (!to) value = host::CycleGameOption(game, h);
+        else if (h == host::Hotkey::EncounterRate) game.encounter_rate = to->encounter_rate, value = game.encounter_rate.empty() ? "normal" : game.encounter_rate;
+        else if (h == host::Hotkey::TextSpeed) game.text_speed = to->text_speed, value = game.text_speed.empty() ? "normal" : game.text_speed;
+        else if (h == host::Hotkey::SkipFmv) game.skip_fmv = to->skip_fmv, value = game.skip_fmv.value_or(false) ? "on" : "off";
+        else game.battle_speed = to->battle_speed, value = std::to_string(std::max(1, game.battle_speed));
+        if (!pm.serial.empty()) pm.edit.games[pm.serial] = game;  // a hotkey's change shows in the menu too
         ParseTextSpeed(game.text_speed.empty() ? "normal" : game.text_speed, gameplay.text_speed);
         ParseEncounterRate(game.encounter_rate.empty() ? "normal" : game.encounter_rate, gameplay.encounter_rate);
         gameplay.skip_fmv = game.skip_fmv.value_or(false);
@@ -594,6 +613,30 @@ int main(int argc, char** argv) {
     };
 
     // One place for every action, whatever pressed it (key chord or pad combo). fast_forward is polled, not dispatched.
+    // The in-game menu (src/ui/ingame_menu.h, docs/SETTINGS.md): Esc (input.hotkeys.quit) or the hotkey button tapped
+    // alone opens it over a copy of the last picture; the game stands still and silent while it is open.
+    ui::Menu menu;
+    ui::Input menu_in;
+    bool menu_wanted = false, quit_all = false, modifier_alone = false;
+    SDL_Texture* menu_snap = nullptr;
+    size_t menu_nav_at = 0;
+    bool menu_qa_done = false;
+    const int pad_modifier = host::PadButtonId(cfg.pad_modifier);
+    pm.title = engine.DiscSerial().empty() ? "PlayStation disc" : "Persona 2 (" + engine.DiscSerial() + ")";
+    pm.how = native_on ? "Running its recompiled code" : "Running interpreted";
+    pm.from_launcher = std::getenv("PRM_LAUNCHER") != nullptr;
+    pm.slot_age = [&](int slot) -> int64_t {
+        std::error_code ec;
+        const auto t = fs::last_write_time((fs::path(state_dir) / ((engine.DiscSerial().empty() ? std::string("unknown") : engine.DiscSerial()) +
+                                                                   ".state" + std::to_string(slot))), ec);
+        return ec ? -1 : std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now() - t).count();
+    };
+    pm.key_name = [](int sc) { return ui::KeyName(sc); };
+    pm.pad_name = [](int code) -> std::string {
+        if (code >= ui::Input::kTriggerBase) return SDL_GetGamepadStringForAxis(SDL_GamepadAxis(code - ui::Input::kTriggerBase));
+        const char* n = SDL_GetGamepadStringForButton(SDL_GamepadButton(code));
+        return n ? n : "";
+    };
     auto dispatch = [&](const std::string& a) {
         if (a == "save_state") save_state();
         else if (a == "load_state") load_state();
@@ -605,30 +648,30 @@ int main(int argc, char** argv) {
             else window_mode = cfg.video.window_mode == "windowed" ? "borderless" : cfg.video.window_mode;
             apply_mode(window_mode);
         } else if (a == "quit") {
-            // Ask first: Esc sits next to keys used in play, and quitting loses unsaved progress.
-            if (hidden) { quit = true; return; }
-            const SDL_MessageBoxButtonData buttons[] = {
-                {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Keep playing"},
-                {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Quit"},
-            };
-            const SDL_MessageBoxData box{SDL_MESSAGEBOX_WARNING, window, "PersonaRM",
-                                         "Quit the game? Unsaved progress will be lost.", 2, buttons, nullptr};
-            int choice = 0;
-            if (SDL_ShowMessageBox(&box, &choice) && choice == 1) quit = true;
-            next = SDL_GetTicksNS();  // the dialog paused us: don't race to catch up
+            menu_wanted = true;  // Esc: the in-game menu (its Quit quits), from the next picture shown
         } else for (host::Hotkey h : host::kHotkeys)
             if (a == host::HotkeyAction(h)) toggle_option(h);
     };
+    std::vector<uint8_t> boot_state;  // the in-game menu's Reset: back to the game's first frame
+    engine.SaveState(boot_state);
     if (opt.load_slot >= 0) { state_slot = opt.load_slot; load_state(); }  // reproduce a reported moment
     while (!quit && engine.GetState() == EngineState::Running && (!max_frames || engine.GetFrameCount() < max_frames)) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+            if (menu.Blocking()) ui::AddEvent(ev, renderer, &menu_in);
+            const bool for_menu = menu.IsOpen() && (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP ||
+                                                    ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev.type == SDL_EVENT_GAMEPAD_BUTTON_UP);
+            if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) modifier_alone = !for_menu && ev.gbutton.button == pad_modifier;
+            if (for_menu) continue;
             if (ev.type == SDL_EVENT_QUIT) quit = true;
-            else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
+            else if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_UP && modifier_alone && ev.gbutton.button == pad_modifier) {
+                modifier_alone = false;  // the hotkey button tapped on its own
+                menu_wanted = true;
+            } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
                 const unsigned held = mods_of(ev.key.mod);
                 for (const HotkeyBind& b : hotkeys)
                     if (b.code == ev.key.scancode && b.mods == held && b.action != "fast_forward") dispatch(b.action);
-            } else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST && cfg.pause_on_focus_loss) {
+            } else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST && pm.edit.pause_on_focus_loss) {
                 paused = true;  // never minimize or grab focus back: just stop emulating and go quiet
                 set_gain(true);
                 if (audio) SDL_ClearAudioStream(audio);
@@ -658,6 +701,68 @@ int main(int argc, char** argv) {
 
         if (paused) { SDL_Delay(16); continue; }
 
+        if (menu.IsOpen()) {  // the in-game menu over the last picture; nothing emulated
+            float mw = 0, mh = 0;
+            ui::OutputSize(renderer, &mw, &mh);
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+            SDL_RenderClear(renderer);
+            if (menu_snap) SDL_RenderTexture(renderer, menu_snap, nullptr, nullptr);
+            pm.fullscreen = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
+            pm.slot = state_slot;
+            const char* qa_nav = std::getenv("PRM_MENU_NAV");  // QA: ".ddo" = a frame, down, down, OK (u l r b)
+            if (qa_nav && qa_nav[menu_nav_at]) {  // '.' = a frame without input
+                static const std::string kKeys = "udlrob";
+                if (const size_t k = kKeys.find(qa_nav[menu_nav_at++]); k != std::string::npos) menu_in.nav.push_back(ui::Nav(k));
+            }
+            menu.Begin(menu_in, mw, mh);
+            host::BuildP2Menu(menu, pm);
+            menu.End();
+            menu_in = ui::Input();
+            ui::Render(renderer, menu.Commands());
+            if (window_shot && !window_shot_done && std::getenv("PRM_MENU_AT") && !(qa_nav && qa_nav[menu_nav_at]))  // QA: the menu, hidden
+                if (SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr))
+                    window_shot_done = quit = SDL_SaveBMP(shot, window_shot), SDL_DestroySurface(shot);
+            SDL_RenderPresent(renderer);
+            state_slot = pm.slot;
+            const std::string& act = pm.action;
+            if (act == "resume") menu.Close();
+            else if (act == "reset") {
+                std::string err;
+                if (engine.LoadState(boot_state, &err)) {
+                    if (audio) SDL_ClearAudioStream(audio);
+                    cmd_log.clear();
+                    interp = interp::FrameInterpolator();
+                    interp.Scratch().SetPrecisionReplay(pgxp);
+                    notify("reset");
+                    menu.Close();
+                } else notify("could not reset: " + err);
+            } else if (act == "fullscreen") dispatch("toggle_fullscreen");
+            else if (act == "save_state") save_state();
+            else if (act == "load_state") load_state(), menu.Close();
+            else if (act == "launcher") quit = true;
+            else if (act == "quit") quit = quit_all = true;
+            if (!pm.changed.empty()) {  // live where the host can, saved for the launcher and the next run
+                host::Settings disk = settings_path.empty() ? host::DefaultSettings() : host::LoadSettings(settings_path, nullptr);
+                for (const std::string& k : pm.changed) {
+                    host::CopySetting(pm.edit, disk, pm.serial, k);
+                    const host::GameSettings g = pm.edit.games[pm.serial];
+                    if (k == "video.window_mode" && !hidden) apply_mode(window_mode = pm.edit.video.window_mode);
+                    else if (k == "input.keyboard" || k == "input.gamepad") bind_inputs(pm.edit);
+                    else if (k == "game.fast_loading") engine.SetFastLoading((game.fast_loading = g.fast_loading).value_or(false));
+                    else if (k == "game.text_speed") toggle_option(host::Hotkey::TextSpeed, &g);
+                    else if (k == "game.encounter_rate") toggle_option(host::Hotkey::EncounterRate, &g);
+                    else if (k == "game.battle_speed") toggle_option(host::Hotkey::BattleSpeed, &g);
+                    else if (k == "game.skip_fmv") toggle_option(host::Hotkey::SkipFmv, &g);
+                }
+                std::string err;
+                if (settings_path.empty() || !host::SaveSettings(settings_path, disk, &err)) std::fprintf(stderr, "[settings] not saved: %s\n", err.c_str());
+            }
+            if (!menu.IsOpen()) set_gain(false), next = SDL_GetTicksNS();
+            else if (!vsync) SDL_Delay(15);
+            continue;
+        }
+        if (menu.Blocking()) menu.Feed(menu_in), menu_in = ui::Input();
+
         // Gamepad hotkeys: hold the hotkey button + another; those combo buttons never reach the game.
         uint32_t pad_down = 0;
         for (SDL_Gamepad* g : gamepads) {
@@ -686,7 +791,7 @@ int main(int argc, char** argv) {
             }
         for (SDL_Gamepad* g : gamepads)  // the game reads a digital pad: the left stick drives the d-pad too
             mask |= host::StickToDpad(SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX), SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY));
-        engine.SetPadButtons(mask);
+        engine.SetPadButtons(menu.Blocking() ? 0 : mask);
         bool ff = chord_held("fast_forward", ks) || pad_res.fast_forward;
         if (pad_ff_alone >= 0) ff |= bool(pad_down >> pad_ff_alone & 1);
         if (title_until && SDL_GetTicksNS() > title_until) { SDL_SetWindowTitle(window, "PersonaRM"); title_until = 0; }
@@ -967,10 +1072,31 @@ int main(int argc, char** argv) {
                     SDL_DestroySurface(shot);
                 }
             }
+            if (menu_wanted && !quit) {  // the picture the in-game menu shows behind it, without the host overlay
+                menu_wanted = false;
+                if (SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr)) {
+                    if (menu_snap) SDL_DestroyTexture(menu_snap);
+                    menu_snap = SDL_CreateTextureFromSurface(renderer, shot);
+                    SDL_DestroySurface(shot);
+                }
+                menu.Open("paused");
+                menu_in = ui::Input();
+                if (const char* at = std::getenv("PRM_MENU_AT"); at && std::strchr(at, ':'))  // QA: "N:settings/video"
+                    for (std::string rest = std::strchr(at, ':') + 1; !rest.empty();) {
+                        const size_t slash = rest.find('/');
+                        menu.Push(rest.substr(0, slash));
+                        menu.Begin(ui::Input(), 640, 480), host::BuildP2Menu(menu, pm), menu.End();  // a frame to take the page
+                        rest = slash == std::string::npos ? "" : rest.substr(slash + 1);
+                    }
+                set_gain(true);
+                if (audio) SDL_ClearAudioStream(audio);
+            }
+            if (const char* at = std::getenv("PRM_MENU_AT"); at && !menu_qa_done && frame == std::strtoull(at, nullptr, 10))
+                menu_wanted = menu_qa_done = true;  // once: Reset and Load state go back before this frame
             {   // Host overlay: drawn after the screenshot read above, so it is never in --screenshot / --dump-dir.
                 const uint64_t now = SDL_GetTicksNS();
                 std::vector<std::string> badges;
-                if (cfg.video.show_status_icons)
+                if (pm.edit.video.show_status_icons)
                     badges = host::StatusBadges(game.encounter_rate, battle_speed, game.skip_fmv.value_or(false), game.text_speed, ff);
                 if (slot_badge_until > now) badges.push_back("SLOT " + std::to_string(state_slot));
                 const float ta = toast_until > now ? host::ToastAlpha(int64_t((toast_until - now) / 1000000)) : 0.f;
@@ -1058,9 +1184,10 @@ int main(int argc, char** argv) {
     if (texture) SDL_DestroyTexture(texture);
     if (movie_tex) SDL_DestroyTexture(movie_tex);
     if (edge_tex) SDL_DestroyTexture(edge_tex);
+    if (menu_snap) SDL_DestroyTexture(menu_snap);
     if (audio) SDL_DestroyAudioStream(audio);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
-    return EXIT_SUCCESS;
+    return quit_all && std::getenv("PRM_LAUNCHER") ? ui::kExitQuitAll : EXIT_SUCCESS;  // Quit: the launcher stays closed
 }

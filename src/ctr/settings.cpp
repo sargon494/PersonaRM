@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <sstream>
 
@@ -57,6 +58,23 @@ int KeyScancode(const std::string& code) {
     return 0;
 }
 
+std::string KeyCode(int scancode) {
+    if (scancode <= 0) return "";
+    std::vector<std::string> names;
+    for (char c = 'A'; c <= 'Z'; ++c) names.push_back(std::string("Key") + c);
+    for (char c = '0'; c <= '9'; ++c) names.push_back(std::string("Digit") + c), names.push_back(std::string("Numpad") + c);
+    for (int f = 1; f <= 24; ++f) names.push_back("F" + std::to_string(f));
+    for (const char* n : {"Enter", "Escape", "Backspace", "Tab", "Space", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash",
+                          "Semicolon", "Quote", "Backquote", "Comma", "Period", "Slash", "CapsLock", "Insert", "Home", "PageUp", "Delete",
+                          "End", "PageDown", "ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "NumpadDivide", "NumpadMultiply",
+                          "NumpadSubtract", "NumpadAdd", "NumpadEnter", "NumpadDecimal", "ControlLeft", "ShiftLeft", "AltLeft",
+                          "SuperLeft", "ControlRight", "ShiftRight", "AltRight", "SuperRight"})
+        names.push_back(n);
+    for (const std::string& n : names)
+        if (KeyScancode(n) == scancode) return n;
+    return "";
+}
+
 CtrSettings ParseSettings(const std::string& toml) {
     CtrSettings s;
     std::istringstream in(toml.compare(0, 3, "\xEF\xBB\xBF") ? toml : toml.substr(3));
@@ -97,6 +115,71 @@ CtrSettings ParseSettings(const std::string& toml) {
         else if (key == "mute") s.mute = v == "true";
     }
     return s;
+}
+
+std::string TomlSet(const std::string& text, const std::string& table, const std::vector<std::pair<std::string, std::string>>& kv) {
+    std::vector<std::string> lines;
+    {
+        std::istringstream in(text.compare(0, 3, "\xEF\xBB\xBF") ? text : text.substr(3));
+        for (std::string l; std::getline(in, l);) lines.push_back(!l.empty() && l.back() == '\r' ? l.substr(0, l.size() - 1) : l);
+    }
+    const std::string header = "[" + table + "]";
+    auto is_header = [&](const std::string& l) { return Trim(l) == header; };
+    if (!table.empty() && std::none_of(lines.begin(), lines.end(), is_header)) {
+        if (!lines.empty() && !Trim(lines.back()).empty()) lines.emplace_back();
+        lines.push_back(header);
+    }
+    for (const auto& [k, v] : kv) {
+        size_t start = 0;
+        if (!table.empty()) start = size_t(std::find_if(lines.begin(), lines.end(), is_header) - lines.begin()) + 1;
+        size_t end = start;
+        while (end < lines.size() && Trim(lines[end]).compare(0, 1, "[")) ++end;
+        const std::string line = k + " = " + v;
+        size_t at = start;
+        bool found = false;
+        for (size_t i = start; i < end && !found; ++i) {
+            const std::string t = Trim(lines[i]);
+            if (!t.compare(0, k.size(), k) && Trim(t.substr(k.size())).compare(0, 1, "=") == 0) lines[i] = line, found = true;
+        }
+        if (found) continue;
+        for (size_t i = end; i > start; --i)  // after the table's last line, before its blank ones
+            if (!Trim(lines[i - 1]).empty()) { at = i; break; }
+        lines.insert(lines.begin() + long(at), line);
+    }
+    std::string out;
+    for (const std::string& l : lines) out += l + "\n";
+    return out;
+}
+
+std::string WriteSettings(const std::string& toml, const CtrSettings& s) {
+    char volume[16];
+    std::snprintf(volume, sizeof volume, "%g", double(s.volume));
+    std::vector<std::pair<std::string, std::string>> top = {
+        {"layout", "\"" + s.layout + "\""}, {"top_shape", "\"" + s.top_shape + "\""}, {"volume", volume}, {"mute", s.mute ? "true" : "false"}};
+    if (s.scale) top.emplace_back("scale", std::to_string(s.scale));
+    std::vector<std::pair<std::string, std::string>> keys, pad;
+    for (const CtrInput& i : kCtrInputs) {
+        if (s.keys.count(i.name)) keys.emplace_back(i.name, "\"" + s.keys.at(i.name) + "\"");
+        if (*i.pad && s.pad.count(i.name)) pad.emplace_back(i.name, "\"" + s.pad.at(i.name) + "\"");
+    }
+    return TomlSet(TomlSet(TomlSet(toml, "", top), "keys", keys), "pad", pad);
+}
+
+std::string MergeCheats(const std::string& text, const std::vector<std::string>& managed,
+                        const std::vector<std::pair<std::string, std::string>>& on) {
+    std::string out;
+    bool keep = true;
+    std::istringstream in(text.compare(0, 3, "\xEF\xBB\xBF") ? text : text.substr(3));
+    for (std::string l; std::getline(in, l);) {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        const std::string t = Trim(l);
+        if (t.size() >= 2 && t[0] == '[' && t.back() == ']')
+            keep = std::find(managed.begin(), managed.end(), t.substr(1, t.size() - 2)) == managed.end();
+        if (keep) out += l + "\n";
+    }
+    if (!out.empty() && (out.size() < 2 || out.compare(out.size() - 2, 2, "\n\n"))) out += "\n";
+    for (const auto& [name, code] : on) out += "[" + name + "]\n*citra_enabled\n*Set by PersonaRM.\n" + code + "\n\n";
+    return out;
 }
 
 std::vector<Cheat> ParseCheats(const std::string& text) {

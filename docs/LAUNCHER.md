@@ -116,7 +116,10 @@ our own runtime (docs/CTR_RUNTIME.md, docs/CTR_IO.md). Native runs the same prep
 [the entry's args]` (`ctr_native_args`). The same `--data`, so saves (`data/user`) carry over between the engines.
 It reads the same `settings.toml` and cheat file `ctr_apply` writes, so Screens, Widescreen and the other enhancements
 apply there too (F11 / Alt+Enter fullscreen, F9 / F10 layouts), and so does Internal resolution: Native draws on the
-host GPU at that resolution (docs/CTR_GPU.md; software, at the console's, when no GPU device can be made). Esc opens its pause menu (Quit to launcher is there). A runtime error (cannot load the library, an image it cannot open, a stop in the game)
+host GPU at that resolution (docs/CTR_GPU.md; software, at the console's, when no GPU device can be made). Esc opens
+its pause menu. After the run the launcher reads back what that menu (or
+Classic's own) changed in `settings.toml` and the cheat file (layout, Widescreen, window size, controls, EXP / Macca /
+Easy recruit; `ctr_read_back`, tested), so the next PLAY keeps it. A runtime error (cannot load the library, an image it cannot open, a stop in the game)
 goes to `logs/personarm_sdl.log` and is shown when the launcher reopens, as for Classic.
 
 ## Playtime
@@ -199,7 +202,10 @@ resolutions above 4x (or `auto`) exist only on the command line. `--resolution-s
 (the host rejects it with frame interpolation).
 
 While the game runs the launcher window is hidden (no taskbar button, not in Alt-Tab, never takes focus) and
-returns when the game exits. A non-zero exit shows the last stderr lines.
+returns when the game exits. A non-zero exit shows the last stderr lines. The game gets `PRM_LAUNCHER=1`: its in-game
+menu (docs/SETTINGS.md) then offers "Back to the launcher" (exit 0), and its Quit exits with 3, which closes
+everything: the launcher does not come back and the session counts as a normal end. Settings changed in that menu
+are written to the same `settings.json`, so this page shows them next time.
 
 ## Look
 
