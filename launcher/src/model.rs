@@ -645,6 +645,22 @@ pub fn remove_old_build(title_dir: &std::path::Path) -> Option<String> {
     })
 }
 
+/// A preparation finished on this PC before (`<title dir>/native/smt4.dll`, `.so` on Linux). PLAY still checks it is
+/// current (image, recompiler, enhancements) and redoes it when not; this only tells the player what to expect.
+pub fn ctr_prepared(title_dir: &std::path::Path) -> bool {
+    title_dir.join("native").join(if cfg!(windows) { "smt4.dll" } else { "smt4.so" }).is_file()
+}
+
+/// The card's muted line when the game still needs something from the player (else its playtime is shown).
+pub fn setup_note(g: &Game, st: Status, prepared: bool) -> Option<&'static str> {
+    match (st, g.platform == CTR) {
+        (Status::NeedsDisc, true) => Some("Needs your .3ds cartridge image"),
+        (Status::NeedsDisc, false) => Some("Needs your disc image"),
+        (Status::Ready, true) if !prepared => Some("First PLAY prepares it (about 15 s)"),
+        _ => None,
+    }
+}
+
 pub fn prepare_args(image: &str, out: &std::path::Path) -> Vec<String> {
     vec!["prepare".into(), image.into(), "--out".into(), out.to_string_lossy().into_owned(), "--low-priority".into()]
 }
@@ -1285,5 +1301,29 @@ mod tests {
         std::io::Read::read_to_string(&mut z.by_name("about.txt").unwrap(), &mut about).unwrap();
         assert!(about.contains(SMT4_TITLE) && about.contains("easy_recruit: true"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ctr_prepared_needs_the_library() {
+        let home = std::env::temp_dir().join(format!("prm-prep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(!ctr_prepared(&home));
+        std::fs::create_dir_all(home.join("native")).unwrap();
+        assert!(!ctr_prepared(&home)); // an empty folder (cancelled) is not a preparation
+        std::fs::write(home.join("native").join(if cfg!(windows) { "smt4.dll" } else { "smt4.so" }), "x").unwrap();
+        assert!(ctr_prepared(&home));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn setup_notes() {
+        let games = LauncherConfig::default().games;
+        let (p2, smt) = (&games[0], &games[2]);
+        assert_eq!(setup_note(p2, Status::NeedsDisc, false), Some("Needs your disc image"));
+        assert_eq!(setup_note(p2, Status::Ready, false), None);
+        assert_eq!(setup_note(smt, Status::NeedsDisc, true), Some("Needs your .3ds cartridge image"));
+        assert_eq!(setup_note(smt, Status::Ready, false), Some("First PLAY prepares it (about 15 s)"));
+        assert_eq!(setup_note(smt, Status::Ready, true), None);
+        assert_eq!(setup_note(smt, Status::NotPlayable, false), None);
     }
 }
