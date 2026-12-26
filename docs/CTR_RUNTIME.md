@@ -423,8 +423,9 @@ options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr
   `scale` (when `--scale` is not given), `volume` (0-1, the speakers' gain) and `mute`. The window and `--dump-frame`
   use the layout (a dump is the window's picture at the console's size, 427x240 for top only at 16:9). In the window,
   F11 or Alt+Enter toggles fullscreen, F9 moves to the next layout and F10 swaps top only / bottom only, until the run
-  ends. `resolution` is read and not used: the rasterizer draws at the console's resolution (internal resolution
-  needs changes in its core, docs/CTR_GPU.md).
+  ends. `resolution` (1-8, default 3) is the internal resolution the GPU renderer draws at (`--resolution`), and
+  `native_renderer` (`gpu`, the default, or `software`) picks the renderer (`--renderer`; Classic's own `renderer`
+  key is left to it), docs/CTR_GPU.md.
 - **`<data>/cheats/<TITLEID>.txt`** (Citra's format): the cheats that are on run once a frame before the frame, as
   Classic runs them. The launcher's enhancements are such cheats: each writes its control byte (`0x004EFF00`-`05`),
   which the overrides prepare compiled in (`games/smt4/overrides`) read, so Widescreen 16:9 / 21:9, Hero and Demon
