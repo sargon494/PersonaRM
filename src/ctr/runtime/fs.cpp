@@ -197,6 +197,7 @@ bool Runtime::FsRequest(const std::string& service, uint32_t sub, uint32_t cmd) 
             }
             if (!b.empty() && !mem.Write(dest, b.data(), uint32_t(b.size()))) { Stop("fs: a read into unmapped memory"); return true; }
             set(0, IpcHeader(cmd, 2, 2)); set(1, 0); set(2, uint32_t(b.size())); set(3, size << 4 | 0xC); set(4, dest);
+            Trace("fs: read '%s' at 0x%llX, 0x%X bytes -> 0x%zX", f.path.c_str(), static_cast<unsigned long long>(offset), size, b.size());
             // the thread waits as long as the medium would take (Citra's measurements of an Old 3DS)
             uint64_t& busy = fs_busy_until[f.host.empty() ? 0 : 1];
             busy = std::max(busy, cycles) + NanosToTicks(std::max<uint64_t>(uint64_t(b.size()) * 94 + 582778, 663124));
@@ -304,11 +305,13 @@ bool Runtime::FsRequest(const std::string& service, uint32_t sub, uint32_t cmd) 
             open_bytes(std::move(f));
         } else if (id == kNcchArchive && ftype == 2 && fsize >= 12 && apath_size >= 12 && mem.Read32(fpath) == 0 &&
                    mem.Read32(apath) == 0x00010302 && mem.Read32(apath + 4) == 0x000400DB) {
-            // the system's bad word list, one word nobody types per language (an empty list could match anything)
-            std::vector<std::pair<std::string, std::vector<uint8_t>>> list{{"badwordlist_ver.txt", std::vector<uint8_t>(8)}};
+            // the system's bad word list (the layout of the open one Azahar ships): its version and a list per
+            // language, each one word nobody types (an empty list could match anything; a missing version.dat
+            // leaves the title's filter uninitialised, and SMT IV then reads address 0 when checking the hero's name)
+            std::vector<std::pair<std::string, std::vector<uint8_t>>> list{{"version.dat", {0x12, 0, 0, 0}}};
             std::vector<uint8_t> words;
-            for (char c : std::string("\xFF\xFEq\0z\0x\0q\0z\0x\0q\0z\0x\0q\0z\0x\0\n\0", 28)) words.push_back(uint8_t(c));
-            for (int l = 0; l < 16; ++l) list.push_back({std::to_string(l) + ".txt", words});
+            for (char c : std::string("\xFF\xFE^\0q\0z\0x\0q\0z\0x\0q\0z\0x\0q\0z\0x\0$\0\n\0", 32)) words.push_back(uint8_t(c));
+            for (int l = 0; l < 17; ++l) list.push_back({std::to_string(l) + ".txt", words});
             OpenFile f;
             f.path = "nand:/bad word list";
             f.data = std::make_shared<std::vector<uint8_t>>(BuildRomFs(list));

@@ -1,6 +1,6 @@
 // The services the title screen asks for (docs/CTR_RUNTIME.md, "What SMT IV asks for"): srv:, APT:U, fs:USER and
 // its file sessions, gsp::Gpu (gsp.cpp), hid:USER (hid.cpp), dsp::DSP
-// (in dsp.cpp), cfg:u, ptm:u, ndm:u, ac:u, am:app and nim:aoc. Commands and replies from 3dbrew.org; what each answers
+// (in dsp.cpp), y2r:u (y2r.cpp), cfg:u, ptm:u, ndm:u, ac:u, am:app and nim:aoc. Commands and replies from 3dbrew.org; what each answers
 // follows Zakuro's services (crates/zakuro-core/src/services; Copyright (c) fearkov, MIT, see
 // THIRD_PARTY_NOTICES.md). A command not here stops the run with its service and number.
 
@@ -22,7 +22,7 @@ uint32_t StaticBuffer(uint32_t size, uint32_t id) { return size << 14 | id << 10
 } // namespace
 
 std::vector<uint8_t> BuildRomFs(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files) {
-    // shortcut: flat files under one nameless directory only, what the system archives need
+    // shortcut: flat files in the root directory only, what the system archives need
     auto put = [](std::vector<uint8_t>& v, uint32_t x) { for (int i = 0; i < 4; ++i) v.push_back(uint8_t(x >> (8 * i))); };
     auto name16 = [](const std::string& s) { std::vector<uint8_t> b; for (char c : s) { b.push_back(uint8_t(c)); b.push_back(0); } return b; };
     auto hash = [](uint32_t parent, const std::string& s) {
@@ -39,27 +39,23 @@ std::vector<uint8_t> BuildRomFs(const std::vector<std::pair<std::string, std::ve
         return c;
     };
     const uint32_t kNone = ~0u;
-    // directories: the root (offset 0) and the nameless one under it (offset 0x18)
-    const uint32_t dir_buckets = buckets(2), file_buckets = buckets(files.size());
+    const uint32_t dir_buckets = buckets(1), file_buckets = buckets(files.size());
     std::vector<uint32_t> dir_hash(dir_buckets, kNone), file_hash(file_buckets, kNone);
     std::vector<uint32_t> file_offsets;
     uint32_t meta = 0;
     for (auto& f : files) { file_offsets.push_back(meta); meta += 0x20 + uint32_t((f.first.size() * 2 + 3) & ~3u); }
     std::vector<uint8_t> dirs, fmeta, data;
-    for (uint32_t d = 0; d < 2; ++d) {
-        const uint32_t self = d * 0x18, bucket = hash(0, "") % dir_buckets;
-        put(dirs, 0);                                   // parent: the root for both
-        put(dirs, kNone);                               // next sibling
-        put(dirs, d == 0 ? 0x18 : kNone);               // first child
-        put(dirs, d == 1 && !files.empty() ? 0 : kNone);  // first file
-        put(dirs, dir_hash[bucket]);
-        dir_hash[bucket] = self;
-        put(dirs, 0);                                   // name length
-    }
+    put(dirs, 0);                                // the root: its own parent
+    put(dirs, kNone);                            // next sibling
+    put(dirs, kNone);                            // first child
+    put(dirs, files.empty() ? kNone : 0);        // first file
+    put(dirs, kNone);                            // next in its hash bucket
+    put(dirs, 0);                                // name length
+    dir_hash[hash(0, "") % dir_buckets] = 0;
     for (size_t i = 0; i < files.size(); ++i) {
         while (data.size() % 16) data.push_back(0);
-        const uint32_t bucket = hash(0x18, files[i].first) % file_buckets;
-        put(fmeta, 0x18);
+        const uint32_t bucket = hash(0, files[i].first) % file_buckets;
+        put(fmeta, 0);
         put(fmeta, i + 1 < files.size() ? file_offsets[i + 1] : kNone);
         put(fmeta, uint32_t(data.size())); put(fmeta, 0);
         put(fmeta, uint32_t(files[i].second.size())); put(fmeta, 0);
@@ -138,7 +134,7 @@ void Runtime::Request(const Object& session) {
             std::memcpy(name, w, 8);
             name[std::min<uint32_t>(get(3), 8)] = 0;
             static const char* const known[] = {"APT:U", "fs:USER", "gsp::Gpu", "hid:USER", "dsp::DSP", "cfg:u",
-                                                "ptm:u", "ndm:u", "ac:u", "am:app", "nim:aoc"};
+                                                "ptm:u", "ndm:u", "ac:u", "am:app", "nim:aoc", "y2r:u"};
             if (std::none_of(std::begin(known), std::end(known), [&](const char* k) { return !std::strcmp(k, name); })) {
                 Stop(std::string("service ") + name + " is not implemented");
                 return;
@@ -248,6 +244,8 @@ void Runtime::Request(const Object& session) {
         handled = HidRequest(cmd);  // hid.cpp
     } else if (service == "dsp::DSP") {
         handled = DspRequest();  // dsp.cpp
+    } else if (service == "y2r:u") {
+        handled = Y2rRequest(cmd);  // y2r.cpp
     } else {
         // am:app: no DLC is installed. ListDataTitleTicketInfos lists none; the rest say "title not found"
         if (service == "am:app" && cmd == 0x1007) reply({0});

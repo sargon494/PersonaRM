@@ -244,6 +244,7 @@ static int Run(int argc, char** argv) {
     std::string native, trace, script_path, save_dir, data, wav, texture_dir, pack_dir;
     long frames = -1;  // headless 600, a window until it is closed
     int scale = 0;     // window size, times the screens' layout (settings.toml's, else 2)
+    long fast_until = 0;  // draws skipped before this frame
     bool window = false, mute = false, fixed_clock = false;
     std::vector<std::pair<long, std::string>> dumps;  // (frame, png)
     std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
@@ -267,6 +268,7 @@ static int Run(int argc, char** argv) {
         }
         else if (!std::strcmp(argv[i], "--window")) window = true;
         else if (!std::strcmp(argv[i], "--scale") && i + 1 < argc) scale = std::clamp(std::atoi(argv[++i]), 1, 8);
+        else if (!std::strcmp(argv[i], "--fast-until") && i + 1 < argc) fast_until = std::atol(argv[++i]);
         else if (!std::strcmp(argv[i], "--dump-textures") && i + 1 < argc) texture_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--textures") && i + 1 < argc) pack_dir = argv[++i];
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
@@ -372,6 +374,19 @@ static int Run(int argc, char** argv) {
         }
 #endif
         ApplyCheats(cheats, rt->mem);  // once a frame, as Classic does
+#ifdef PRM_CTR_WINDOW
+        if (window) {  // the left mouse button on the bottom screen, wherever the layout puts it, touches it
+            const Rect& b = screens.bottom;
+            float mx = 0, my = 0, x = 0, y = 0;
+            if (b.w > 0 && (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK) && SDL_RenderCoordinatesFromWindow(ren, mx, my, &x, &y) &&
+                x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) {
+                rt->hid_input.touch = true;
+                rt->hid_input.touch_x = uint16_t((x - b.x) * 320 / b.w);
+                rt->hid_input.touch_y = uint16_t((y - b.y) * 240 / b.h);
+            }
+        }
+#endif
+        if (fast_until) rt->Gpu().skip_draws = long(rt->frames) < fast_until;
         if ((frames >= 0 && long(rt->frames) >= frames) || quit || !rt->RunFrame()) break;
         sound.Put(rt->audio_out);
         for (auto& d : dumps) {
@@ -434,7 +449,8 @@ static int Run(int argc, char** argv) {
         const personarm::ctr::gpu::Stats& g = rt->pica->stats;
         std::cout << "gpu: " << g.lists << " lists, " << g.draws << " array draws, " << g.triangles << " triangles, " << g.pixels << " pixels, "
                   << g.fills << " fills, " << g.transfers << " transfers, " << g.copies << " copies, texture formats 0x" << Hex(g.texture_formats, 0)
-                  << ", " << g.unknown << " not implemented\n";
+                  << ", " << g.unknown << " not implemented" << (g.missing ? ", not drawn yet: " + personarm::ctr::gpu::MissingNames(g.missing) : std::string())
+                  << "\n";
     }
     if (pack.loaded || pack.dumped) std::cout << "textures: " << pack.loaded << " replaced, " << pack.dumped << " dumped\n";
     if (!rt->stop.empty()) {
@@ -454,7 +470,7 @@ int main(int argc, char** argv) {
                      "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
                      "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]\n"
                      "                         [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]\n"
-                     "                         [--textures <dir>] [--mute] [--dump-audio <wav>] [--fixed-clock]\n";
+                     "                         [--textures <dir>] [--fast-until N] [--mute] [--dump-audio <wav>] [--fixed-clock]\n";
         return 2;
     }
     const std::string cmd = argv[1];

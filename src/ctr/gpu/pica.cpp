@@ -1,6 +1,6 @@
 // The PICA200's command lists, vertex pipeline and pixel pipeline in software (pica.h, docs/CTR_GPU.md).
 //
-// shortcut: no fragment lighting, fog, procedural textures, stencil, logic ops other than copy, cube or shadow
+// shortcut: no gas, procedural textures, stencil, logic ops other than copy, cube or shadow
 // textures, mipmaps or geometry shaders; the title screen needs none. Each is a Stats::unknown count or a plain
 // fallback, upgrade when a scene past the title shows the gap.
 
@@ -178,6 +178,15 @@ void Pica::Write(uint32_t id, uint32_t value, uint32_t mask) {
         break;
     }
     case kRestart: strip_count_ = strip_slot_ = list_count_ = 0; break;
+    case 0x0E8: case 0x0E9: case 0x0EA: case 0x0EB: case 0x0EC: case 0x0ED: case 0x0EE: case 0x0EF: {
+        // fog table: the factor in 0.11 above a 13-bit signed step to the next entry
+        float* e = fog_table_[regs[0x0E6] % 128];
+        e[0] = float(value >> 13 & 0x7FF) / 2048.0f;
+        e[1] = float(int32_t(value << 19) >> 19) / 2048.0f;
+        regs[0x0E6]++;
+        break;
+    }
+    case 0x1C8: case 0x1C9: case 0x1CA: case 0x1CB: case 0x1CC: case 0x1CD: case 0x1CE: case 0x1CF: light_tables_.Write(regs, value); break;
     case kVsBool: vs.b = uint16_t(value); break;
     case kVsInt: case kVsInt + 1: case kVsInt + 2: case kVsInt + 3:
         for (int c = 0; c < 4; ++c) vs.i[id - kVsInt][c] = uint8_t(value >> (8 * c));
@@ -229,8 +238,10 @@ void Pica::FixedAttribute(uint32_t word) {
     float in[16][4] = {};
     const uint64_t map = regs[kVsInMap] | uint64_t(regs[kVsInMap + 1]) << 32;
     for (uint32_t a = 0; a <= (regs[kInputs] & 0xF); ++a) std::memcpy(in[map >> (4 * a) & 0xF], immediate_[a], 16);
+    if (skip_draws) return;
+    NoteMissing();
     Vertex vx;
-    if (!Shade(in, &vx)) ++stats.unknown;
+    if (!Shade(in, &vx)) { ++stats.unknown; stats.missing |= kMissingShaderLimit; }
     Assemble(vx);
 }
 
@@ -291,13 +302,17 @@ bool Pica::Shade(const float attrs[16][4], Vertex* v) const {
     v->uv[1][0] = sem[14]; v->uv[1][1] = sem[15];
     v->uv[2][0] = sem[22]; v->uv[2][1] = sem[23];
     v->uv0w = sem[16];
+    std::memcpy(v->quat, sem + 4, 16);
+    std::memcpy(v->view, sem + 18, 12);
     return ok;
 }
 
 void Pica::Draw(bool indexed) {
     ++stats.draws;
     strip_count_ = strip_slot_ = list_count_ = 0;
-    if ((regs[kGeoStage] & 3) == 2) { ++stats.unknown; return; }  // a geometry shader
+    if (skip_draws) return;
+    NoteMissing();
+    if ((regs[kGeoStage] & 3) == 2) { ++stats.unknown; stats.missing |= kMissingGeometry; return; }  // a geometry shader
     const uint32_t count = regs[kCount], base = (regs[kAttribBase] & 0x1FFFFFFE) << 3;
     const bool wide = regs[kIndex] >> 31;
     const uint32_t indices = base + (regs[kIndex] & 0x0FFFFFFF);
@@ -328,7 +343,28 @@ void Pica::Draw(bool indexed) {
         pool_->Run(shade);
     }
     stats.unknown += uint32_t(failed);
+    if (failed) stats.missing |= kMissingShaderLimit;
     for (uint32_t i = 0; i < count; ++i) Assemble(shaded[slots[i]]);
+}
+
+std::string MissingNames(uint32_t bits) {
+    static const char* const kNames[] = {"lighting", "fog", "gas", "stencil", "procedural-texture", "cube/shadow/projection-texture",
+                                         "logic-op", "geometry-shader", "long-vertex-shader"};
+    std::string out;
+    for (int i = 0; i < 9; ++i)
+        if (bits >> i & 1) out += (out.empty() ? "" : " ") + std::string(kNames[i]);
+    return out;
+}
+
+void Pica::NoteMissing() {
+    uint32_t m = 0;
+    if ((regs[kTevBuffer] & 7) == 7) m |= kMissingGas;
+    if (regs[0x105] & 1) m |= kMissingStencil;
+    if (regs[kTexConfig] >> 3 & 1) m |= kMissingProcTex;
+    if (!(regs[kColorOp] >> 8 & 1) && (regs[0x102] & 0xF) != 3) m |= kMissingLogicOp;  // logic ops instead of blending
+    for (int u = 0; u < 3; ++u)
+        if ((regs[kTexConfig] >> u & 1) && (regs[kTexRegs[u][2]] >> 28 & 7) && !(u == 0 && (regs[kTexRegs[u][2]] >> 28 & 7) == 3)) m |= kMissingTexType;
+    stats.missing |= m;
 }
 
 void Pica::Assemble(const Vertex& v) {
@@ -369,7 +405,7 @@ void Pica::Triangle(const Vertex& a, const Vertex& b, const Vertex& c) {
                 lerp(p.pos, q.pos, m.pos, 4);
                 lerp(p.color, q.color, m.color, 4);
                 lerp(&p.uv[0][0], &q.uv[0][0], &m.uv[0][0], 6);
-                lerp(&p.uv0w, &q.uv0w, &m.uv0w, 1);
+                lerp(&p.uv0w, &q.uv0w, &m.uv0w, 8);  // and the quaternion and view vector after it
                 next.push_back(m);
             }
         }
@@ -392,7 +428,7 @@ Pica::Texture Pica::Bind(int unit) {
     t.w = int(size >> 16 & 0x7FF);
     const int bits = TexelBits(format);
     if (!t.w || !t.h || !bits) return t;
-    if (t.params >> 28 & 7) ++stats.unknown;  // cube, shadow, projection: sampled as 2D
+    if ((t.params >> 28 & 7) && !(unit == 0 && (t.params >> 28 & 7) == 3)) ++stats.unknown;  // cube, shadow: sampled as 2D
     const uint32_t paddr = (regs[r[3]] & 0x0FFFFFFF) << 3, bytes = uint32_t(t.w) * uint32_t(t.h) * uint32_t(bits) / 8;
     const uint8_t* data = host_(paddr, bytes);
     if (!data) return t;
@@ -525,6 +561,11 @@ void Pica::Rasterize(const Vertex* v) {
     Texture textures[3];
     for (int u = 0; u < 3; ++u)
         if (tex_config >> u & 1) textures[u] = Bind(u);
+    Lighting lighting;
+    const bool lit = lighting.Read(regs);
+    // fog: mixed in after the combiners by the fragment's depth, through the table
+    const bool fog = (regs[kTevBuffer] & 7) == 5, fog_flip = regs[kTevBuffer] >> 16 & 1;
+    const Rgba8 fog_color = Unpack(regs[0x0E1]);
     int64_t DX[3], DY[3];
     bool tie[3];  // a pixel on the edge is in when the edge is a top or left one
     for (int i = 0; i < 3; ++i) {
@@ -533,7 +574,14 @@ void Pica::Rasterize(const Vertex* v) {
         DY[i] = Y[j] - Y[i];
         tie[i] = DY[i] > 0 || (DY[i] == 0 && DX[i] < 0);
     }
-    const Vertex* w[3] = {&v[order[0]], &v[order[1]], &v[order[2]]};
+    // q and -q are the same orientation, but halfway between them is not: all go to the side of the first one
+    Vertex flipped[3] = {v[order[0]], v[order[1]], v[order[2]]};
+    for (int k = 1; k < 3 && lit; ++k) {
+        float d = 0;
+        for (int c = 0; c < 4; ++c) d += flipped[k].quat[c] * flipped[0].quat[c];
+        if (d < 0) for (float& c : flipped[k].quat) c = -c;
+    }
+    const Vertex* w[3] = {&flipped[0], &flipped[1], &flipped[2]};
     const S* sv[3] = {&s[order[0]], &s[order[1]], &s[order[2]]};
     const Rgba8 buffer_color = Unpack(regs[kTevBufferColor]);
     const Rgba8 konst[6] = {Unpack(stages[0].konst), Unpack(stages[1].konst), Unpack(stages[2].konst), Unpack(stages[3].konst),
@@ -546,7 +594,7 @@ void Pica::Rasterize(const Vertex* v) {
     auto fill = [&](int, int) {
         uint64_t n = 0;
         // the combiners' inputs by source number; without fragment lighting its colors are the vertex's
-        Rgba8 primary, tex[3] = {}, prev, buffer;
+        Rgba8 primary, tex[3] = {}, prev, buffer, frag[2];
         const Rgba8 black = {{0, 0, 0, 255}}, none = {};
         const Rgba8* source[16];
         for (auto& src : source) src = &none;
@@ -585,10 +633,13 @@ void Pica::Rasterize(const Vertex* v) {
 
                 uint8_t* dp = depth ? depth + size_t(off) * size_t(dbpp) : nullptr;
                 uint32_t dz = 0;
-                if (dp) {
-                    float z = (l[0] * sv[0]->z + l[1] * sv[1]->z + l[2] * sv[2]->z) * depth_scale + depth_offset;
+                float z = 0;
+                if (dp || fog) {
+                    z = (l[0] * sv[0]->z + l[1] * sv[1]->z + l[2] * sv[2]->z) * depth_scale + depth_offset;
                     if (w_buffer) z /= iw;
                     z = std::clamp(z, 0.0f, 1.0f);
+                }
+                if (dp) {
                     dz = uint32_t(z * float(dbpp == 2 ? 0xFFFF : 0xFFFFFF));
                     if (depth_test) {
                         uint32_t old = dp[0] | dp[1] << 8 | (dbpp > 2 ? dp[2] << 16 : 0);
@@ -601,9 +652,27 @@ void Pica::Rasterize(const Vertex* v) {
                 for (int u = 0; u < 3; ++u) {
                     if (!(tex_config >> u & 1)) continue;
                     const int set = u == 2 && (tex_config >> 13 & 1) ? 1 : u;
-                    tex[u] = Unpack(Sample(textures[u], attr(offsetof(Vertex, uv) + 8 * set), attr(offsetof(Vertex, uv) + 8 * set + 4)));
+                    float su = attr(offsetof(Vertex, uv) + 8 * set), tv = attr(offsetof(Vertex, uv) + 8 * set + 4);
+                    if (u == 0 && (textures[0].params >> 28 & 7) == 3) {  // projected: over coordinate set 0's w
+                        const float q = attr(offsetof(Vertex, uv0w));
+                        su /= q;
+                        tv /= q;
+                    }
+                    tex[u] = Unpack(Sample(textures[u], su, tv));
                 }
 
+                if (lit) {  // the fragment colors for sources 1 and 2
+                    float q[4], view[3], t[4][4] = {}, out[2][4];
+                    for (int c = 0; c < 4; ++c) q[c] = attr(offsetof(Vertex, quat) + 4 * c);
+                    for (int c = 0; c < 3; ++c) view[c] = attr(offsetof(Vertex, view) + 4 * c);
+                    for (int u = 0; u < 3; ++u)
+                        for (int c = 0; c < 4; ++c) t[u][c] = float(tex[u].c[c]) / 255;
+                    lighting.Shade(light_tables_, q, view, t, out[0], out[1]);
+                    for (int k = 0; k < 2; ++k)
+                        for (int c = 0; c < 4; ++c) frag[k].c[c] = int(out[k][c] * 255);
+                    source[1] = &frag[0];
+                    source[2] = &frag[1];
+                }
                 // texture combiners
                 prev = primary;
                 buffer = {};
@@ -666,6 +735,12 @@ void Pica::Rasterize(const Vertex* v) {
                 }
 
                 if ((alpha_test & 1) && !Compare(alpha_test >> 4, float(prev.c[3]), float(alpha_test >> 8 & 0xFF))) continue;
+                if (fog) {
+                    const float index = (fog_flip ? 1 - z : z) * 128, entry = std::clamp(std::floor(index), 0.0f, 127.0f);
+                    const float* fe = fog_table_[int(entry)];
+                    const float f = std::clamp(fe[0] + fe[1] * (index - entry), 0.0f, 1.0f);
+                    for (int c = 0; c < 3; ++c) prev.c[c] = int(f * float(prev.c[c]) + (1 - f) * float(fog_color.c[c]));
+                }
                 if (dp && depth_write) {
                     dp[0] = uint8_t(dz);
                     dp[1] = uint8_t(dz >> 8);
@@ -758,6 +833,7 @@ void Pica::DisplayTransfer(uint32_t in, uint32_t out, uint32_t in_size, uint32_t
     // 12-14 output format, 24-25 downscale
     const uint32_t iw = in_size & 0xFFFF, ih = in_size >> 16;
     const bool flipv = flags & 1, in_linear = flags >> 1 & 1, out_tiled = in_linear != bool(flags >> 5 & 1);
+    if (skip_draws && !in_linear) return;  // a picture on its way to a screen; texture uploads (linear in) still run
     const Color fi = ScreenFormat(flags >> 8), fo = ScreenFormat(flags >> 12);
     const uint32_t ib = uint32_t(BytesPerPixel(fi)), ob = uint32_t(BytesPerPixel(fo));
     const uint32_t down = flags >> 24 & 3, sx = down ? 2 : 1, sy = down == 2 ? 2 : 1;

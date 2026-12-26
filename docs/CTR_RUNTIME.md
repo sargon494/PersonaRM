@@ -438,6 +438,40 @@ dumps 720x240 and `large_top` at 21:9 720x240 with the small bottom screen at th
 seen in a battle (the script does not reach one): their bytes are written by the same path as the widescreen one, and
 the unit test checks them in memory.
 
+## Past the title menu: New Game and the opening dream
+
+The same build with `--fixed-clock`, New Game (UP then A on the title menu, which starts on Load Game), A pressed
+every 40 frames through the text, the name typed on the game's own touch keyboard and the circle pad held up in the
+two walkable scenes. Frame numbers are from those runs and repeat exactly:
+
+| frame | scene |
+|---|---|
+| ~1,400 | title menu; New Game at 1,700 |
+| ~2,900 | the dream opens: the hero walks toward a light, voices ask who he is |
+| ~6,150 | name entry on the game's keyboard (bottom screen, touch); "Is ... correct?" Yes/No |
+| ~7,000-9,800 | the movie after the name (Y2R decodes it), subtitles |
+| ~10,000 | burning Tokyo, the first scene under the player's control (circle pad walks, B turns the camera) |
+| ~14,000 | Walter's conversation |
+| ~15,600 | the desert: walking up to Jonathan, his conversation |
+| ~18,000 | the shore with the girl |
+
+What stopped it on the way, and the fix:
+
+- **The bad word list.** After the name is confirmed the game checks it against the console's bad word list
+  (`ngword:`). Ours had the files in a subdirectory and no `version.dat`, so the game's filter object stayed
+  uninitialised and the check read through a null pointer. The archive now has the open list's layout: files in the
+  root, `version.dat` and `0.txt`..`16.txt` (`fs.cpp`, `BuildRomFs`).
+- **`y2r:u`**, the YUV to RGB converter the movie decoder uses: every command, the conversion run at once with the
+  end event signalled (`runtime/y2r.cpp`, adapted from Zakuro). Rotation is not done.
+- **Lighting, fog and projected textures** in burning Tokyo (docs/CTR_GPU.md).
+
+Speed: the walkable 3D scenes draw at about 15-25 frames a second headless on the owner's PC (a busy one), the
+movie decoder runs in the interpreter (129 million instructions by frame 13,000; the hints file of the section above
+recompiles it at the next PLAY). `run --fast-until N` skips drawing until frame N, so a late scene is reached in a few minutes.
+
+Not reached yet: the village where the game proper starts, the first battle and the game's save menu. The
+input script is the next thing to grow.
+
 ## Runtime layout (`src/ctr/`)
 
 Reuses the PS1 host layer: `src/host` (SDL window, settings, the main loop), `src/rendering` (the SDL_gpu device,
