@@ -541,8 +541,8 @@ fn tag(ui: &mut egui::Ui, t: &str, col: Color32) {
     ui.label(RichText::new(t).family(cond()).size(12.0).extra_letter_spacing(1.5).color(col));
 }
 
-/// The SMT IV page tags the options Native does not read yet, and its Engine hint says so. Another branch makes
-/// Native read the same settings files as Classic: once it lands, set this to false (the only place to change).
+/// Native reads Classic's settings and cheat files, except Internal resolution: while that holds, the SMT IV page
+/// tags it CLASSIC ONLY and the Engine hint says so. Set this to false once Native draws at that resolution too.
 const NATIVE_CLASSIC_ONLY: bool = true;
 
 fn classic_only(ui: &mut egui::Ui, limited: bool) {
@@ -1153,7 +1153,7 @@ impl App {
                 }
             });
             if let Some(dir) = &title_dir {
-                // Options the Native engine does not read yet get a tag while it is picked (see NATIVE_CLASSIC_ONLY).
+                // Internal resolution gets a tag while Native is picked (see NATIVE_CLASSIC_ONLY).
                 let limited = NATIVE_CLASSIC_ONLY && co.engine == "native";
                 heading(ui, "ENGINE");
                 grid("ctr_engine_g").show(ui, |ui| {
@@ -1167,7 +1167,7 @@ impl App {
                         hint(ui, if co.engine != "native" {
                             "The tested way to play. Native is PersonaRM's own runtime: try it any time, saves are shared by both."
                         } else if limited {
-                            "PersonaRM's own runtime, still growing. For now it uses Window scale and Mute; options tagged CLASSIC ONLY come with later updates. Esc closes the game. Saves are shared by both."
+                            "PersonaRM's own runtime, still growing. Every option here applies except Internal resolution (tagged CLASSIC ONLY). Esc closes the game. Saves are shared by both."
                         } else {
                             "PersonaRM's own runtime, still growing. Esc closes the game. Saves are shared by both."
                         });
@@ -1180,10 +1180,7 @@ impl App {
                         hint(ui, "Size of the window (both screens). Fullscreen: F11 in the game.");
                     });
                     grid_row(ui, "Screens", |ui| {
-                        ui.horizontal(|ui| {
-                            dirty |= combo(ui, "ctr_layout", &mut co.layout, &[("auto", "Auto"), ("stacked", "Top over bottom"), ("side_by_side", "Side by side"), ("large_top", "Big top, small bottom"), ("top_only", "Top screen only")]);
-                            classic_only(ui, limited);
-                        });
+                        dirty |= combo(ui, "ctr_layout", &mut co.layout, &[("auto", "Auto"), ("stacked", "Top over bottom"), ("side_by_side", "Side by side"), ("large_top", "Big top, small bottom"), ("top_only", "Top screen only")]);
                         hint(ui, "Auto: top screen only with widescreen, else both. F9 / F10 in the game change it until the next PLAY.");
                     });
                     grid_row(ui, "Internal resolution", |ui| {
@@ -1198,10 +1195,7 @@ impl App {
                         hint(ui, "Times the console's resolution the 3D is drawn at. 3x is the default; higher costs more GPU.");
                     });
                 });
-                ui.horizontal(|ui| {
-                    heading(ui, "ENHANCEMENTS");
-                    classic_only(ui, limited);
-                });
+                heading(ui, "ENHANCEMENTS");
                 hint(ui, "All off by default. They apply at the next PLAY; no new preparation is needed.");
                 grid("ctr_enh").show(ui, |ui| {
                     grid_row(ui, "Widescreen", |ui| {
