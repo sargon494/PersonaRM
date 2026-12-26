@@ -332,6 +332,7 @@ static int Run(int argc, char** argv) {
             !(ren = SDL_CreateGPURenderer(nullptr, win)))
             ren = SDL_CreateRenderer(win, nullptr);
         if (win && !ren) SDL_DestroyWindow(win), win = nullptr;
+        if (ren) SDL_SetRenderVSync(ren, 0);  // the GPU renderer's swapchain waits for vsync by default; the loop paces itself
         if (!win && !SDL_CreateWindowAndRenderer("PersonaRM", ww, wh, flags, &win, &ren)) {
             std::cerr << "cannot open a window: " << SDL_GetError() << "\n";
             return 1;
@@ -417,6 +418,8 @@ static int Run(int argc, char** argv) {
     // drawing is the slow part; one is drawn at least each 100 ms
     bool late = false;
     Uint64 drawn_ns = 0;
+    uint64_t seen_skipped = 0, seen_transfers = 0;
+    SDL_Texture* last_shown[2] = {};
     if (window) rt->Gpu().skip_picture = [&] {
         const Uint64 now = SDL_GetTicksNS();
         if (late && now - drawn_ns < 100000000ull) return true;
@@ -488,12 +491,17 @@ static int Run(int argc, char** argv) {
             }
             SDL_RenderClear(ren);
             const Rect* place[2] = {&screens.top, &screens.bottom};
+            // a frame whose picture was skipped (skip_picture) and none drawn: the last pictures again, not a buffer
+            // the game never drew into
+            const auto& gs = rt->Gpu().stats;
+            const bool skipped = gs.skipped != seen_skipped && gs.transfers == seen_transfers;
+            seen_skipped = gs.skipped, seen_transfers = gs.transfers;
             for (int i = 0; i < 2; ++i) {
                 if (place[i]->w <= 0) continue;
-                SDL_Texture* shown = nullptr;
+                SDL_Texture* shown = skipped ? last_shown[i] : nullptr;
                 uint32_t address = 0, stride = 0;
                 personarm::ctr::gpu::Color format{};
-                if (use_gpu && rt->ScreenBuffer(i, &address, &format, &stride) &&
+                if (!shown && use_gpu && rt->ScreenBuffer(i, &address, &format, &stride) &&
                     (shown = gpu.ScreenTexture(i, address, format, stride, i ? 320 : 400, ren)))
                     SDL_SetTextureScaleMode(shown, SDL_SCALEMODE_LINEAR);  // at the internal resolution, smoothed to the window
                 if (!shown) {  // in memory: the software renderer's, or a picture the CPU made
@@ -501,6 +509,7 @@ static int Run(int argc, char** argv) {
                     SDL_UpdateTexture(tex[i], nullptr, px.data(), (i ? 320 : 400) * 4);
                     shown = tex[i];
                 }
+                last_shown[i] = shown;
                 const SDL_FRect r{place[i]->x, place[i]->y, place[i]->w, place[i]->h};
                 SDL_RenderTexture(ren, shown, nullptr, &r);
             }
@@ -514,7 +523,7 @@ static int Run(int argc, char** argv) {
             // a frame each 1/59.83 s; behind time, pictures are skipped to catch up (skip_picture), and only after a
             // stall of a quarter second do the frames go on from now instead
             const Uint64 frame_ns = kCyclesPerFrame * 1000000000ull / kCpuHz, now = SDL_GetTicksNS();
-            late = due_ns && now > due_ns;
+            late = due_ns && now > due_ns + frame_ns;  // a whole frame behind: just after the wait, now is always a bit past due
             if (!due_ns || now > due_ns + 15 * frame_ns) due_ns = now;
             due_ns += frame_ns;
             if (due_ns > now) SDL_DelayPrecise(due_ns - now);

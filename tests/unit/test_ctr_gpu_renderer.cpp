@@ -19,7 +19,7 @@ static int g_checks = 0;
 #define CHECK(c) do { ++g_checks; if (!(c)) { std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); std::abort(); } } while (0)
 
 constexpr uint32_t kBase = 0x20000000;
-static std::vector<uint8_t> g_mem[2] = {std::vector<uint8_t>(0x40000), std::vector<uint8_t>(0x40000)};  // software, GPU
+static std::vector<uint8_t> g_mem[2] = {std::vector<uint8_t>(0x100000), std::vector<uint8_t>(0x100000)};  // software, GPU
 static uint8_t* GuestMem(int m, uint32_t pa, uint32_t size) {
     return pa >= kBase && pa - kBase + uint64_t(size) <= g_mem[m].size() ? &g_mem[m][pa - kBase] : nullptr;
 }
@@ -263,15 +263,59 @@ static void TestSharedAddress(PicaGpu& gpu) {
     gpu.Attach(nullptr);
 }
 
+// The present path: a top-screen picture (a 240x400 linear buffer, stored a column at a time from the bottom up) shown
+// through ScreenTexture on a window's renderer matches the CPU's reading of the same bytes (Runtime::Screen).
+static void TestScreenTexture(PicaGpu& gpu, SDL_Renderer* ren) {
+    std::fill(g_mem[1].begin(), g_mem[1].end(), 0);
+    Pica p([](uint32_t pa, uint32_t n) { return GuestMem(1, pa, n); });
+    gpu.Attach(&p);
+    const uint32_t color = kBase + 0x00000, out = kBase + 0x60000;  // 240x400x4 bytes each, apart
+    Setup(p, 240, 400, color, 0x0B0A0908);
+    p.MemoryFill(color, color + 240 * 400 * 4, 0xFF000000, 0x200);
+    W(p, 0xC0, 0);
+    const float col[4][4] = {{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}, {1, 1, 1, 1}};
+    const float part[4][4] = {{-1, -1, 0, 1}, {0.5f, -1, 0, 1}, {-1, 0.25f, 0, 1}, {0.5f, 0.25f, 0, 1}};
+    Quad(p, part, col);
+    p.DisplayTransfer(color, out, 400u << 16 | 240, 400u << 16 | 240, 0);
+    SDL_Texture* t = gpu.ScreenTexture(0, out, Color::RGBA8, 240 * 4, 400, ren);
+    CHECK(t != nullptr);
+    SDL_Texture* target = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET, 400, 240);
+    CHECK(target && SDL_SetRenderTarget(ren, target));
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);
+    SDL_RenderTexture(ren, t, nullptr, nullptr);
+    SDL_Surface* shot = SDL_RenderReadPixels(ren, nullptr);
+    SDL_SetRenderTarget(ren, nullptr);
+    CHECK(shot != nullptr);
+    SDL_Surface* rgba = SDL_ConvertSurface(shot, SDL_PIXELFORMAT_ABGR8888);
+    CHECK(rgba && rgba->w == 400 && rgba->h == 240);
+    p.SyncMemory(out, 240 * 400 * 4);
+    int worst = 0;
+    for (uint32_t y = 0; y < 240; ++y)
+        for (uint32_t x = 0; x < 400; ++x) {
+            const uint32_t cpu = DecodeColor(Color::RGBA8, &g_mem[1][out - kBase + x * 240 * 4 + (239 - y) * 4]);
+            const uint8_t* g = static_cast<const uint8_t*>(rgba->pixels) + y * rgba->pitch + x * 4;
+            for (int c = 0; c < 3; ++c) worst = std::max(worst, std::abs(int(g[c]) - int(cpu >> (8 * c) & 0xFF)));
+        }
+    if (worst > 2) std::fprintf(stderr, "screen texture differs by %d\n", worst);
+    CHECK(worst <= 2);
+    SDL_DestroySurface(rgba);
+    SDL_DestroySurface(shot);
+    SDL_DestroyTexture(target);
+    gpu.Attach(nullptr);
+}
+
 int main() {
     TestState();
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::printf("unit_test_ctr_gpu_renderer: %d checks passed; no video (%s): GPU part skipped\n", g_checks, SDL_GetError());
         return 0;
     }
+    // a hidden window's GPU renderer, as personarm_ctr's window uses, else a device of its own
+    SDL_Window* win = SDL_CreateWindow("test", 400, 240, SDL_WINDOW_HIDDEN);
+    SDL_Renderer* ren = win ? SDL_CreateGPURenderer(nullptr, win) : nullptr;
     PicaGpu gpu;
     std::string err;
-    if (!gpu.Init(1, &err)) {
+    if (!gpu.Init(1, &err, ren ? SDL_GetGPURendererDevice(ren) : nullptr)) {
         std::printf("unit_test_ctr_gpu_renderer: %d checks passed; no GPU device (%s): GPU part skipped\n", g_checks, err.c_str());
         SDL_Quit();
         return 0;
@@ -279,8 +323,12 @@ int main() {
     TestDraws(gpu);
     TestDrawnTexture(gpu);
     TestSharedAddress(gpu);
+    if (ren) TestScreenTexture(gpu, ren);
+    else std::printf("no GPU renderer for a window: the present path is not checked\n");
     std::printf("unit_test_ctr_gpu_renderer: %d checks passed (%s)\n", g_checks, gpu.Driver());
     gpu.Shutdown();
+    if (ren) SDL_DestroyRenderer(ren);
+    if (win) SDL_DestroyWindow(win);
     SDL_Quit();
     return 0;
 }

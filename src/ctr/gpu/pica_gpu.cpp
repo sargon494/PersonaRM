@@ -1078,6 +1078,8 @@ SDL_Texture* PicaGpu::ScreenTexture(int screen, uint32_t addr, Color format, uin
         SDL_SetPointerProperty(p, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, present_[screen]);
         present_sdl_[screen] = SDL_CreateTextureWithProperties(r, p);
         SDL_DestroyProperties(p);
+        // shown opaque whatever the picture's alpha (the CPU path sets it to 255 too)
+        if (present_sdl_[screen]) SDL_SetTextureBlendMode(present_sdl_[screen], SDL_BLENDMODE_NONE);
     }
     return present_sdl_[screen];
 }
