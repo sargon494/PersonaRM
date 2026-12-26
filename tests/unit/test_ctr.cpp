@@ -431,7 +431,13 @@ static void TestCompile() {
         "    ctx->r[5] = mem_read32(ctx, 0x1FFE) + 2 * (mem_read_span(ctx, 0x1FF0, 32) == 0) + 4 * (mem_write_span(ctx, 0x5000, 4) == 0)\n"
         "              + 8 * (mem_write_span(ctx, 0x1FF0, 16) == (uint8_t *)ctx->write_pages[1] + 0xFF0);\n"
         "    ctx->vfp[1] = vfp_to_s(ctx, sqrtf(vfp_from_s(ctx->vfp[0])));\n    VFP_SET_D(ctx->vfp[2], ctx->vfp[3], sqrt(2.0));\n"
-        "    volatile uint8_t big[8192];\n    big[100] = 7;\n    Context copy = *ctx;\n    ctx->r[4] = big[100] + copy.r[2];\n}\n"
+        "    volatile uint8_t big[8192];\n    big[100] = 7;\n    Context copy = *ctx;\n    ctx->r[4] = big[100] + copy.r[2];\n"
+        // the recompiler's instruction blocks, which prepare simplifies: a compare, then two loads in their order
+        "    uint32_t reg2_ = ctx->r[2], reg9_ = 3;\n    uint8_t flag_n_ = 0, flag_z_ = 0, flag_c_ = 0, flag_v_ = 0;\n"
+        "    {\n    uint32_t b = 0x00000005u;\n    uint32_t a = reg9_;\n    uint32_t r = a - b;\n    flag_n_ = r >> 31; flag_z_ = r == 0;\n"
+        "    flag_c_ = a >= b; flag_v_ = ((a ^ b) & (a ^ r)) >> 31;\n    reg9_ = r;\n    }\n"
+        "    { uint32_t base = reg2_, oa = base - 0xF000u;\n    uint32_t lo = mem_read32(ctx, oa), hi = mem_read32(ctx, oa + 4); reg2_ = lo; reg9_ = hi + reg9_; }\n"
+        "    ctx->r[7] = reg9_;\n    ctx->r[8] = reg2_;\n    ctx->r[9] = flag_n_ | flag_z_ << 1 | flag_c_ << 2 | flag_v_ << 3;\n}\n"
         // the byte operations' fast forms against the lane by lane ones, results and GE flags
         "RECOMP_EXPORT uint32_t media_check(void) {\n    Context c;\n    uint32_t bad = 0, x = 12345;\n"
         "    static const int ops[6][2] = {{5, 4}, {6, 4}, {7, 4}, {5, 7}, {6, 7}, {1, 7}};\n"
@@ -507,6 +513,7 @@ static void TestCompile() {
         const uint64_t bits = vfp[2] | uint64_t(vfp[3]) << 32;
         std::memcpy(&d, &bits, 8);
         CHECK(f == std::sqrt(2.0f) && d == std::sqrt(2.0));
+        CHECK(ctx.r[7] == 0xBEEEFFFEu && ctx.r[8] == 0x11223344u && ctx.r[9] == 1);
     }
 #ifdef _WIN32
     if (h) FreeLibrary(h);
@@ -516,6 +523,37 @@ static void TestCompile() {
     fs::remove_all(dir, ec);
 }
 
+// prepare's rewrite of the generated C (SimplifyGeneratedC): temporaries folded, side effects kept in order,
+// anything else left as it is
+static void TestSimplify() {
+    CHECK(SimplifyGeneratedC("    {\n    uint32_t b = 0x00000010u;\n    uint32_t a = reg0_;\n    uint32_t r = a + b;\n    reg0_ = r;\n    }\n") ==
+          "    {\n    reg0_ = ((uint32_t)(reg0_ + 0x00000010u));\n    }\n");
+    CHECK(SimplifyGeneratedC("    {\n    uint32_t m = reg4_;\n    uint32_t b = m;\n    uint32_t r = b;\n    reg6_ = r;\n    }\n") ==
+          "    {\n    reg6_ = reg4_;\n    }\n");
+    // a result read four times stays a variable; its operands do not
+    CHECK(SimplifyGeneratedC("{ uint32_t b = 0x1u; uint32_t a = reg0_; uint32_t r = a - b; flag_n_ = r >> 31; flag_z_ = r == 0; "
+                             "flag_c_ = a >= b; flag_v_ = ((a ^ b) & (a ^ r)) >> 31; reg0_ = r; }") ==
+          "{\n    uint32_t r = reg0_ - 0x1u;\n    flag_n_ = r >> 31;\n    flag_z_ = r == 0;\n    flag_c_ = reg0_ >= 0x1u;\n"
+          "    flag_v_ = ((reg0_ ^ 0x1u) & (reg0_ ^ r)) >> 31;\n    reg0_ = r;\n    }");
+    // a load into the statement that uses it, its address read again (mem_read32_p)
+    CHECK(SimplifyGeneratedC("{ uint32_t base = reg4_, oa = base + 0x4u;\n    uint32_t v = mem_read32(ctx, oa);\n    reg0_ = v; }") ==
+          "{\n    reg0_ = ((uint32_t)(mem_read32_p(ctx, ((uint32_t)(reg4_ + 0x4u)))));\n    }");
+    // two loads keep their order: the first stays where it is, as the second's load comes between it and its use
+    const std::string two = SimplifyGeneratedC("{ uint32_t lo = mem_read32(ctx, reg1_), hi = mem_read32(ctx, reg2_); reg3_ = lo; reg4_ = hi; }");
+    CHECK(two.find("uint32_t lo = mem_read32_p(ctx, reg1_)") != std::string::npos && two.find("reg4_ = ((uint32_t)(mem_read32_p(ctx, reg2_)))") != std::string::npos &&
+          two.find("reg1_") < two.find("reg2_"));
+    // an operand assigned before a later use is not moved past the assignment
+    CHECK(SimplifyGeneratedC("{ uint32_t a = reg0_; reg0_ = 0x1u; reg1_ = a; }") == "{\n    uint32_t a = reg0_;\n    reg0_ = 0x1u;\n    reg1_ = a;\n    }");
+    // left alone: a macro's braces, a label, a store through a pointer, a block of other types
+    for (const char* same : {"#define SYNC_OUT() do { uint32_t x = reg0_; ctx->r[0] = x; } while (0)\n",
+                             "{ uint32_t a = reg0_; L_00100000: reg1_ = a; }", "{ uint32_t v = reg0_; ctx->r[1] = v; }",
+                             "{ uint64_t p = (uint64_t)reg0_ * reg1_; reg2_ = (uint32_t)p; }", "{ reg0_ = reg1_; }"})
+        CHECK(SimplifyGeneratedC(same) == same);
+    // only addresses without side effects are read twice
+    CHECK(SimplifyGeneratedC("    mem_write16(ctx, reg1_ + 2, reg3_);\n    reg0_ = mem_read8(ctx, ctx->r[1]);\n") ==
+          "    mem_write16_p(ctx, reg1_ + 2, reg3_);\n    reg0_ = mem_read8(ctx, ctx->r[1]);\n");
+}
+
 int main() {
     TestSha256();
     TestCompression();
@@ -523,6 +561,7 @@ int main() {
     TestBadImages();
     TestPrepare();
     TestCodePatches();
+    TestSimplify();
     TestCompile();
     std::cout << "ctr tests passed (" << g_checks << " checks)\n";
     return 0;
