@@ -413,6 +413,31 @@ tail, which the interpreter runs as Zakuro does, and the rest of a block after a
 `RunCode` puts 98% of the game code's time in the generated code itself and about 2% in the host (lookup, run loop,
 interpreter): TinyCC keeps every value on the stack, so what is left to gain is in the generated code, not the runtime.
 
+## Settings and enhancements on Native
+
+`personarm_ctr run --data <data>` reads the files the launcher writes for Classic, so both engines get the same
+options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr_settings`):
+
+- **`<data>/../zakuro/settings.toml`** (top-level keys): `layout` (`stacked`, `side_by_side`, `large_top`,
+  `top_only`, `bottom_only`), `top_shape` (`console`, `wide16x9`, `wide21x9`: the top screen shown that wide),
+  `scale` (when `--scale` is not given), `volume` (0-1, the speakers' gain) and `mute`. The window and `--dump-frame`
+  use the layout (a dump is the window's picture at the console's size, 427x240 for top only at 16:9). In the window,
+  F11 or Alt+Enter toggles fullscreen, F9 moves to the next layout and F10 swaps top only / bottom only, until the run
+  ends. `resolution` is read and not used: the rasterizer draws at the console's resolution (internal resolution
+  needs changes in its core, docs/CTR_GPU.md).
+- **`<data>/cheats/<TITLEID>.txt`** (Citra's format): the cheats that are on run once a frame before the frame, as
+  Classic runs them. The launcher's enhancements are such cheats: each writes its control byte (`0x004EFF00`-`05`),
+  which the overrides prepare compiled in (`games/smt4/overrides`) read, so Widescreen 16:9 / 21:9, Hero and Demon
+  EXP, Macca and Easy Recruit work as on Classic. Only plain writes (code types 0, 1 and 2) run; a cheat with other
+  lines is skipped with a message.
+
+Checked headless (USA, `--fixed-clock`, the title menu script of the section above, 2,400 frames): with the
+Widescreen 16:9 cheat the opening's 3D notice is drawn with a wider view (628 more triangles over the run, frames from
+1100 on differ) and `top_only` + `wide16x9` dumps 427x240 with the notice in its right proportions; `side_by_side`
+dumps 720x240 and `large_top` at 21:9 720x240 with the small bottom screen at the lower right. EXP and recruit were not
+seen in a battle (the script does not reach one): their bytes are written by the same path as the widescreen one, and
+the unit test checks them in memory.
+
 ## Past the title menu: New Game and the opening dream
 
 The same build with `--fixed-clock`, New Game (UP then A on the title menu, which starts on Load Game), A pressed

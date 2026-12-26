@@ -1,0 +1,91 @@
+// Tests for src/ctr/settings: settings.toml keys, the cheat file the launcher writes (the SMT IV enhancements turned
+// on as cheats that write control bytes each frame), and the screen layouts. Synthetic text only, no game data.
+#undef NDEBUG
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+
+#include "ctr/runtime/memory.h"
+#include "ctr/settings.h"
+
+using namespace personarm::ctr;
+
+static int g_checks = 0;
+#define CHECK(c) do { ++g_checks; if (!(c)) { std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); std::abort(); } } while (0)
+
+static void TestSettings() {
+    const CtrSettings d = ParseSettings("");
+    CHECK(d.layout == "stacked" && d.top_shape == "console" && d.scale == 0 && d.volume == 1.0f && !d.mute);
+    // what the launcher writes (toml_set: top-level keys before the first table), plus keys of the runtime's own
+    const CtrSettings s = ParseSettings("\xEF\xBB\xBFlanguage = \"english\"\r\nlayout = \"top_only\"\r\ntop_shape = \"wide16x9\"  # a note\r\n"
+                                        "resolution = 3\r\nscale = 3\r\nvolume = 0.25\r\nmute = true\r\n\r\n[keys]\r\nlayout = \"side_by_side\"\r\n");
+    CHECK(s.layout == "top_only" && s.top_shape == "wide16x9" && s.resolution == 3 && s.scale == 3 && s.volume == 0.25f && s.mute);
+    const CtrSettings bad = ParseSettings("scale = lots\nvolume = 7\nresolution = 99\n");
+    CHECK(bad.scale == 0 && bad.volume == 1.0f && bad.resolution == 8);
+}
+
+static void TestCheats() {
+    // the launcher's format (cheats_merge): a player's cheat that is off, then the enhancements it turned on
+    const char* text =
+        "[Infinite HP]\n*A note\n10123456 0000FFFF\n\n"
+        "[Widescreen 16:9]\n*citra_enabled\n*Set by the PersonaRM launcher at each PLAY.\n204EFF04 00000001\n\n"
+        "[Hero EXP x3]\n*citra_enabled\n*Set by the PersonaRM launcher at each PLAY.\n204EFF01 00000003\n\n"
+        "[Demon EXP x3]\n*citra_enabled\n204EFF03 00000003\n\n"
+        "[Big]\n*citra_enabled\n004EFF08 11223344\n104EFF0C 0000BEEF\n\n"
+        "[Conditional]\n*citra_enabled\nD3000000 00000000\n204EFF0E 00000001\n";
+    const std::vector<Cheat> c = ParseCheats(text);
+    CHECK(c.size() == 6);
+    CHECK(c[0].name == "Infinite HP" && !c[0].enabled && c[0].code.size() == 1);
+    CHECK(c[1].name == "Widescreen 16:9" && c[1].enabled && c[1].supported && c[1].code[0].first == 0x204EFF04 && c[1].code[0].second == 1);
+    CHECK(c[5].enabled && !c[5].supported);
+
+    Memory m;
+    uint32_t pa = 0;
+    CHECK(m.Allocate(Region::Application, 0x1000, false, &pa));
+    m.Map(0x004EF000, pa, 0x1000, true);  // the last page of SMT IV's .bss, where the control bytes are
+    CHECK(ApplyCheats(c, m) == 4);  // the plain ones that are on; not the conditional one
+    uint8_t b[16] = {};
+    CHECK(m.Read(0x004EFF00, b, 16));
+    CHECK(b[4] == 1 && b[1] == 3 && b[3] == 3 && b[0] == 0);  // widescreen 16:9, hero and demon EXP x3, Macca off
+    CHECK(m.Read32(0x004EFF08) == 0x11223344 && b[12] == 0xEF && b[13] == 0xBE && b[14] == 0);
+    // the overrides clear a byte after reading it; the next frame writes it again
+    const uint8_t zero = 0;
+    m.Write(0x004EFF01, &zero, 1);
+    ApplyCheats(c, m);
+    CHECK(m.Read(0x004EFF01, b, 1) && b[0] == 3);
+}
+
+static void TestLayouts() {
+    ScreenLayout l = LayoutScreens("stacked", "console");
+    CHECK(l.width == 400 && l.height == 480 && l.top.x == 0 && l.bottom.x == 40 && l.bottom.y == 240);
+    l = LayoutScreens("top_only", "wide16x9");
+    CHECK(l.height == 240 && l.width > 426.6f && l.width < 426.7f && l.bottom.w == 0);
+    l = LayoutScreens("side_by_side", "console");
+    CHECK(l.width == 720 && l.bottom.x == 400);
+    l = LayoutScreens("large_top", "wide21x9");
+    CHECK(l.width == 720 && l.bottom.x == 560 && l.bottom.y == 120 && l.bottom.w == 160);
+    l = LayoutScreens("bottom_only", "console");
+    CHECK(l.top.w == 0 && l.width == 320);
+    CHECK(NextLayout("stacked") == "side_by_side" && NextLayout("bottom_only") == "stacked" && NextLayout("?") == "stacked");
+    CHECK(OtherScreen("top_only") == "bottom_only" && OtherScreen("stacked") == "stacked");
+
+    // the picture: a top screen with a red left half, the bottom one blue
+    std::vector<uint32_t> top(400 * 240), bottom(320 * 240, 0xFFFF0000);
+    for (int y = 0; y < 240; ++y)
+        for (int x = 0; x < 400; ++x) top[y * 400 + x] = x < 200 ? 0xFF0000FF : 0xFF00FF00;
+    int w = 0, h = 0;
+    std::vector<uint32_t> px = ComposeScreens(LayoutScreens("stacked", "console"), top, bottom, &w, &h);
+    CHECK(w == 400 && h == 480 && px[0] == 0xFF0000FF && px[240 * 400] == 0xFF000000 && px[240 * 400 + 40] == 0xFFFF0000);
+    px = ComposeScreens(LayoutScreens("top_only", "wide16x9"), top, bottom, &w, &h);
+    CHECK(w == 427 && h == 240 && px[212] == 0xFF0000FF && px[215] == 0xFF00FF00 && px[426] == 0xFF00FF00);  // stretched, middle at 213
+    px = ComposeScreens(LayoutScreens("large_top", "console"), top, bottom, &w, &h);
+    CHECK(w == 560 && px[0 * 560 + 450] == 0xFF000000 && px[200 * 560 + 450] == 0xFFFF0000);
+}
+
+int main() {
+    TestSettings();
+    TestCheats();
+    TestLayouts();
+    std::printf("test_ctr_settings: %d checks passed\n", g_checks);
+    return 0;
+}
