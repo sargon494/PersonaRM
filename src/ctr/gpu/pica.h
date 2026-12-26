@@ -216,7 +216,8 @@ public:
     /// skipped (true): its draws and its transfer, so the screen keeps the last one. A window behind time uses it.
     std::function<bool()> skip_picture;
     /// True, once, for a screen buffer whose last picture was skipped (it holds an older picture, or none yet): the
-    /// screen swapping to it keeps showing the buffer it has.
+    /// screen swapping to it keeps showing the buffer it has. Never more than two swaps in a row: a picture the game
+    /// put there some other way (a fill, the CPU) is not held back for good.
     bool TakeSkipped(uint32_t paddr);
     /// Debugging: called for each texture a draw binds (physical address, size, format, its bytes).
     std::function<void(uint32_t paddr, int w, int h, uint32_t format, const uint8_t* data)> on_texture;
@@ -265,6 +266,7 @@ private:
     struct Pool;
     bool skipping_ = false;  // the picture being drawn is skipped (skip_picture)
     std::vector<uint32_t> skipped_;  // where skipped pictures would have gone, until a screen swaps to them
+    int refused_ = 0;  // swaps refused in a row (TakeSkipped)
     std::unique_ptr<Pool> pool_;  // made at the first big triangle
 
     Host host_;

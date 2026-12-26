@@ -930,8 +930,9 @@ void Pica::DisplayTransfer(uint32_t in, uint32_t out, uint32_t in_size, uint32_t
 
 bool Pica::TakeSkipped(uint32_t paddr) {
     const auto i = std::find(skipped_.begin(), skipped_.end(), paddr);
-    if (i == skipped_.end()) return false;
+    if (i == skipped_.end()) return refused_ = 0, false;
     skipped_.erase(i);
+    if (++refused_ > 2) return refused_ = 0, false;
     return true;
 }
 
