@@ -313,10 +313,11 @@ bool AddHints(const fs::path& file, const std::vector<uint32_t>& found) {
     return WriteText(file, text);
 }
 
-bool CompileGameCode(const fs::path& dir, const fs::path& library, int* patched, const std::function<void(int)>& progress, std::string* err) {
+bool CompileGameCode(const fs::path& dir, const fs::path& library, int* patched, const std::function<void(int)>& progress, std::string* err,
+                     bool code_patches) {
     *patched = 0;
 #ifndef PRM_HAVE_TCC
-    (void)dir; (void)library; (void)progress;
+    (void)dir; (void)library; (void)progress; (void)code_patches;
     *err = "this build of personarm_ctr has no compiler";
     return false;
 #else
@@ -363,7 +364,7 @@ bool CompileGameCode(const fs::path& dir, const fs::path& library, int* patched,
     for (const fs::path& f : sources) {
         std::string text = ReadText(f);
         for (const CodePatch& p : kCodePatches) {
-            if (text.find(p.anchor) == std::string::npos) continue;
+            if (!code_patches || text.find(p.anchor) == std::string::npos) continue;
             if (!ApplyCodePatch(&text, p, err)) { *err = f.generic_u8string() + ": " + *err; return false; }
             ++*patched;
         }
@@ -444,17 +445,19 @@ int Prepare(const PrepareOptions& o) {
     Cartridge c;
     std::string err;
     if (!c.Open(image.u8string(), &err)) return Fail(err.rfind(image.u8string(), 0) == 0 ? err : image.u8string() + ": " + err);
-    if (!CheckImage(c, kSmt4TitleId, &err))
-        return Fail(image.u8string() + ": " + err + " (Shin Megami Tensei IV, USA)");
+    const CtrTitle* title = FindCtrTitle(c.program_id);
+    if (!CheckImage(c, title ? title->id : kSmt4TitleId, &err))
+        return Fail(image.u8string() + ": " + err + " (Shin Megami Tensei IV or IV: Apocalypse)");
     std::string code_hash;
     for (const ExeFsFile& e : c.exefs)
         if (e.name == ".code") code_hash = HexHash(e.hash);
-    Line("  Shin Megami Tensei IV (USA), " + c.product_code + ", every hash ok");
+    Line("  " + std::string(title->name) + ", " + c.product_code + ", every hash ok");
     progress(1, 100);
 
     const fs::path library = out / kLibrary, stamp = out / "smt4.key", gen = out / "c";
     std::vector<std::pair<std::string, std::string>> overrides;
-    for (const fs::path& f : OverrideFiles(game / "overrides")) overrides.emplace_back(f.filename().u8string(), ReadText(f));
+    if (title->enhancements)
+        for (const fs::path& f : OverrideFiles(game / "overrides")) overrides.emplace_back(f.filename().u8string(), ReadText(f));
     const std::vector<uint32_t> hints = ReadHints(out / kHintsFile);
     const std::string key = CacheKey(c.program_id, code_hash, overrides, hints);
     if (ReadText(stamp) == key && fs::is_regular_file(library, ec)) {
@@ -496,7 +499,9 @@ int Prepare(const PrepareOptions& o) {
     SetEnv("XDG_DATA_HOME", hint_home.u8string());
 #endif
     shown = -1;
-    const int rc = Run({recompiler.u8string(), "build", image.u8string(), gen.u8string(), "--overrides", (game / "overrides").u8string()},
+    std::vector<std::string> args = {recompiler.u8string(), "build", image.u8string(), gen.u8string()};
+    if (title->enhancements) args.insert(args.end(), {"--overrides", (game / "overrides").u8string()});
+    const int rc = Run(args,
                        [&](const std::string& l) {
                            // what it says about compiling is about the no-op compiler: the real one is step 3; its
                            // note on the hints names another program, and our own line above says it
@@ -515,8 +520,8 @@ int Prepare(const PrepareOptions& o) {
     step(3, "compiling the game's code");
     shown = -1;
     int patched = 0;
-    if (!CompileGameCode(gen, library, &patched, [&](int pct) { progress(3, pct); }, &err)) return Fail(err);
-    if (patched != kCodePatchCount) {
+    if (!CompileGameCode(gen, library, &patched, [&](int pct) { progress(3, pct); }, &err, title->enhancements)) return Fail(err);
+    if (patched != (title->enhancements ? kCodePatchCount : 0)) {
         fs::remove(library, ec);
         return Fail("the recompiled code does not have every place the enhancements hook into");
     }

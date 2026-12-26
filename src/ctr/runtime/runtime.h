@@ -165,6 +165,7 @@ public:
     int current = -1;
     bool reschedule = false;
     uint32_t heap_top = kHeapVaddr;
+    uint32_t linear_base = kLinearVaddr;  // the linear heap's virtual address, from the exheader's kernel version (Load)
 
     uint32_t NewObject(Kind kind, const std::string& name);
     uint32_t NewHandle(uint32_t object);

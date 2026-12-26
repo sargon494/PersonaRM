@@ -389,7 +389,7 @@ static int Run(int argc, char** argv) {
     char title_id[24];
     std::snprintf(title_id, sizeof title_id, "%016llX.txt", static_cast<unsigned long long>(c.exheader.program_id));
     PauseMenu menu(ren, settings, data.empty() ? "" : (fs::u8path(data) / ".." / "zakuro" / "settings.toml").u8string(),
-                   data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id == kSmt4TitleId, &cheats, rt.get());
+                   data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id, &cheats, rt.get());
 #endif
     bool quit = false, paused = false, quit_all = false;
 #ifdef PRM_CTR_WINDOW

@@ -280,7 +280,43 @@ the release.
 
 The same pipeline for the other three images measured above.
 
-Done when: each reaches the title screen from the launcher.
+What changed:
+
+- **prepare** takes the four title ids (`kCtrTitles`, `src/ctr/prepare.h`): SMT IV USA `00040000000E5C00` and Japan
+  `0004000000088A00`, IV: Apocalypse USA `000400000019A200` and Europe `00040000001A6B00`. Only the USA SMT IV gets the
+  enhancements: `games/smt4/overrides` and the code patches hook into its addresses, so the others are recompiled
+  without `--overrides` and without the patches. The cache key already holds the title id; hints and the rest are the
+  same, so nothing per game was needed beyond the table (no `games/` folder of their own).
+- **Native runtime**, two gaps IV: Apocalypse hit before its first frame: it is built for kernel 2.50, and from
+  kernel 2.44 the linear heap is at `0x30000000` instead of `0x14000000` (`Runtime::linear_base`, set by `Load` from
+  the exheader); it asks where with `svcGetProcessInfo` type 20 (svc `0x2B`, now done for types 0, 2 and 20). It
+  opens `APT:A` rather than `APT:U` (the same commands). Japan needed nothing.
+- **Launcher**: SMT IV's card takes the US or the Japanese image in its one image field; a fourth card,
+  **Shin Megami Tensei IV: Apocalypse**, takes the US or the European one. The image's title id picks the title's
+  folder (`ctr/<title>`: its prepared code and saves, `ctr_image_title`); an older `launcher.json` gets the new card and
+  SMT IV's Japanese id (`add_new_games`). The Enhancements section says they are for the US SMT IV only on the others;
+  the in-game menu names the title and hides them too.
+
+Measured on the owner's PC (headless, `--fixed-clock --mute`, software renderer, A pressed through the boot notices,
+then UP and A on the title menu and A every 60 frames):
+
+| image | prepare (first time) | C written | Native |
+|---|---|---|---|
+| SMT IV Japan | 25 s | 196 MiB, 174 files | save data formatted, notice, title menu (~1,700), New Game, the dream, name entry on the Japanese keyboard (~6,500) |
+| IV: Apocalypse USA | 54 s | 300 MiB, 270 files | title menu (~1,900), New Game, difficulty, the opening movie with subtitles, "2038 A.D. Tokyo" (~7,500) |
+| IV: Apocalypse Europe | 85 s | 300 MiB, 268 files | the same frames as USA |
+
+The first runs noted 55 (Japan) and 158-163 (Apocalypse) entry points for the hints; after one more prepare with them
+IV: Apocalypse USA interprets 5.3 million instructions instead of 9.5 million over the same 7,500 frames and notes no
+new one. Classic (the shipped game program) runs Japan and Apocalypse USA's libraries 2,400 frames headless as well.
+The USA SMT IV is unchanged (prepare applies the same 5 patches; the same title menu frames).
+
+Not done: the enhancements for the other three (their addresses differ; widescreen and the multipliers would need
+their own patches); the launcher's "about 15 s" is the US SMT IV's time, IV: Apocalypse takes about a minute; the
+title menu's "Import SMTIV Save" of IV: Apocalypse was not tried. Nothing was played past the openings.
+
+Done when: each reaches the title screen from the launcher. **Done on Native headless; from the launcher not yet
+played by the owner.**
 
 ## References
 

@@ -68,8 +68,8 @@ impl Region {
 
 // ── 3DS cartridge images (.3ds / .cci), read by personarm_ctr ──
 
-/// 3DS titles the launcher recognises: title id, name, region. Only a library entry's own ids are playable;
-/// the others are listed as "not supported yet".
+/// 3DS titles the launcher recognises: title id, name, region. Each is played from the library entry that lists it
+/// (SMT IV: US and Japan; IV: Apocalypse: US and Europe).
 const CTR_TITLES: [(&str, &str, Region); 4] = [
     ("00040000000E5C00", "Shin Megami Tensei IV", Region::Us),
     ("0004000000088A00", "Shin Megami Tensei IV", Region::Japan),
@@ -378,8 +378,12 @@ pub fn identify_cached(cache: &mut Cache, path: &Path) -> Result<Disc, String> {
 
 // ── what the launcher says about a disc ──
 
-/// Slot this disc belongs to for `game`: "ja", "en", or None (promo, other region, other game).
+/// Slot this disc belongs to for `game`: "ja", "en", or None (promo, other region, other game). A 3DS entry has
+/// one image field ("en"), whatever the region: the image's title id says which release it is.
 pub fn slot_of(game: &Game, d: &Disc) -> Option<&'static str> {
+    if game.platform == crate::model::CTR {
+        return game.serials.contains(&d.serial).then_some("en");
+    }
     (game.serials.contains(&d.serial) && !PROMO_SERIALS.contains(&d.serial.as_str())).then(|| Region::of(&d.serial).slot()).flatten()
 }
 
@@ -395,7 +399,7 @@ pub fn verdict(game: &Game, slot: &str, r: &Result<Disc, String>) -> (bool, Stri
     }
     let short = game.name.split(':').next().unwrap_or(&game.name);
     if let (Some((name, region)), false) = (ctr, game.serials.contains(&d.serial)) {
-        return (false, format!("{name} ({}) is not supported yet", region.label()));
+        return (false, format!("{name} ({}): set it on its own page", region.label()));
     }
     if !game.serials.contains(&d.serial) {
         return (false, format!("Not {short} (found {})", d.serial));
@@ -404,7 +408,7 @@ pub fn verdict(game: &Game, slot: &str, r: &Result<Disc, String>) -> (bool, Stri
         return (false, format!("This is the Disc 2 promo ({}), not the game disc", d.serial));
     }
     let region = Region::of(&d.serial);
-    if region.slot().is_some_and(|s| s != slot) {
+    if ctr.is_none() && region.slot().is_some_and(|s| s != slot) {
         let field = if slot == "ja" { "English" } else { "Japanese" };
         return (false, format!("{} release: use the {field} disc field", region.label()));
     }
@@ -664,8 +668,12 @@ mod tests {
         let smt4 = crate::model::LauncherConfig::default().games.remove(2);
         let d = |s: &str| Ok(Disc { serial: s.into(), problem: None });
         assert_eq!(verdict(&smt4, "en", &d("00040000000E5C00")), (true, "US release (00040000000E5C00)".into()));
-        assert_eq!(verdict(&smt4, "en", &d("000400000019A200")), (false, "Shin Megami Tensei IV: Apocalypse (US) is not supported yet".into()));
-        assert_eq!(verdict(&smt4, "en", &d("0004000000088A00")), (false, "Shin Megami Tensei IV (Japan) is not supported yet".into()));
+        assert_eq!(verdict(&smt4, "en", &d("000400000019A200")), (false, "Shin Megami Tensei IV: Apocalypse (US): set it on its own page".into()));
+        // Japan is a release of the same entry, in its one image field
+        assert_eq!(verdict(&smt4, "en", &d("0004000000088A00")), (true, "Japan release (0004000000088A00)".into()));
+        assert_eq!(slot_of(&smt4, &Disc { serial: "0004000000088A00".into(), problem: None }), Some("en"));
+        let apocalypse = crate::model::LauncherConfig::default().games.remove(3);
+        assert_eq!(verdict(&apocalypse, "en", &d("00040000001A6B00")), (true, "Europe release (00040000001A6B00)".into()));
         assert!(verdict(&smt4, "en", &Ok(Disc { serial: "00040000000E5C00".into(), problem: Some("x".into()) })).1.starts_with("Image damaged"));
         assert_eq!(slot_of(&smt4, &Disc { serial: "00040000000E5C00".into(), problem: None }), Some("en"));
         assert_eq!(slot_of(&smt4, &Disc { serial: "000400000019A200".into(), problem: None }), None); // never put in the slot
