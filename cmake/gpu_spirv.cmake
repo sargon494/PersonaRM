@@ -1,9 +1,10 @@
-# cmake -DSRC=gpu_renderer.cpp -DOUT=dir -DGLSLANG=glslangValidator [-DSHADERS=name;stage;...] [-DHEADER=gpu_spirv.h] -P gpu_spirv.cmake
+# cmake -DSRC=gpu_renderer.cpp -DOUT=dir -DGLSLANG=glslangValidator [-DSHADERS=name,stage,...] [-DHEADER=gpu_spirv.h] -P gpu_spirv.cmake
 # Compiles a GPU renderer's HLSL (raw strings `const char* <name> = R"(...)";` in SRC, the same source D3D12
 # compiles at run time) to SPIR-V for SDL_gpu's Vulkan backend: OUT/HEADER with one uint32_t array per shader
 # (<name>_spv). Persona 2's renderer (the defaults) and the 3DS one (ctr/gpu/pica_gpu.cpp) use it. Generated at
 # build time, never committed (docs/GPU_RENDERER.md).
 file(READ "${SRC}" text)
+string(REPLACE "," ";" SHADERS "${SHADERS}")
 if(NOT SHADERS)
     set(SHADERS kShaderVs vert kShaderPs frag kShaderDisplay frag)
 endif()

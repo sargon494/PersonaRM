@@ -480,7 +480,8 @@ bool PicaGpu::Init(uint32_t scale, std::string* err, SDL_GPUDevice* device) {
     pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
     pi.fragment_shader = blit_depth_ps_;
-    pi.target_info = {nullptr, 0, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, true};
+    pi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    pi.target_info.has_depth_stencil_target = true;
     pi.depth_stencil_state.enable_depth_test = true;
     pi.depth_stencil_state.enable_depth_write = true;
     pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
@@ -559,7 +560,8 @@ SDL_GPUGraphicsPipeline* PicaGpu::BlitPipeline(SDL_GPUTextureFormat f) {
     pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
     SDL_GPUColorTargetDescription ct{};
     ct.format = f;
-    pi.target_info = {&ct, 1, SDL_GPU_TEXTUREFORMAT_INVALID, false};
+    pi.target_info.color_target_descriptions = &ct;
+    pi.target_info.num_color_targets = 1;
     return pipes_[key] = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
 }
 
@@ -589,7 +591,10 @@ SDL_GPUGraphicsPipeline* PicaGpu::Pipeline(uint64_t key) {
     pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;  // culled on the CPU
     const bool depth = key >> 41 & 1;
-    pi.target_info = {&ct, 1, depth ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT : SDL_GPU_TEXTUREFORMAT_INVALID, depth};
+    pi.target_info.color_target_descriptions = &ct;
+    pi.target_info.num_color_targets = 1;
+    pi.target_info.depth_stencil_format = depth ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT : SDL_GPU_TEXTUREFORMAT_INVALID;
+    pi.target_info.has_depth_stencil_target = depth;
     if (depth) {
         pi.depth_stencil_state.enable_depth_test = true;
         pi.depth_stencil_state.enable_depth_write = key >> 40 & 1;
@@ -1212,10 +1217,12 @@ void PicaGpu::Flush(bool wait) {
     cur_valid_ = false;
     ++flush_id_;
     // textures no draw has bound for a while go (decoded anew they come back under a new id)
-    if (textures_.size() > 512)
-        for (auto it = textures_.begin(); it != textures_.end();)
+    if (textures_.size() > 512) {
+        for (auto it = textures_.begin(); it != textures_.end();) {
             if (it->second.used + 600 < flush_id_) SDL_ReleaseGPUTexture(dev_, it->second.tex), it = textures_.erase(it);
             else ++it;
+        }
+    }
 }
 
 } // namespace personarm::ctr::gpu

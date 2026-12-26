@@ -343,7 +343,7 @@ if(PRM_WITH_SDL3)
             add_dependencies(prm_gpu_shaders prm_gpu_spirv)
             target_link_libraries(personarm_sdl PRIVATE prm_gpu_shaders)
             set(pica_spirv_dir ${CMAKE_BINARY_DIR}/generated/pica_spirv)
-            set(pica_shaders "kShaderVs;vert;kShaderPs;frag;kShaderBlitVs;vert;kShaderBlitPs;frag;kShaderBlitDepthPs;frag")
+            set(pica_shaders "kShaderVs,vert,kShaderPs,frag,kShaderBlitVs,vert,kShaderBlitPs,frag,kShaderBlitDepthPs,frag")  # commas: a shell splits at semicolons
             add_custom_command(OUTPUT ${pica_spirv_dir}/pica_spirv.h
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${pica_spirv_dir}
                 COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/ctr/gpu/pica_gpu.cpp -DOUT=${pica_spirv_dir}
