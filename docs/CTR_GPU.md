@@ -137,7 +137,7 @@ picks it with `--renderer gpu|software` or settings.toml's `native_renderer` (gp
 software, with a line on stderr, when no device can be made; `--resolution N` (settings.toml's `resolution`, the
 launcher's Internal resolution, 3 by default) is the internal resolution, 1-8 times the console's.
 
-**What stays on the CPU:** command lists, vertex loading and the vertex shader, primitive assembly, clipping, culling
+**What stays on the CPU:** command lists, vertex loading and the vertex shader (eight vertices at a time, below), primitive assembly, clipping, culling
 and the sixteenth-pixel snap (all in `Pica`, which hands each triangle on in window coordinates), and texture decoding
 (`Pica::Bind`'s decoded textures, uploaded once per decode, ETC1 and every other format included). **On the GPU:**
 rasterizing, perspective-correct interpolation, the three texture units (nearest and bilinear with the software's
@@ -179,7 +179,46 @@ including the game's code; the PC was in use, so a few ms either way):
 | the capital (29000-29400) | 11 | 2.7 | 2.5 |
 
 A real window at 3x keeps 59.8 frames a second through the opening (3,400 frames, 52 pictures skipped while loading;
-software skipped 970 in the same stretch). In burning Tokyo most of what is left is the CPU's vertex shader.
+software skipped 970 in the same stretch). In burning Tokyo most of what was left was the CPU's vertex shader (below).
+
+**The vertex shader, eight vertices at a time.** Burning Tokyo shades 14,000 distinct vertices a frame (27,700
+indexed, about 16 draws), all through one uber-shader of about 98 instructions a vertex: a third of them flow control
+(CALL, IFU, IFC, CALLC into skinning and lighting subroutines), then MOV, DP4, MUL. The interpreter decoded every
+operand of every instruction for every vertex, about 15 ns an instruction, so the vertex path cost 50 million CPU
+cycles a frame (summed over the threads). Now (`shader.cpp`):
+
+- Each program is decoded once (`ShaderProgram::Load`, again only when the code or swizzles change): registers,
+  swizzles, negation and write masks taken apart, in one register file (v, r, c, o in a row).
+- `ShaderProgram::RunBatch` runs `kShaderLanes` (8) vertices together, each register component a row of lanes, so
+  a swizzle picks rows and each decoded instruction does eight vertices' work with SSE (two rows of four). Flow
+  control on uniforms (CALL, CALLU, IFU, JMPU, LOOP) is the same for every lane; an IFC or CALLC whose condition
+  differs between lanes runs each side for the lanes that take it, writes masked, as a GPU does. Anything that would
+  split the lanes for good (a JMPC or BREAKC that differs, END or LOOP inside a divided region, a bad instruction, too
+  many steps) gives up, and those eight run one by one with `Run`: a shader has no side effects, so the result is the
+  same. In the scenes below every batch ran together but 200 of 164,000 in the battle.
+- The products keep the PICA's 0 * inf = 0, the dot products add left to right as before, SSE's max and min are the
+  old `x > y ? x : y`: the outputs are the old interpreter's bit for bit (`unit_test_ctr_shader` runs 3,000 random
+  programs, every opcode and field, special values and diverging lanes, against the old interpreter kept in the
+  test; the frames below are byte for byte the same PNGs).
+- `Draw` finds each attribute loader's memory once per draw instead of per vertex and attribute, and finds repeated
+  indices with a flat table instead of a hash map.
+
+CPU cycles spent loading and shading vertices (all threads, `QueryThreadCycleTime`, a 400-frame stretch at 1x, the
+battle's 200 at 4x; the same frames dumped by both builds, identical):
+
+| scene | vertices a frame | before, Mcycles a frame | after | |
+|---|---|---|---|---|
+| title menu (1300-1700) | 135 | 0.6 | 0.4 | |
+| the opening dream (3000-3400) | 940 | 3.7-4.0 | 1.7-2.0 | 2x |
+| burning Tokyo (10400-10800) | 14,100 | 50-51 | 19.2-19.7 | 2.6x |
+| the first battle (2600-2800, 4x) | 6,550 | 26.5-26.8 | 9.7-10.1 | 2.7x |
+
+The capital (29000-29400) draws no vertex arrays. At 4 GHz Tokyo's vertices went from about 12.5 ms of CPU time a
+frame to 5, spread over the threads. Of what is left, 60% is `RunBatch` (about 100 cycles a decoded instruction for
+eight vertices) and 40% loading attributes and moving them in and out of lanes. The first battle costs about the
+same at 1x and 4x on the CPU side; what grows with the resolution is the GPU's work. Next: translate each program
+to native code (x86-64 SSE, or C through libtcc as the recompiler does) so the per-instruction decoding and copies
+go too, or run the vertex shader on the GPU.
 
 Shortcuts, each marked in the code: the CPU reading or writing a buffer's bytes directly (not through GSP) is not
 seen; depth buffers are never read back; a buffer drawn over in another shape keeps its own old picture there; a

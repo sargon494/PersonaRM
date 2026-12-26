@@ -237,13 +237,15 @@ void Pica::FixedAttribute(uint32_t word) {
     std::memcpy(immediate_[immediate_count_], v, 16);
     if (++immediate_count_ < (regs[kInputs] & 0xF) + 1) return;
     immediate_count_ = 0;
-    float in[16][4] = {};
+    float r[kShaderRegs][4] = {};
     const uint64_t map = regs[kVsInMap] | uint64_t(regs[kVsInMap + 1]) << 32;
-    for (uint32_t a = 0; a <= (regs[kInputs] & 0xF); ++a) std::memcpy(in[map >> (4 * a) & 0xF], immediate_[a], 16);
+    for (uint32_t a = 0; a <= (regs[kInputs] & 0xF); ++a) std::memcpy(r[map >> (4 * a) & 0xF], immediate_[a], 16);
     if (skip_draws || skipping_) return;
     NoteMissing();
+    program_.Load(vs);
+    std::memcpy(r[0x20], vs.f, sizeof vs.f);
     Vertex vx;
-    if (!Shade(in, &vx)) { ++stats.unknown; stats.missing |= kMissingShaderLimit; }
+    if (!Shade(r, &vx)) { ++stats.unknown; stats.missing |= kMissingShaderLimit; }
     Assemble(vx);
 }
 
@@ -285,9 +287,13 @@ void Pica::LoadVertex(uint32_t index, float in[16][4]) const {
     for (uint32_t a = 0; a <= (regs[kInputs] & 0xF) && a < 12; ++a) std::memcpy(in[map >> (4 * a) & 0xF], attr[a], 16);
 }
 
-bool Pica::Shade(const float attrs[16][4], Vertex* v) const {
-    float out[16][4] = {};
-    const bool ok = RunShader(vs, regs[kVsEntry] & 0xFFFF, attrs, out);
+bool Pica::Shade(float (*r)[4], Vertex* v) const {
+    const bool ok = program_.Run(vs, regs[kVsEntry] & 0xFFFF, r);
+    Output(r + kShaderOut, v);
+    return ok;
+}
+
+void Pica::Output(const float (*out)[4], Vertex* v) const {
     float sem[24] = {};
     const uint32_t mask = regs[kVsOutMask], total = regs[kOutTotal] & 7;
     for (uint32_t i = 0, k = 0; i < 16 && k < total; ++i) {
@@ -306,7 +312,6 @@ bool Pica::Shade(const float attrs[16][4], Vertex* v) const {
     v->uv0w = sem[16];
     std::memcpy(v->quat, sem + 4, 16);
     std::memcpy(v->view, sem + 18, 12);
-    return ok;
 }
 
 void Pica::Draw(bool indexed) {
@@ -321,22 +326,111 @@ void Pica::Draw(bool indexed) {
     const uint8_t* ip = indexed ? host_(indices, count * (wide ? 2 : 1)) : nullptr;
     if (indexed && !ip) return;
     // each distinct vertex shaded once, on several threads when there are many, then assembled in order
-    std::unordered_map<uint32_t, uint32_t> slot_of;  // index -> its place in `unique`
     std::vector<uint32_t> unique, slots(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        uint32_t index = regs[kFirst] + i;
-        if (indexed) index = wide ? uint32_t(ip[2 * i] | ip[2 * i + 1] << 8) : ip[i];
-        const auto it = slot_of.emplace(index, uint32_t(unique.size())).first;
-        if (it->second == unique.size()) unique.push_back(index);
-        slots[i] = it->second;
+    if (indexed) {
+        if (slot_of_.empty()) slot_of_.assign(0x10000, ~0u);  // index -> its place in `unique`, ~0 for none yet
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t index = wide ? uint32_t(ip[2 * i] | ip[2 * i + 1] << 8) : ip[i];
+            if (slot_of_[index] == ~0u) { slot_of_[index] = uint32_t(unique.size()); unique.push_back(index); }
+            slots[i] = slot_of_[index];
+        }
+        for (uint32_t index : unique) slot_of_[index] = ~0u;
+    } else {
+        unique.resize(count);
+        for (uint32_t i = 0; i < count; ++i) unique[i] = slots[i] = i;
+        for (uint32_t& index : unique) index += regs[kFirst];
     }
+    program_.Load(vs);
+
+    // the attribute loaders read straight from memory, each found once for the draw's range of indices (LoadVertex
+    // looks every attribute of every vertex up); LoadVertex itself where a loader's range is not all there
+    struct Source { const uint8_t* p; uint32_t stride, attr, type, n; };
+    Source sources[12 * 12];
+    int nsources = 0;
+    bool direct = !unique.empty();
+    uint32_t lo = ~0u, hi = 0;
+    {
+        for (uint32_t index : unique) { lo = std::min(lo, index); hi = std::max(hi, index); }
+        const uint64_t formats = regs[kAttribFmtLo] | uint64_t(regs[kAttribFmtHi] & 0xFFFF) << 32;
+        const uint32_t fixed = regs[kAttribFmtHi] >> 16 & 0xFFF;
+        static const uint32_t kSize[4] = {1, 1, 2, 4};
+        for (uint32_t l = 0; l < 12 && direct; ++l) {
+            const uint32_t* r = regs + kLoaders + 3 * l;
+            const uint32_t comps = r[2] >> 28, stride = r[2] >> 16 & 0xFF;
+            if (!comps) continue;
+            const uint64_t order = r[1] | uint64_t(r[2] & 0xFFFF) << 32;
+            uint32_t offset = 0;
+            for (uint32_t c = 0; c < comps; ++c) {
+                const uint32_t a = order >> (4 * c) & 0xF;
+                if (a >= 12) { offset = ((offset + 3) & ~3u) + (a - 11) * 4; continue; }  // padding
+                const uint32_t f = formats >> (4 * a) & 0xF, type = f & 3, n = (f >> 2) + 1, size = kSize[type];
+                offset = (offset + size - 1) & ~(size - 1);
+                if (!(fixed >> a & 1)) {
+                    const uint32_t first = base + r[0] + lo * stride + offset;
+                    const uint8_t* p = host_(first, (hi - lo) * stride + n * size);
+                    if (!p) { direct = false; break; }
+                    sources[nsources++] = {p, stride, a, type, n};
+                }
+                offset += n * size;
+            }
+        }
+    }
+    const uint64_t in_map = regs[kVsInMap] | uint64_t(regs[kVsInMap + 1]) << 32;
+    auto load = [&](uint32_t index, float in[16][4]) {
+        if (!direct) { LoadVertex(index, in); return; }
+        float attr[12][4];
+        std::memcpy(attr, fixed_, sizeof attr);
+        for (int k = 0; k < nsources; ++k) {
+            const Source& src = sources[k];
+            const uint8_t* p = src.p + size_t(index - lo) * src.stride;
+            float* v = attr[src.attr];
+            v[0] = 0; v[1] = 0; v[2] = 0; v[3] = 1;
+            for (uint32_t i = 0; i < src.n; ++i) {
+                switch (src.type) {
+                case 0: v[i] = float(int8_t(p[i])); break;
+                case 1: v[i] = float(p[i]); break;
+                case 2: { int16_t h; std::memcpy(&h, p + 2 * i, 2); v[i] = float(h); break; }
+                default: std::memcpy(&v[i], p + 4 * i, 4);
+                }
+            }
+        }
+        for (uint32_t a = 0; a <= (regs[kInputs] & 0xF) && a < 12; ++a) std::memcpy(in[in_map >> (4 * a) & 0xF], attr[a], 16);
+    };
     std::vector<Vertex> shaded(unique.size());
     std::atomic<uint64_t> failed{0};
+    // kShaderLanes vertices at a time (ShaderProgram::RunBatch), one by one where they cannot run together
     auto shade = [&](int part, int parts) {
-        for (size_t k = size_t(part); k < unique.size(); k += size_t(parts)) {
-            float in[16][4] = {};
-            LoadVertex(unique[k], in);
-            if (!Shade(in, &shaded[k])) ++failed;
+        const uint32_t entry = regs[kVsEntry] & 0xFFFF;
+        const size_t n = unique.size();
+        ShaderBatch b;
+        for (int q = 0x20; q < 0x80; ++q)
+            for (int c = 0; c < 4; ++c)
+                for (int l = 0; l < kShaderLanes; ++l) b.r[q][c][l] = vs.f[q - 0x20][c];
+        float r[kShaderRegs][4];
+        std::memcpy(r[0x20], vs.f, sizeof vs.f);
+        for (size_t k0 = size_t(part) * kShaderLanes; k0 < n; k0 += size_t(parts) * kShaderLanes) {
+            std::memset(b.r, 0, sizeof b.r[0] * 0x20);  // inputs not loaded and temporaries start at 0, as do outputs
+            std::memset(b.r[kShaderOut], 0, sizeof b.r[0] * 16);
+            for (int l = 0; l < kShaderLanes; ++l) {  // a short last batch repeats its last vertex
+                float in[16][4] = {};
+                load(unique[std::min(k0 + size_t(l), n - 1)], in);
+                for (int q = 0; q < 16; ++q)
+                    for (int c = 0; c < 4; ++c) b.r[q][c][l] = in[q][c];
+            }
+            const bool together = program_.RunBatch(vs, entry, b);
+            for (size_t k = k0; k < std::min(k0 + kShaderLanes, n); ++k) {
+                if (together) {
+                    float out[16][4];
+                    for (int q = 0; q < 16; ++q)
+                        for (int c = 0; c < 4; ++c) out[q][c] = b.r[kShaderOut + q][c][k - k0];
+                    Output(out, &shaded[k]);
+                    continue;
+                }
+                std::memset(r, 0, 0x20 * 16);
+                std::memset(r[kShaderOut], 0, 16 * 16);
+                load(unique[k], r);
+                if (!Shade(r, &shaded[k])) ++failed;
+            }
         }
     };
     if (unique.size() < kParallelVertices) shade(0, 1);
