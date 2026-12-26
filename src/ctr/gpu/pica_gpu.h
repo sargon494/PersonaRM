@@ -58,6 +58,7 @@ struct Surface {
     Kind kind = kColor;
     bool gpu_newer = false;     // drawn since memory last got its bytes
     bool stale = false;         // memory or another shape of these bytes holds newer ones: copied again before the next use
+    uint32_t synced_from = 0, synced_to = 0;  // while gpu_newer, bytes (from addr) memory holds as the GPU does: a band Fill did
     uint64_t used = 0;
     uint64_t version = 0;       // counts writes, for `sampled`
     SDL_GPUTexture* tex = nullptr;

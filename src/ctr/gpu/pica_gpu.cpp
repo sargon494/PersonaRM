@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 
 #include "rendering/gpu_device.h"
@@ -955,8 +954,8 @@ void PicaGpu::Triangle(Pica& p, const Vertex* v, const float win[3][4]) {
         ops_.push_back(op);
     }
     ops_.back().count += 3;
-    cur_color_->gpu_newer = true;
-    if (cur_depth_) cur_depth_->gpu_newer = true;
+    cur_color_->gpu_newer = true, cur_color_->synced_to = 0;
+    if (cur_depth_) cur_depth_->gpu_newer = true, cur_depth_->synced_to = 0;
     const float W = float(cur_color_->w), H = float(cur_color_->h);
     for (int i = 0; i < 3; ++i) {
         const Vertex& x = v[i];
@@ -982,7 +981,8 @@ void PicaGpu::Triangle(Pica& p, const Vertex* v, const float win[3][4]) {
 bool PicaGpu::Sync(uint32_t addr, uint32_t size) {
     bool wrote = false;
     for (auto& s : surfaces_)
-        if (s->gpu_newer && s->Overlaps(addr, size)) Readback(s.get()), wrote = true;
+        if (s->gpu_newer && s->Overlaps(addr, size) && !(addr >= s->addr + s->synced_from && addr + size <= s->addr + s->synced_to))
+            Readback(s.get()), wrote = true;
     return wrote;
 }
 
@@ -1018,6 +1018,47 @@ void PicaGpu::Fill(Pica&, uint32_t start, uint32_t end, uint32_t value, uint32_t
         }
         return;
     }
+    // a band of whole rows of the one buffer there, in step with memory or newer (SMT IV clears 160 of its 400 rows
+    // under a movie each picture): filled on the GPU through the scissor, instead of read back, filled and sent again
+    Surface* band = nullptr;
+    int others = 0;
+    for (auto& sp : surfaces_)
+        if (sp->Overlaps(start, end - start)) band = sp.get(), ++others;
+    const uint32_t strip = band ? band->w * 8 * band->BytesPerPixel() : 0;
+    if (others == 1 && band->kind != Surface::kLinear && width == band->BytesPerPixel() && !band->stale && start >= band->addr &&
+        end <= band->addr + band->Bytes() && (start - band->addr) % strip == 0 && (end - band->addr) % strip == 0) {
+        const bool depth = band->kind == Surface::kDepth;
+        uint32_t texel;
+        if (depth) {
+            const float f = float(value & (width == 2 ? 0xFFFFu : 0xFFFFFFu)) / (width == 2 ? 65535.0f : 16777215.0f);
+            std::memcpy(&texel, &f, 4);
+        } else {
+            uint8_t b[4];
+            std::memcpy(b, &value, 4);
+            texel = DecodeColor(Color(band->format), b);
+        }
+        Op up;
+        up.kind = Op::kUpload;
+        up.dst = Temp(1, 1, depth);
+        up.first = Stage(&texel, 4, 1, 64 * 4);
+        up.count = 64;
+        up.w = up.h = 1;
+        ops_.push_back(up);
+        const BlitParams b{{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {1, 1, 0, 0}};  // every pixel the one texel
+        Blit(up.dst, band->tex, band->w * scale_, band->h * scale_, b, depth, band->host);
+        // rows straight (the file's head): memory's strip k is the surface's rows 8k-8k+7
+        const uint32_t r0 = (start - band->addr) / strip * 8, r1 = (end - band->addr) / strip * 8;
+        ops_.back().scissor[1] = int32_t(r0 * scale_), ops_.back().scissor[2] = int32_t(band->w * scale_), ops_.back().scissor[3] = int32_t((r1 - r0) * scale_);
+        ++band->version;
+        // memory gets the fill too (Pica::MemoryFill): those bytes need no reading back (SMT IV sends that band, black,
+        // to the bottom screen under a movie)
+        const uint32_t from = start - band->addr, to = end - band->addr;
+        if (band->gpu_newer && band->synced_to && from <= band->synced_to && to >= band->synced_from)
+            band->synced_from = std::min(band->synced_from, from), band->synced_to = std::max(band->synced_to, to);
+        else if (band->gpu_newer)
+            band->synced_from = from, band->synced_to = to;
+        return;
+    }
     Sync(start, end - start);  // a part of what the GPU holds: in memory, the fill goes over it there
     Written(start, end - start);
 }
@@ -1047,7 +1088,7 @@ bool PicaGpu::Transfer(Pica&, uint32_t in, uint32_t out, uint32_t in_size, uint3
     BlitParams b{{fx, 0, 0, 0}, {0, flipv ? -fy : fy, 0, 0}, {0.5f - 0.5f * fx, (flipv ? float(oh) * k * fy : 0.0f) + 0.5f - 0.5f * fy, 0, 0}, {sx, sy, 0, 0}};
     Blit(src->tex, dst->tex, ow * scale_, rows * scale_, b, false, dst->host);
     Overwrite(dst);
-    dst->gpu_newer = true;
+    dst->gpu_newer = true, dst->synced_to = 0;
     if (!out_tiled) Flush();  // a picture is done: the GPU starts on it
     return true;
 }
@@ -1071,7 +1112,7 @@ bool PicaGpu::Copy(Pica& p, uint32_t in, uint32_t out, uint32_t size, uint32_t i
     BlitParams b{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 0, 0}, {1, 1, 0, 0}};
     Blit(src->tex, dst->tex, src->w * scale_, src->h * scale_, b, false, dst->host);
     Overwrite(dst);
-    dst->gpu_newer = true;
+    dst->gpu_newer = true, dst->synced_to = 0;
     p.Invalidate(out, span);
     return true;
 }
@@ -1198,6 +1239,10 @@ void PicaGpu::Flush(bool wait) {
                 SDL_GPUGraphicsPipeline* bp = op.depth ? blit_depth_pipe_ : BlitPipeline(SDL_GPUTextureFormat(op.pipe));
                 if (!bp) { end_rp(); break; }
                 SDL_BindGPUGraphicsPipeline(rp, bp);
+                if (op.scissor[2]) {  // a band (Fill)
+                    const SDL_Rect sc{op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]};
+                    SDL_SetGPUScissor(rp, &sc);
+                }
                 const SDL_GPUTextureSamplerBinding sb{op.src, sampler_};
                 SDL_BindGPUFragmentSamplers(rp, 0, &sb, 1);
                 SDL_PushGPUFragmentUniformData(cb, 0, &op.blit, sizeof op.blit);

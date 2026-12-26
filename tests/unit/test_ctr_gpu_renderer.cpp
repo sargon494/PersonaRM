@@ -207,6 +207,24 @@ static void TestDraws(PicaGpu& gpu) {
     }, 3) <= 3);
 }
 
+// A band of whole rows filled over a drawn buffer (SMT IV under a movie): filled on the GPU in its place, and memory's
+// copy of the band is sent on without reading the buffer back; the whole buffer then matches the software's.
+static void TestBandFill(PicaGpu& gpu) {
+    const uint32_t color = kBase + 0x10000, strip = 64 * 8 * 4;  // 8 rows of the 64x32 RGBA8 buffer
+    const uint64_t readbacks = gpu.counters.readbacks;
+    CHECK(Compare(gpu, color, 64 * 32 * 4, [&](Pica& p) {
+        Setup(p, 64, 32, color, 0x0B0A0908);
+        W(p, 0xC0, 0);
+        const float col[4][4] = {{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}, {1, 1, 1, 1}};
+        Quad(p, kFull, col);
+        p.MemoryFill(color + strip, color + 3 * strip, 0xFF00FF00, 0x200);  // rows 8-23
+        p.SyncMemory(color + strip, 2 * strip);  // the band: memory has it already
+        p.SyncMemory(color + 2 * strip, strip);
+    }, 2) <= 2);
+    CHECK(gpu.counters.readbacks == readbacks + 1);  // the compared buffer only
+    for (uint32_t i = strip; i < 3 * strip; i += 4) CHECK(GuestMem(1, color + i, 4) && std::memcmp(GuestMem(1, color + i, 4), GuestMem(0, color + i, 4), 4) == 0);
+}
+
 // A buffer drawn, then sampled by the next draw into another (render to texture): the GPU samples its own picture,
 // nothing read back, and the result matches the software's, orientation included.
 static void TestDrawnTexture(PicaGpu& gpu) {
@@ -321,6 +339,7 @@ int main() {
         return 0;
     }
     TestDraws(gpu);
+    TestBandFill(gpu);
     TestDrawnTexture(gpu);
     TestSharedAddress(gpu);
     if (ren) TestScreenTexture(gpu, ren);
