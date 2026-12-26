@@ -454,6 +454,8 @@ two walkable scenes. Frame numbers are from those runs and repeat exactly:
 | ~14,000 | Walter's conversation |
 | ~15,600 | the desert: walking up to Jonathan, his conversation |
 | ~18,000 | the shore with the girl |
+| ~19,000-26,000 | the opening movie (logo, the kingdom) |
+| ~29,000 | the capital with Issachar; "Who will you talk to?" from ~30,000 |
 
 What stopped it on the way, and the fix:
 
@@ -469,8 +471,8 @@ Speed: the walkable 3D scenes draw at about 15-25 frames a second headless on th
 movie decoder runs in the interpreter (129 million instructions by frame 13,000; the hints file of the section above
 recompiles it at the next PLAY). `run --fast-until N` skips drawing until frame N, so a late scene is reached in a few minutes.
 
-Not reached yet: the village where the game proper starts, the first battle and the game's save menu. The
-input script is the next thing to grow.
+Not reached yet: the castle (B on the talk menu opens the kingdom map; Mikado Castle is its last entry), the first
+battle and the game's save menu. The input script is the next thing to grow.
 
 ## Runtime layout (`src/ctr/`)
 
