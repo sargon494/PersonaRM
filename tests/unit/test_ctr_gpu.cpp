@@ -352,6 +352,11 @@ static void TestLighting() {
     const float back[4] = {1, 0, 0, 0};      // half a turn about x: the normal faces away
     l.Shade(t, back, view, tex, primary, secondary);
     CHECK(std::fabs(primary[0] - 0.2f) < 1e-6f && primary[1] == 0.0f);
+    // the normal worked out once for a triangle gives what the quaternion gives per pixel
+    float normal[3], again[4], again2[4];
+    Lighting::Normal(back, normal);
+    l.Shade(t, back, view, tex, again, again2, normal);
+    CHECK(again[0] == primary[0] && again[1] == primary[1] && again2[0] == secondary[0]);
 }
 
 // Fog: a table of factor 0 turns a red quad into the fog's color.

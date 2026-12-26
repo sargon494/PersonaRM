@@ -551,8 +551,17 @@ void Pica::Rasterize(const Vertex* v) {
                          && (st.scale & 0x30003) == 0 && !(i < 4 && (regs[kTevBuffer] >> (8 + i) & 0x11));
     }
     bool uses_primary = false;  // else its four divisions a pixel are skipped
+    bool uses_fragment = false;  // the fragment lighting colors (sources 1 and 2): else lighting is not worked out
     for (int i = 0; i < 6; ++i)
-        for (int k = 0; k < 3 && !passthrough[i]; ++k) uses_primary |= (stages[i].src >> (4 * k) & 0xF) < 2 || (stages[i].src >> (16 + 4 * k) & 0xF) < 2;
+        for (int k = 0; k < 3 && !passthrough[i]; ++k) {
+            // an input the operation ignores (the second and third of a replace) is not read
+            auto inputs = [](uint32_t op) { return op == 0 ? 1 : op == 4 || op == 8 || op == 9 ? 3 : 2; };
+            const uint32_t rgb = stages[i].src >> (4 * k) & 0xF, alpha = stages[i].src >> (16 + 4 * k) & 0xF;
+            for (const uint32_t src : {k < inputs(stages[i].comb & 0xF) ? rgb : 0xFu, k < inputs(stages[i].comb >> 16 & 0xF) ? alpha : 0xFu}) {
+                uses_primary |= src < 2;
+                uses_fragment |= src == 1 || src == 2;
+            }
+        }
     const uint32_t tex_config = regs[kTexConfig], update = regs[kTevBuffer];
     const uint32_t alpha_test = regs[kAlphaTest], blend = regs[kBlend];
     const bool blending = regs[kColorOp] >> 8 & 1, write_color = regs[kColorWrite] & 0xF;
@@ -562,7 +571,7 @@ void Pica::Rasterize(const Vertex* v) {
     for (int u = 0; u < 3; ++u)
         if (tex_config >> u & 1) textures[u] = Bind(u);
     Lighting lighting;
-    const bool lit = lighting.Read(regs);
+    const bool lit = uses_fragment && lighting.Read(regs);  // the title menu leaves lighting on for draws that never read it
     // fog: mixed in after the combiners by the fragment's depth, through the table
     const bool fog = (regs[kTevBuffer] & 7) == 5, fog_flip = regs[kTevBuffer] >> 16 & 1;
     const Rgba8 fog_color = Unpack(regs[0x0E1]);
@@ -582,6 +591,12 @@ void Pica::Rasterize(const Vertex* v) {
         if (d < 0) for (float& c : flipped[k].quat) c = -c;
     }
     const Vertex* w[3] = {&flipped[0], &flipped[1], &flipped[2]};
+    // corners that share their quaternion (a flat surface, as the title menu's lit sprites) give every pixel the same
+    // normal: worked out once, unless a bump map changes it per pixel
+    float normal[3] = {};
+    const bool same_normal = lit && !lighting.bump && !std::memcmp(w[0]->quat, w[1]->quat, sizeof w[0]->quat) &&
+                             !std::memcmp(w[0]->quat, w[2]->quat, sizeof w[0]->quat);
+    if (same_normal) Lighting::Normal(w[0]->quat, normal);
     const S* sv[3] = {&s[order[0]], &s[order[1]], &s[order[2]]};
     const Rgba8 buffer_color = Unpack(regs[kTevBufferColor]);
     const Rgba8 konst[6] = {Unpack(stages[0].konst), Unpack(stages[1].konst), Unpack(stages[2].konst), Unpack(stages[3].konst),
@@ -662,12 +677,14 @@ void Pica::Rasterize(const Vertex* v) {
                 }
 
                 if (lit) {  // the fragment colors for sources 1 and 2
-                    float q[4], view[3], t[4][4] = {}, out[2][4];
-                    for (int c = 0; c < 4; ++c) q[c] = attr(offsetof(Vertex, quat) + 4 * c);
+                    float q[4] = {}, view[3], t[4][4] = {}, out[2][4];
+                    if (!same_normal)
+                        for (int c = 0; c < 4; ++c) q[c] = attr(offsetof(Vertex, quat) + 4 * c);
                     for (int c = 0; c < 3; ++c) view[c] = attr(offsetof(Vertex, view) + 4 * c);
-                    for (int u = 0; u < 3; ++u)
-                        for (int c = 0; c < 4; ++c) t[u][c] = float(tex[u].c[c]) / 255;
-                    lighting.Shade(light_tables_, q, view, t, out[0], out[1]);
+                    if (lighting.bump || lighting.shadow)  // the only terms that read the textures
+                        for (int u = 0; u < 3; ++u)
+                            for (int c = 0; c < 4; ++c) t[u][c] = float(tex[u].c[c]) / 255;
+                    lighting.Shade(light_tables_, q, view, t, out[0], out[1], same_normal ? normal : nullptr);
                     for (int k = 0; k < 2; ++k)
                         for (int c = 0; c < 4; ++c) frag[k].c[c] = int(out[k][c] * 255);
                     source[1] = &frag[0];

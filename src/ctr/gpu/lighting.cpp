@@ -121,11 +121,21 @@ bool Lighting::Read(const uint32_t* regs) {
     return true;
 }
 
-void Lighting::Shade(const LightTables& t, const float quat_in[4], const float view_in[3], const float tex[4][4], float primary[4],
-                     float secondary[4]) const {
+void Lighting::Normal(const float quat_in[4], float normal[3]) {
     float q[4] = {0, 0, 0, 1};
     const float len = std::sqrt(quat_in[0] * quat_in[0] + quat_in[1] * quat_in[1] + quat_in[2] * quat_in[2] + quat_in[3] * quat_in[3]);
     if (len > 0) for (int i = 0; i < 4; ++i) q[i] = quat_in[i] / len;
+    const V3 n = Rotate(q, {0, 0, 1});
+    for (int i = 0; i < 3; ++i) normal[i] = n[i];
+}
+
+void Lighting::Shade(const LightTables& t, const float quat_in[4], const float view_in[3], const float tex[4][4], float primary[4],
+                     float secondary[4], const float* fixed_normal) const {
+    float q[4] = {0, 0, 0, 1};
+    if (!fixed_normal) {
+        const float len = std::sqrt(quat_in[0] * quat_in[0] + quat_in[1] * quat_in[1] + quat_in[2] * quat_in[2] + quat_in[3] * quat_in[3]);
+        if (len > 0) for (int i = 0; i < 4; ++i) q[i] = quat_in[i] / len;
+    }
     const V3 view = {view_in[0], view_in[1], view_in[2]};
     float sh[4] = {1, 1, 1, 1};
     if (shadow) for (int i = 0; i < 4; ++i) sh[i] = shadow_invert ? 1 - tex[shadow_unit][i] : tex[shadow_unit][i];
@@ -136,19 +146,21 @@ void Lighting::Shade(const LightTables& t, const float quat_in[4], const float v
     } else if (bump == 2) {
         for (int i = 0; i < 3; ++i) surface_tangent[i] = tex[bump_unit][i] * 2 - 1;
     }
-    const V3 normal = Rotate(q, surface_normal);
+    const V3 normal = fixed_normal ? V3{fixed_normal[0], fixed_normal[1], fixed_normal[2]} : Rotate(q, surface_normal);
     const V3 tangent = config == 8 ? Rotate(q, surface_tangent) : surface_tangent;  // only the last configuration reads it
     const V3 norm_view = needs_view ? Normalized(view) : V3{};
     float diffuse_sum[4] = {0, 0, 0, 1}, specular_sum[4] = {0, 0, 0, 1};
     for (int slot = 0; slot < count; ++slot) {
         const Light& l = lights[slot];
-        const V3 lv = l.directional ? l.direction : Normalized({l.position[0] + view[0], l.position[1] + view[1], l.position[2] + view[2]});
+        // the light's way from the surface; its length is also the distance the attenuation reads
+        const V3 to = {l.position[0] + view[0], l.position[1] + view[1], l.position[2] + view[2]};
+        const float far = l.directional && !l.distance ? 0.0f : std::sqrt(Dot(to, to));
+        const V3 lv = l.directional ? l.direction : V3{to[0] / far, to[1] / far, to[2] / far};
         V3 half{}, half_unit{};
         if (needs_half) { half = {norm_view[0] + lv[0], norm_view[1] + lv[1], norm_view[2] + lv[2]}; half_unit = Normalized(half); }
         float distance = 1;
         if (l.distance) {
-            const V3 off = {-view[0] - l.position[0], -view[1] - l.position[1], -view[2] - l.position[2]};
-            const float place = std::clamp(l.scale * std::sqrt(Dot(off, off)) + l.bias, 0.0f, 1.0f);
+            const float place = std::clamp(l.scale * far + l.bias, 0.0f, 1.0f);
             const float entry = std::clamp(std::floor(place * 256), 0.0f, 255.0f);
             distance = t.Lookup(kDistance + l.number, uint8_t(entry), place * 256 - entry);
         }

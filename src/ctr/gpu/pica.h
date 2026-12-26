@@ -129,7 +129,12 @@ struct Lighting {
     bool Read(const uint32_t* regs);
     /// The primary (diffuse) and secondary (specular) fragment colors, 0..1, of a pixel whose surface quaternion and
     /// view vector the vertices interpolated; tex is what texture units 0-3 sampled there (0..1).
-    void Shade(const LightTables& t, const float quat[4], const float view[3], const float tex[4][4], float primary[4], float secondary[4]) const;
+    /// `normal`, when given, is the surface normal Normal() made from the quaternion (no bump map): the same for
+    /// every pixel of a triangle whose corners share their quaternion, so worked out once.
+    void Shade(const LightTables& t, const float quat[4], const float view[3], const float tex[4][4], float primary[4], float secondary[4],
+               const float* normal = nullptr) const;
+    /// The surface normal (0, 0, 1) turned by the quaternion, normalised first, as Shade works it out without a bump map.
+    static void Normal(const float quat[4], float normal[3]);
 };
 
 /// Reaches guest memory: the host bytes of [paddr, paddr + size), or null when they are not all in one memory.
