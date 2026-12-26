@@ -87,6 +87,21 @@ int TexelBits(uint32_t format);
 /// Texel (x, y) of a tiled texture `width` texels wide, rows counted as stored (from the bottom), as 0xAABBGGRR.
 uint32_t DecodeTexel(uint32_t format, const uint8_t* data, uint32_t width, uint32_t x, uint32_t y);
 
+/// Texture unit 0's types (GPUREG_TEXUNIT0_PARAM bits 28-30); units 1 and 2 are always 2D.
+enum TexType : uint32_t { kTex2D, kTexCube, kTexShadow2D, kTexProjection, kTexShadowCube, kTexDisabled };
+/// The cube map face (0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z) direction (u, v, w) points at, the coordinates (s, t) on it
+/// (0..1) and the size of its largest component (a shadow cube's depth). Faces in the order of their addresses.
+int CubeFace(float u, float v, float w, float* s, float* t, float* major);
+/// A shadow texture's texel (RGBA8 as a shadow pass leaves it: depth in alpha, blue, green from the top byte, density
+/// in red) against a fragment's depth (24 bits): the density where nothing nearer was drawn, 0 in the shadow.
+inline uint32_t ShadowTest(uint32_t texel, int64_t z) {
+    const int64_t ref = int64_t(texel >> 24) << 16 | int64_t(texel >> 16 & 0xFF) << 8 | int64_t(texel >> 8 & 0xFF);
+    return ref >= z ? texel & 0xFF : 0;
+}
+/// A shadow pass's pixel (fragment operation mode 3) into the 4 bytes of the color buffer at `p`: the nearest depth
+/// (24 bits, top byte first), and the lowest density, attenuated by GPUREG_SHADOW `reg` (constant, linear).
+void ShadowWrite(uint8_t* p, uint32_t depth, uint32_t density, uint32_t reg);
+
 /// One shader unit's program and uniforms.
 struct ShaderUnit {
     uint32_t code[512] = {}, swizzle[128] = {};
@@ -300,7 +315,9 @@ private:
     void Triangle(const Vertex& a, const Vertex& b, const Vertex& c);
     void Rasterize(const Vertex* v);
     using Texture = BoundTexture;
-    static uint32_t Sample(const Texture& t, float s, float v);
+    /// A texel through the unit's filter and wrap modes; face >= 0: of that cube face; shadow_z >= 0: shadow texels
+    /// tested against that depth (24 bits).
+    static uint32_t Sample(const Texture& t, float s, float v, int face = -1, int64_t shadow_z = -1);
     void FixedAttribute(uint32_t word);
     void Write(uint32_t id, uint32_t value, uint32_t mask);
 

@@ -4,7 +4,7 @@
 // (texture filtering in 1/256ths, the combiners on 0..255), so the two backends draw the same pictures up to
 // rounding: the GPU rasterizes and interpolates in its own precision, blends in floats and keeps every color buffer
 // in 8 bits per channel. The combiners, fog and fragment lighting follow the software path (and so Zakuro's
-// zakuro-gpu, MIT, THIRD_PARTY_NOTICES.md).
+// zakuro-gpu, MIT, THIRD_PARTY_NOTICES.md); shadow and cube textures follow Azahar (GPLv3 or later, the same file).
 //
 // Coordinates: a surface's row r is the buffer's row r in memory (TiledOffset's y), which is the window's row
 // height - 1 - y; so uploads, readbacks and display transfers copy rows straight.
@@ -76,9 +76,29 @@ int4 Texel(Texture2D<float4> t, int x, int y, uint border, int m) {
     if (x < 0 || y < 0) return Unpack(border);
     return int4(t.Load(int3(x, y, m)) * 255.0 + 0.5);
 }
-int4 Sample(Texture2D<float4> t, uint4 p, float2 st) {
+// a shadow texel (Pica's ShadowTest): its density where nothing nearer than z was drawn, 0 in the shadow; lit off the texture
+int ShadowTexel(Texture2D<float4> t, int x, int y, int z) {
+    if (x < 0 || y < 0) return 255;
+    int4 c = int4(t.Load(int3(x, y, 0)) * 255.0 + 0.5);
+    return (c.a << 16 | c.b << 8 | c.g) >= z ? c.r : 0;
+}
+// face >= 0: of that cube face (six stacked from +x down); z >= 0: a shadow texture's texels tested against z
+int4 Sample(Texture2D<float4> t, uint4 p, float2 st, int face, int z) {
     int w = int(p.z), h = int(p.w);
     if (w == 0) return int4(0, 0, 0, 0);
+    if (face >= 0) h /= 6;
+    int row = face >= 0 ? face * h : 0;
+    if (z >= 0) {  // shadow textures: always filtered, as the software
+        uint zs = (p.x >> 12) & 7u, zt = (p.x >> 8) & 7u;
+        float zu = st.x * w - 0.5, zv = st.y * h - 0.5;
+        int zx = int(floor(zu)), zy = int(floor(zv));
+        int zax = int((zu - zx) * 256), zay = int((zv - zy) * 256);
+        int xa = Wrap(zx, w, zs), xb = Wrap(zx + 1, w, zs), ya = Wrap(zy, h, zt), yb = Wrap(zy + 1, h, zt);
+        int sa = ya < 0 ? -1 : ya + row, sb = yb < 0 ? -1 : yb + row;
+        int top = ShadowTexel(t, xa, sa, z) * (256 - zax) + ShadowTexel(t, xb, sa, z) * zax;
+        int bottom = ShadowTexel(t, xa, sb, z) * (256 - zax) + ShadowTexel(t, xb, sb, z) * zax;
+        return int4(1, 1, 1, 1) * ((top * (256 - zay) + bottom * zay + 32768) >> 16);
+    }
     // an HD pack's replacement has mipmaps (made on the GPU): the level the pixel's footprint asks for, so a big
     // picture drawn small does not shimmer. The game's own textures have one level and keep the software's sampling.
     uint tw, th, levels;
@@ -92,11 +112,16 @@ int4 Sample(Texture2D<float4> t, uint4 p, float2 st) {
     }
     uint ws = (p.x >> 12) & 7u, wt = (p.x >> 8) & 7u;
     float u = st.x * w, v = st.y * h;
-    if (((p.x >> 1) & 1u) == 0u) return Texel(t, Wrap(int(floor(u)), w, ws), Wrap(int(floor(v)), h, wt), p.y, m);
+    if (((p.x >> 1) & 1u) == 0u) {
+        int ny = Wrap(int(floor(v)), h, wt);
+        return Texel(t, Wrap(int(floor(u)), w, ws), ny < 0 ? -1 : ny + row, p.y, m);
+    }
     float fu = u - 0.5, fv = v - 0.5;
     int x0 = int(floor(fu)), y0 = int(floor(fv));
     int ax = int((fu - x0) * 256), ay = int((fv - y0) * 256);
     int xa = Wrap(x0, w, ws), xb = Wrap(x0 + 1, w, ws), ya = Wrap(y0, h, wt), yb = Wrap(y0 + 1, h, wt);
+    if (ya >= 0) ya += row;
+    if (yb >= 0) yb += row;
     int4 top = Texel(t, xa, ya, p.y, m) * (256 - ax) + Texel(t, xb, ya, p.y, m) * ax;
     int4 bottom = Texel(t, xa, yb, p.y, m) * (256 - ax) + Texel(t, xb, yb, p.y, m) * ax;
     return (top * (256 - ay) + bottom * ay + 32768) >> 16;
@@ -218,13 +243,26 @@ POut main(VOut i) {
     int4 primary = int4(saturate(i.col) * 255 + 0.5);
     uint cfg = misc.w;
     int4 t0 = int4(0, 0, 0, 0), t1 = t0, t2 = t0;
-    if (cfg & 1u) {
+    if (cfg & 1u) {  // unit 0's types as Pica::Rasterize; extra.y: GPUREG_TEXUNIT0_SHADOW
         float2 st = i.uv01.xy;
-        if (extra.y != 0u) st /= i.uv2.z;  // projected
-        t0 = Sample(tex0, texp[0], st);
+        float q = i.uv2.z, zref = abs(q);
+        uint type = (texp[0].x >> 28) & 7u;
+        int face = -1, z = -1;
+        if (type == 3u || (type == 2u && (extra.y & 1u) == 0u)) st /= q;  // projected; a shadow texture unless orthographic
+        if (type == 1u || type == 4u) {  // the cube face as CubeFace
+            float3 c = float3(st, q), a = abs(c);
+            float2 uv;
+            if (a.x > a.y && a.x > a.z) { face = c.x > 0 ? 0 : 1; zref = a.x; uv = float2(c.x > 0 ? -c.z : c.z, -c.y); }
+            else if (a.y > a.z) { face = c.y > 0 ? 2 : 3; zref = a.y; uv = float2(c.x, c.y > 0 ? c.z : -c.z); }
+            else { face = c.z > 0 ? 4 : 5; zref = a.z; uv = float2(c.z > 0 ? c.x : -c.x, -c.y); }
+            if (zref == 0) zref = 1;
+            st = uv / zref * 0.5 + 0.5;
+        }
+        if (type == 2u || type == 4u) z = max(0, int(min(zref, 1.0) * 16777215.0) - int((extra.y >> 1) & 0x7FFFFFu) * 2);
+        if (type != 5u) t0 = Sample(tex0, texp[0], st, face, z);
     }
-    if (cfg & 2u) t1 = Sample(tex1, texp[1], i.uv01.zw);
-    if (cfg & 4u) t2 = Sample(tex2, texp[2], (cfg >> 13) & 1u ? i.uv01.zw : i.uv2.xy);
+    if (cfg & 2u) t1 = Sample(tex1, texp[1], i.uv01.zw, -1, -1);
+    if (cfg & 4u) t2 = Sample(tex2, texp[2], (cfg >> 13) & 1u ? i.uv01.zw : i.uv2.xy, -1, -1);
 
     int4 frag0 = primary, frag1 = int4(0, 0, 0, 255);
     if (extra.z != 0u) {
@@ -416,7 +454,8 @@ void ReadFragState(const uint32_t* regs, const float fog[128][2], const BoundTex
     s->depth[0] = F24(regs[kDepthScale]), s->depth[1] = F24(regs[kDepthOffset]), s->depth[2] = (regs[kDepthMap] & 1) ? 0.0f : 1.0f;
     s->depth[3] = depth ? (df == 0 ? 65535.0f : 16777215.0f) : 0.0f;
     s->extra[0] = regs[kFogColor];
-    s->extra[1] = (regs[kTexConfig] & 1) && (tex[0].params >> 28 & 7) == 3;
+    const uint32_t type0 = s->tex[0][0] >> 28 & 7;  // unit 0's type; a shadow texture's parameters
+    s->extra[1] = type0 == kTexShadow2D || type0 == kTexShadowCube ? regs[0x08B] : 0;
     if ((regs[kTevBuffer] & 7) == 5) std::memcpy(s->fog, fog, sizeof s->fog);
     if (!lit) return;
     const Lighting& l = *lit;

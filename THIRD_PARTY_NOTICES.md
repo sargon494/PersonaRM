@@ -62,6 +62,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### 3DS shadows and cube maps (`src/ctr/gpu/texture.cpp`, `pica.cpp`, `pica_gpu.cpp`)
+
+- **Azahar** (github.com/azahar-emu/azahar), Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project,
+  GPLv3 or any later version (as PersonaRM): the shadow pass's depth and density writes, the shadow texture test and
+  the cube map's face selection are adapted from its software renderer (`src/video_core/renderer_software`) and its
+  fragment shader generator (`src/video_core/shader/generator/glsl_fs_shader_gen.cpp`).
+
 ### 3DS texture packs (`src/ctr/gpu/texture_pack.cpp`)
 
 - **Azahar** (github.com/azahar-emu/azahar), Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project,
