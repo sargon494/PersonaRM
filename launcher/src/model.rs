@@ -330,7 +330,7 @@ pub const HOST_ACTIONS: [(&str, &str, &str, &str); 11] = [
     ("skip_fmv", "Skip movies", "F3", "b"),
     ("text_speed", "Text speed", "F4", "a"),
     ("toggle_fullscreen", "Fullscreen", "Alt+Return", ""),
-    ("quit", "Quit (asks first)", "Escape", ""),
+    ("quit", "Menu (Quit is there)", "Escape", ""),
 ];
 
 /// Gamepad buttons offered, SDL names: (name, label).
@@ -939,6 +939,70 @@ pub fn ctr_apply(home: &std::path::Path, o: &CtrOptions) -> std::io::Result<()> 
     Ok(())
 }
 
+/// After a 3DS game: what its in-game menu (either engine's) changed in settings.toml and the cheat file, back into
+/// the launcher's options, so the next PLAY (`ctr_apply`) writes those rather than the old ones. True if any changed.
+pub fn ctr_read_back(home: &std::path::Path, o: &mut CtrOptions, scale: &mut u32) -> bool {
+    let (old, old_scale) = (o.clone(), *scale);
+    let text = std::fs::read_to_string(home.join("zakuro").join("settings.toml")).unwrap_or_default();
+    let mut table = String::new();
+    let mut top = BTreeMap::new();
+    for line in strip_bom(&text).lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            table = t.trim_start_matches('[').split(']').next().unwrap_or("").trim().to_string();
+            continue;
+        }
+        let Some((k, v)) = t.split_once('=') else { continue };
+        let (k, v) = (k.trim(), v.trim());
+        let v = match v.strip_prefix('"') {
+            Some(r) => r.split('"').next().unwrap_or("").to_string(),
+            None => v.split('#').next().unwrap_or("").trim().to_string(),
+        };
+        match table.as_str() {
+            "" => {
+                top.insert(k.to_string(), v);
+            }
+            "keys" if o.keys.contains_key(k) && !v.is_empty() => {
+                o.keys.insert(k.into(), v);
+            }
+            "pad" if o.pad.contains_key(k) && !v.is_empty() => {
+                o.pad.insert(k.into(), v);
+            }
+            _ => {}
+        }
+    }
+    if let Some(shape) = top.get("top_shape") {
+        o.widescreen = match shape.as_str() { "wide16x9" => "16:9", "wide21x9" => "21:9", _ => "off" }.into();
+    }
+    // a layout "auto" already gives stays "auto"
+    if let Some(l) = top.get("layout").filter(|l| ctr_settings(o)[0].1 != format!("\"{l}\"")) {
+        o.layout = l.clone();
+    }
+    if let Some(n) = top.get("scale").and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=8).contains(n)) {
+        *scale = n;
+    }
+    let title = home.file_name().unwrap_or_default().to_string_lossy();
+    if let Some(cheats) = std::fs::read_to_string(home.join("data").join("cheats").join(format!("{title}.txt"))).ok().filter(|_| title == SMT4_TITLE) {
+        let (mut name, mut exp, mut macca, mut recruit) = (String::new(), 1, 1, false);
+        for l in strip_bom(&cheats).lines().map(str::trim) {
+            if l.len() >= 2 && l.starts_with('[') && l.ends_with(']') {
+                name = l[1..l.len() - 1].to_string();
+            } else if l == "*citra_enabled" {
+                let times = |prefix: &str| name.strip_prefix(prefix).and_then(|n| n.parse::<u32>().ok());
+                if let Some(n) = times("Hero EXP x") {
+                    exp = n;
+                } else if let Some(n) = times("Macca x") {
+                    macca = n;
+                } else if name == "Easy Recruit" {
+                    recruit = true;
+                }
+            }
+        }
+        (o.exp, o.macca, o.easy_recruit) = (exp, macca, recruit);
+    }
+    *o != old || *scale != old_scale
+}
+
 /// "Report a problem" for a 3DS game: the files that say what happened, as (name in the zip, path). Logs and
 /// settings only: never saves, states, the image or anything built from it.
 pub fn ctr_report_files(home: &std::path::Path, logs: &std::path::Path) -> Vec<(String, PathBuf)> {
@@ -1476,6 +1540,33 @@ mod tests {
         assert_eq!(off, "[Max Macca]\n*citra_enabled\n08291C8C 000F423F\n\n");
         assert_eq!(cheats_merge(&off, &all, &on), off);
         assert_eq!(cheats_merge("", &all, &on), "");
+    }
+
+    #[test]
+    fn ctr_read_back_takes_the_in_game_changes() {
+        let root = std::env::temp_dir().join(format!("prm-ctr-back-{}", std::process::id()));
+        let home = root.join(SMT4_TITLE);
+        let _ = std::fs::remove_dir_all(&root);
+        let mut o = CtrOptions::default();
+        let mut scale = 0;
+        ctr_apply(&home, &o).unwrap();
+        assert!(!ctr_read_back(&home, &mut o, &mut scale)); // what the launcher wrote: nothing changed, "auto" stays
+        assert_eq!(o.layout, "auto");
+        // the in-game menu: another layout, scale, a key, a button and EXP x3
+        let file = home.join("zakuro").join("settings.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let text = toml_set(&text, &[("layout", "\"side_by_side\"".into()), ("scale", "4".into())]);
+        std::fs::write(&file, toml_set_in(&toml_set_in(&text, "keys", &[("a", "\"KeyJ\"".into())]), "pad", &[("a", "\"North\"".into())])).unwrap();
+        let cheats = home.join("data").join("cheats").join(format!("{SMT4_TITLE}.txt"));
+        std::fs::create_dir_all(cheats.parent().unwrap()).unwrap();
+        std::fs::write(&cheats, "[Mine]\n*citra_enabled\n00000000 00000001\n\n[Hero EXP x3]\n*citra_enabled\n204EFF01 00000003\n").unwrap();
+        assert!(ctr_read_back(&home, &mut o, &mut scale));
+        assert_eq!((o.layout.as_str(), scale, o.key("a"), o.button("a"), o.exp, o.macca), ("side_by_side", 4, "KeyJ".to_string(), "North".to_string(), 3, 1));
+        // and the next PLAY writes them again
+        ctr_apply(&home, &o).unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("layout = \"side_by_side\""));
+        assert!(std::fs::read_to_string(&cheats).unwrap().contains("[Demon EXP x3]"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
