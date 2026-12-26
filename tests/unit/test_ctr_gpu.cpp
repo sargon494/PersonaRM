@@ -283,6 +283,22 @@ static void TestDraw() {
     p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // skipped (decided before)
     p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // drawn
     CHECK(p.stats.skipped == 3 && !p.TakeSkipped(kBase + 0x2000));
+    // never more than two swaps refused in a row, whatever is marked
+    p.skip_picture = [] { return true; };
+    int refused = 0;
+    for (int k = 0; k < 4; ++k) {  // the first is drawn (decided before), the other three skipped
+        p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // skipped, marks
+        refused += p.TakeSkipped(kBase + 0x2000);
+    }
+    CHECK(refused == 2 && p.stats.refused == 3 && p.stats.stale == 1);  // the third let through, to an older picture
+    // a transfer into a tiled buffer (bloom's) is part of the picture: it does not decide the next one
+    int asked = 0;
+    p.skip_picture = [&asked] { return ++asked, false; };
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // skipped, decides
+    const uint64_t skipped = p.stats.skipped;
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x3000, 8 << 16 | 8, 8 << 16 | 8, 1u << 5);  // tiled out: drawn, asks nothing
+    CHECK(asked == 1 && p.stats.skipped == skipped);
+    p.skip_picture = nullptr;
 }
 
 // A textured quad big enough to be drawn on several threads: every pixel once, the texture mirrored across, and the

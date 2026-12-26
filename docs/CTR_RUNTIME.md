@@ -533,8 +533,9 @@ dumped the same frames as a run that never saved (10 dumps per point, byte for b
 sample), and the runs that saved dumped the same frames and sound as the ones that never did. A state the software
 renderer saved, loaded with the GPU renderer, goes on as the GPU run that never saved. Reset from the pause menu (a
 hidden window, `PRM_MENU_AT`/`PRM_MENU_NAV`) at frame 200, then 450 frames: the same 22,559 svcs and 3,065 requests as
-a fresh run of 450 frames; Save state and Load state there wrote and read `states/slot1.state`. The runs needed a
-larger host stack than this branch's 1 MiB to get through the battles (the fix is on its way in another change).
+a fresh run of 450 frames; Save state and Load state there wrote and read `states/slot1.state`. With
+`--skip-pictures` the frames after a load differ (the sound does not): its every-other counter is the frontend's and
+starts again, so other pictures are skipped.
 
 ## Runtime layout (`src/ctr/`)
 

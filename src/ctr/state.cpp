@@ -78,7 +78,7 @@ void Dsp::Serialize(StateIo& io) { io.All(voices_, volume_, aux_, mono_, mixes_)
 void gpu::Pica::Serialize(StateIo& io) {
     const uint64_t version = light_tables_.version;
     io.All(regs, vs, stats, light_tables_.entries, fog_table_, fixed_, fixed_words_, fixed_count_, immediate_count_, immediate_, strip_, strip_count_,
-           strip_slot_, list_count_, list_, jump_addr_, jump_size_, jump_, skipping_, skipped_);
+           strip_slot_, list_count_, list_, jump_addr_, jump_size_, jump_, skipping_, skipped_, refused_);
     if (io.Loading()) {
         light_tables_.version = version + 1;  // new to a host GPU's copy of the tables
         decoded_.clear();

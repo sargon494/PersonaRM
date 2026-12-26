@@ -878,7 +878,7 @@ void Pica::DisplayTransfer(uint32_t in, uint32_t out, uint32_t in_size, uint32_t
     const bool flipv = flags & 1, in_linear = flags >> 1 & 1, out_tiled = in_linear != bool(flags >> 5 & 1);
     if (!in_linear) {  // a picture on its way to a screen; texture uploads (linear in) always run
         const bool skip = skip_draws || skipping_;
-        skipping_ = skip_picture && skip_picture();
+        if (!out_tiled) skipping_ = skip_picture && skip_picture();  // a picture ends at a screen, not at a bloom copy
         if (skip) {
             stats.skipped += !skip_draws;
             if (!skip_draws && std::find(skipped_.begin(), skipped_.end(), out) == skipped_.end()) skipped_.push_back(out);
@@ -930,9 +930,10 @@ void Pica::DisplayTransfer(uint32_t in, uint32_t out, uint32_t in_size, uint32_t
 
 bool Pica::TakeSkipped(uint32_t paddr) {
     const auto i = std::find(skipped_.begin(), skipped_.end(), paddr);
-    if (i == skipped_.end()) return false;
+    if (i == skipped_.end()) return refused_ = 0, false;
     skipped_.erase(i);
-    return true;
+    if (++refused_ > 2) return ++stats.stale, refused_ = 0, false;
+    return ++stats.refused, true;
 }
 
 void Pica::TextureCopy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap, uint32_t out_gap) {
