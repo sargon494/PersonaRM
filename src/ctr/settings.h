@@ -22,6 +22,9 @@ extern const CtrInput kCtrInputs[16];
 /// The USB HID usage (= SDL's scancode) of a keyboard code like "KeyW", "Digit1", "ArrowUp", "ShiftLeft"; 0 if unknown.
 int KeyScancode(const std::string& code);
 
+/// The keyboard code of a scancode, the inverse of KeyScancode ("KeyW" for 26); "" if it has none.
+std::string KeyCode(int scancode);
+
 struct CtrSettings {
     std::string layout = "stacked";    // stacked, side_by_side, large_top, top_only, bottom_only
     std::string top_shape = "console";  // console (5:3), wide16x9, wide21x9
@@ -37,6 +40,12 @@ struct CtrSettings {
 /// unknown keys and bad values are skipped.
 CtrSettings ParseSettings(const std::string& toml);
 
+/// `toml` with the keys above (the screens, scale, volume, mute; [keys], [pad]) set to `s`'s, every other line kept
+/// (the launcher's toml_set: a key replaced where it is, else added at the end of its table).
+std::string WriteSettings(const std::string& toml, const CtrSettings& s);
+/// Sets `key = value` lines (value as TOML: "\"text\"", "3") in `[table]` ("" = the top level) of a TOML text.
+std::string TomlSet(const std::string& text, const std::string& table, const std::vector<std::pair<std::string, std::string>>& kv);
+
 /// One cheat of a Citra-format cheat file: `[name]`, `*citra_enabled` when on, `*` notes, then "XXXXXXXX YYYYYYYY" lines.
 struct Cheat {
     std::string name;
@@ -45,6 +54,10 @@ struct Cheat {
     bool supported = true;  // only plain writes (types 0, 1, 2) run here
 };
 std::vector<Cheat> ParseCheats(const std::string& text);
+/// A cheat file without the blocks named in `managed`, then the cheats of `on` (name, code lines) turned on; the
+/// player's own cheats kept as they are (the launcher's cheats_merge).
+std::string MergeCheats(const std::string& text, const std::vector<std::string>& managed,
+                        const std::vector<std::pair<std::string, std::string>>& on);
 /// Runs the cheats that are on and supported, once a frame like the console's cheat engines. How many ran.
 int ApplyCheats(const std::vector<Cheat>& cheats, Memory& mem);
 
