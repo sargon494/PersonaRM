@@ -1,0 +1,259 @@
+[
+ {
+  "name": "newgame",
+  "from": null,
+  "script": "newgame.txt",
+  "frames": 30000,
+  "probes": [
+   {
+    "what": "the capital",
+    "frame": 30000,
+    "box": [
+     0,
+     0,
+     400,
+     160
+    ],
+    "rgb": [
+     61,
+     68,
+     78
+    ]
+   },
+   {
+    "what": "a townsman's text box",
+    "frame": 30000,
+    "box": [
+     20,
+     190,
+     380,
+     228
+    ],
+    "rgb": [
+     208,
+     199,
+     201
+    ]
+   }
+  ]
+ },
+ {
+  "name": "battle1",
+  "from": "owner",
+  "script": "battle1.txt",
+  "frames": 6450,
+  "probes": [
+   {
+    "what": "tutorial battle",
+    "frame": 2700,
+    "box": [
+     0,
+     0,
+     400,
+     180
+    ],
+    "rgb": [
+     62,
+     57,
+     51
+    ]
+   },
+   {
+    "what": "tutorial choice box",
+    "frame": 2700,
+    "box": [
+     0,
+     185,
+     400,
+     240
+    ],
+    "rgb": [
+     219,
+     222,
+     225
+    ]
+   },
+   {
+    "what": "battle result bar",
+    "frame": 4000,
+    "box": [
+     0,
+     0,
+     400,
+     50
+    ],
+    "rgb": [
+     143,
+     109,
+     59
+    ]
+   },
+   {
+    "what": "skill menu: no skills",
+    "frame": 4550,
+    "box": [
+     110,
+     352,
+     290,
+     378
+    ],
+    "rgb": [
+     232,
+     231,
+     232
+    ]
+   },
+   {
+    "what": "quest list header",
+    "frame": 5550,
+    "box": [
+     40,
+     240,
+     360,
+     262
+    ],
+    "rgb": [
+     94,
+     59,
+     1
+    ]
+   },
+   {
+    "what": "save slot",
+    "frame": 6300,
+    "box": [
+     60,
+     252,
+     340,
+     330
+    ],
+    "rgb": [
+     121,
+     111,
+     82
+    ]
+   }
+  ]
+ },
+ {
+  "name": "battle2",
+  "from": "battle1",
+  "script": "battle2.txt",
+  "frames": 8700,
+  "probes": [
+   {
+    "what": "talk: the Centaur",
+    "frame": 3050,
+    "box": [
+     0,
+     0,
+     400,
+     180
+    ],
+    "rgb": [
+     59,
+     78,
+     74
+    ]
+   },
+   {
+    "what": "the Centaur in the party",
+    "frame": 4650,
+    "box": [
+     120,
+     250,
+     200,
+     330
+    ],
+    "rgb": [
+     146,
+     154,
+     144
+    ]
+   },
+   {
+    "what": "battle result bar",
+    "frame": 5400,
+    "box": [
+     0,
+     0,
+     400,
+     50
+    ],
+    "rgb": [
+     140,
+     107,
+     57
+    ]
+   },
+   {
+    "what": "item list",
+    "frame": 7250,
+    "box": [
+     40,
+     250,
+     360,
+     280
+    ],
+    "rgb": [
+     99,
+     86,
+     87
+    ]
+   },
+   {
+    "what": "save slot with two members",
+    "frame": 8600,
+    "box": [
+     60,
+     252,
+     340,
+     330
+    ],
+    "rgb": [
+     120,
+     110,
+     81
+    ]
+   }
+  ]
+ },
+ {
+  "name": "reload",
+  "from": "battle2",
+  "script": "load.txt",
+  "frames": 1600,
+  "probes": [
+   {
+    "what": "the field after loading",
+    "frame": 1500,
+    "box": [
+     0,
+     20,
+     400,
+     240
+    ],
+    "rgb": [
+     83,
+     67,
+     47
+    ]
+   },
+   {
+    "what": "field buttons",
+    "frame": 1500,
+    "box": [
+     40,
+     445,
+     360,
+     480
+    ],
+    "rgb": [
+     127,
+     126,
+     126
+    ]
+   }
+  ]
+ }
+]

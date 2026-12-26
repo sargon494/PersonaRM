@@ -1,0 +1,6 @@
+# Load Game, slot 1: the field after the load (~1500).
+650 A
+900 A
+1100 A
+1250 A
+1400 A

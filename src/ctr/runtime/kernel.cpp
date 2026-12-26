@@ -7,7 +7,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "ctr/runtime/interpreter.h"
 #include "ctr/runtime/runtime.h"
@@ -386,7 +389,62 @@ void Runtime::ApplyWaitResult() {
 
 // -- the run loop ---------------------------------------------------------------------------------------------
 
+namespace {
+// Developer hooks for the SMT IV tours (tools/smt4_map_tour), read from the environment, off when unset:
+//   PRM_CTR_POKE="ADDR:SIZE=VALUE@FRAME[-END];..." writes VALUE (SIZE 1, 2 or 4 bytes, hex addresses; ADDR may be
+//   *BASE+OFF, the word at BASE plus OFF) at the start of each frame FRAME..END; PRM_CTR_DUMPMEM="FRAME=path;..." writes every mapped page below 0x20000000 at
+//   the start of FRAME as (u32 address, 4096 bytes) records; PRM_CTR_DRAW="FROM-TO;..." draws only those frames
+//   (the others skipped as --fast-until skips them). Not a player feature.
+void DebugHooks(Memory& mem, gpu::Pica* pica, uint64_t frame) {
+    static const char* poke = std::getenv("PRM_CTR_POKE");
+    static const char* dump = std::getenv("PRM_CTR_DUMPMEM");
+    static const char* draw = std::getenv("PRM_CTR_DRAW");
+    if (draw && pica) {
+        bool on = false;
+        unsigned long long from = 0, to = 0;
+        for (const char* p = draw; std::sscanf(p, "%llu-%llu", &from, &to) == 2; ++p) {
+            on |= frame >= from && frame <= to;
+            if (!(p = std::strchr(p, ';'))) break;
+        }
+        pica->skip_draws = !on;
+    }
+    for (const char* p = poke; p && *p;) {
+        unsigned addr = 0, offset = 0, size = 0, value = 0;
+        unsigned long long from = 0, to = 0;
+        int n = 0;
+        const bool pointer = *p == '*';  // *BASE+OFF: the word at BASE plus OFF
+        if (pointer && std::sscanf(p, "*%x+%x:%u=%x@%llu%n", &addr, &offset, &size, &value, &from, &n) < 5) break;
+        if (!pointer && std::sscanf(p, "%x:%u=%x@%llu%n", &addr, &size, &value, &from, &n) < 4) break;
+        p += n;
+        if (pointer) addr = mem.Read32(addr) + offset;
+        to = from;
+        if (*p == '-') { to = std::strtoull(p + 1, const_cast<char**>(&p), 10); }
+        if (frame >= from && frame <= to && (size == 1 || size == 2 || size == 4)) mem.Write(addr, &value, size, true);
+        while (*p && *p != ';') ++p;
+        if (*p) ++p;
+    }
+    for (const char* p = dump; p && *p;) {
+        unsigned long long at = 0;
+        int n = 0;
+        if (std::sscanf(p, "%llu=%n", &at, &n) < 1 || !n) break;
+        p += n;
+        const char* end = p;
+        while (*end && *end != ';') ++end;
+        if (at == frame) {
+            if (FILE* f = std::fopen(std::string(p, end).c_str(), "wb")) {
+                uint8_t page[kPageSize];
+                for (uint32_t va = 0x00100000; va < 0x20000000; va += kPageSize)
+                    if (mem.IsMapped(va) && mem.Read(va, page, kPageSize)) { std::fwrite(&va, 4, 1, f); std::fwrite(page, 1, kPageSize, f); }
+                std::fclose(f);
+            }
+        }
+        p = *end ? end + 1 : end;
+    }
+}
+} // namespace
+
 bool Runtime::RunFrame() {
+    DebugHooks(mem, pica.get(), frames);
     HidUpdate();
     const uint64_t deadline = next_frame_;
     while (cycles < deadline && stop.empty()) Step(deadline);
