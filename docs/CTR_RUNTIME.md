@@ -581,6 +581,59 @@ game: Back to the launcher (exit 0), Quit with `PRM_LAUNCHER=1` (3), Quit withou
 (0), hidden window, GPU renderer, sound on through SDL's dummy driver. All four pass on a Debug build (the debug CRT,
 whose reports a debug `personarm_ctr` sends to stderr instead of a dialog); with the double free of PR 186 put back,
 all four crash.
+
+## Movies at full speed
+
+**Where a movie's time went.** Timers around each part of a frame (headless, `--fixed-clock --mute`, GPU renderer,
+the movie after the name, frames 7,200-9,000, owner's PC): 21 ms of game code, 3 ms of GPU, 1.5 ms of y2r, 0.1 ms
+in the interpreter (3,000 instructions a frame, budget tails: not worth hints) and about nothing in gsp, dsp and fs.
+The game code is two threads that run 4.2 of the frame's 4.5 million cycles:
+
+- the main thread (priority 48), 0.9 million instructions a frame: the pixel work (`uhadd8`, `uqsub8`, `sel` and the
+  rest, a third of its time in `media_parallel` alone) and the y2r calls;
+- the movie player's thread (priority 49, the lowest), 3.3 million: its loop at `0x0034FDA4` waits on a light event
+  the player leaves signalled, so it calls the player's update (`0x003513DC`) back to back and takes every cycle the
+  others leave, as on the console. Much of that is polling, but there is no svc in the loop to skip from: capped at
+  2 million cycles a frame it already shows one picture late, so only faster code makes it cheaper.
+
+A sampling profile put no single place above 12% of that thread: TinyCC's code is slow everywhere, 5.4 ns a guest
+instruction. Each named variable lives in memory, so the recompiler's one-instruction blocks were a chain of stores
+and loads each waiting on the one before.
+
+**What changed.**
+
+- `prepare` simplifies the generated C before compiling it (`SimplifyGeneratedC`, prepare.cpp): in a block made only
+  of `uint32_t` temporaries, plain assignments and guest stores, a temporary used once (or a register or constant)
+  goes into the statement that uses it, so `{ uint32_t b = 0x10u; uint32_t a = reg0_; uint32_t r = a + b; reg0_ = r; }`
+  becomes `reg0_ = ((uint32_t)(reg0_ + 0x10u));`. A temporary is not moved past an assignment to what it reads, and
+  one with side effects (a guest load) only into the next statement with nothing else with side effects in
+  between, so the order of loads, stores and faults stays as written. Any other block is left as it is.
+- A load or store whose address has no side effects uses `mem_read32_p` and the rest (recomp.h), which read the
+  address again where they need it instead of keeping it in a variable.
+- `media_parallel` and `media_select` are macros: the generated code names the operation with constants, so the
+  word form is picked while compiling instead of a call that tests them.
+- y2r reads its planes straight into place (no `push_back` per byte) and converts row by row.
+
+The library is 183 MB instead of 209, compiles in the same 28 s, and the cache key changes once (`simplified 2`).
+`unit_test_ctr` checks the rewrite's output and compiles blocks of each kind with libtcc and runs them.
+
+**Measured** (owner's PC with another agent's game runs going, so a few ms either way; each scene from a save state
+at its start, ms per frame over the scene with `time:`, before = v0.4.1's runtime and library):
+
+| scene | frames | GPU renderer before / after | game code | software before / after | game code |
+|---|---|---|---|---|---|
+| title logos | 950-1,600 | 9.5 / 13.2 (GPU-bound, noise) | 2.2 -> 1.4 | 27.2 / 24.9 | 1.7 -> 1.2 |
+| the movie after the name | 6,950-9,050 | 28.5 / **17.3** | 23.2 -> 12.6 | 19.4 / **12.6** | 15.8 -> 9.4 |
+| the opening | 19,400-24,550 | 24.2 / **14.8** | 19.0 -> 11.1 | 21.7 / **15.6** | 17.6 -> 11.6 |
+
+On a quieter run of the same build the opening took 12.1 ms a frame (GPU) and the movie after the name 13.9: both
+movies now run at 60 frames a second with room for the window. In every pair the sound is the same bytes and the
+dumped frames are identical; the story tour reaches every goal on both renderers (GPU 3x: newgame 100 fps,
+battle1 126, battle2 156, reload 216; software: 36, 28, 28, 51).
+
+Not done: skipping the player thread's polling (above); a better compiler for the hot functions, as none is
+installed on a player's PC; rotation in y2r, still not asked for.
+
 ## The story tour and known issues on the way
 
 `tools/smt4_tour/smt4_tour.py` plays the steps of `tools/smt4_tour/steps.json` headless and muted with
