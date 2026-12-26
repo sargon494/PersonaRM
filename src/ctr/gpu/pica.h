@@ -114,6 +114,7 @@ struct Lighting {
     struct Light {
         std::array<float, 3> specular0{}, specular1{}, diffuse{}, ambient{}, position{}, direction{}, spot{};
         bool directional = false, two_sided = false, geometric0 = false, geometric1 = false, distance = false, spotlight = false, shadowed = false;
+        bool half = false;  // something of this light's reads the half vector
         float bias = 0, scale = 0;
         int number = 0;
     };

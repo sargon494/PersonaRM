@@ -30,6 +30,8 @@ V3 Rotate(const float q[4], const V3& v) {
     const V3 turn = Cross(axis, {inner[0] + v[0] * q[3], inner[1] + v[1] * q[3], inner[2] + v[2] * q[3]});
     return {v[0] + 2 * turn[0], v[1] + 2 * turn[1], v[2] + 2 * turn[2]};
 }
+// floor of a value already clamped to a table's index range: std::floor is a library call without SSE4.1
+float Floor(float x) { const float t = float(int(x)); return t > x ? t - 1 : t; }
 // a light color: three 10-bit fields where 255 stands for one
 V3 LightColor(uint32_t v) { return {float(v >> 20 & 0x3FF) / 255, float(v >> 10 & 0x3FF) / 255, float(v & 0x3FF) / 255}; }
 // a spotlight direction component, signed 1.11 fixed point
@@ -118,6 +120,12 @@ bool Lighting::Read(const uint32_t* regs) {
     }
     needs_half = geometric || half_input;
     needs_view = needs_half || view_input;
+    // per light: only those with a spotlight read its table, so a spotlight's half vector is not everyone's
+    auto half_of = [&](const Lookup& l) { return l.on && (l.input == 0 || l.input == 1 || (l.input == 5 && config == 8)); };
+    bool shared = false;
+    for (const Lookup* l : {&d0, &d1, &fresnel, &reflect[0], &reflect[1], &reflect[2]}) shared |= half_of(*l);
+    for (int i = 0; i < count; ++i)
+        lights[i].half = shared || lights[i].geometric0 || lights[i].geometric1 || (lights[i].spotlight && half_of(spotlight));
     return true;
 }
 
@@ -157,11 +165,11 @@ void Lighting::Shade(const LightTables& t, const float quat_in[4], const float v
         const float far = l.directional && !l.distance ? 0.0f : std::sqrt(Dot(to, to));
         const V3 lv = l.directional ? l.direction : V3{to[0] / far, to[1] / far, to[2] / far};
         V3 half{}, half_unit{};
-        if (needs_half) { half = {norm_view[0] + lv[0], norm_view[1] + lv[1], norm_view[2] + lv[2]}; half_unit = Normalized(half); }
+        if (l.half) { half = {norm_view[0] + lv[0], norm_view[1] + lv[1], norm_view[2] + lv[2]}; half_unit = Normalized(half); }
         float distance = 1;
         if (l.distance) {
             const float place = std::clamp(l.scale * far + l.bias, 0.0f, 1.0f);
-            const float entry = std::clamp(std::floor(place * 256), 0.0f, 255.0f);
+            const float entry = Floor(std::min(place * 256, 255.0f));
             distance = t.Lookup(kDistance + l.number, uint8_t(entry), place * 256 - entry);
         }
         auto value = [&](const Lookup& k, int table) {
@@ -184,11 +192,11 @@ void Lighting::Shade(const LightTables& t, const float quat_in[4], const float v
             float delta;
             if (k.absolute) {
                 r = l.two_sided ? std::fabs(r) : std::max(r, 0.0f);
-                const float e = std::clamp(std::floor(r * 256), 0.0f, 255.0f);
+                const float e = Floor(std::clamp(r * 256, 0.0f, 255.0f));
                 entry = uint8_t(e);
                 delta = r * 256 - e;
             } else {  // the signed index wraps into the upper half of the table
-                const float e = std::clamp(std::floor(r * 128), -128.0f, 127.0f);
+                const float e = Floor(std::clamp(r * 128, -128.0f, 127.0f));
                 entry = uint8_t(int8_t(e));
                 delta = r * 128 - e;
             }
