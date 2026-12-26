@@ -145,6 +145,7 @@ using Host = std::function<uint8_t*(uint32_t paddr, uint32_t size)>;
 /// What the draws touched, for --gpu-stats and the tests.
 struct Stats {
     uint64_t lists = 0, draws = 0, triangles = 0, pixels = 0, fills = 0, transfers = 0, copies = 0, skipped = 0;  // skipped: pictures
+    uint64_t refused = 0, stale = 0;  // screen swaps refused (TakeSkipped), and let through to a skipped picture's buffer
     uint32_t texture_formats = 0;  // bit per format sampled
     uint32_t unknown = 0;          // draws skipped for something not implemented (geometry shaders)
     uint32_t missing = 0;          // kMissing... bits: features draws asked for that are not drawn yet
@@ -213,10 +214,12 @@ public:
     /// getting to a late scene quickly).
     bool skip_draws = false;
     /// Frame skipping: asked at each picture's transfer to a screen whether the next one is drawn (false) or
-    /// skipped (true): its draws and its transfer, so the screen keeps the last one. A window behind time uses it.
+    /// skipped (true): its draws and its transfers, so the screen keeps the last one. A window behind time uses it.
+    /// Transfers into tiled buffers (bloom's smaller copies) are part of a picture: skipped or not with it.
     std::function<bool()> skip_picture;
     /// True, once, for a screen buffer whose last picture was skipped (it holds an older picture, or none yet): the
-    /// screen swapping to it keeps showing the buffer it has.
+    /// screen swapping to it keeps showing the buffer it has. Never more than two swaps in a row: a picture the game
+    /// put there some other way (a fill, the CPU) is not held back for good.
     bool TakeSkipped(uint32_t paddr);
     /// Debugging: called for each texture a draw binds (physical address, size, format, its bytes).
     std::function<void(uint32_t paddr, int w, int h, uint32_t format, const uint8_t* data)> on_texture;
@@ -265,6 +268,7 @@ private:
     struct Pool;
     bool skipping_ = false;  // the picture being drawn is skipped (skip_picture)
     std::vector<uint32_t> skipped_;  // where skipped pictures would have gone, until a screen swaps to them
+    int refused_ = 0;  // swaps refused in a row (TakeSkipped)
     std::unique_ptr<Pool> pool_;  // made at the first big triangle
 
     Host host_;

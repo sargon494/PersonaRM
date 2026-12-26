@@ -119,6 +119,14 @@ real window's, so a real window skips fewer. The screens are double-buffered, so
 meant for holds an older picture (or none yet): the screen refuses the swap to it (`Pica::TakeSkipped`) and keeps the
 one it shows. `--skip-pictures` skips every other picture headless, to test this with frame dumps.
 
+Only the software renderer's window skips, after 3 late frames in a row, and never two pictures in a row: a third
+refused swap in a row is let through to a buffer holding an older picture, which showed as the picture stepping back.
+The GPU renderer's window never skips: SMT IV's field alternates frames of about 18 and 2 ms (a game at 30 pictures a
+second), so the old rule, late after a single slow frame, skipped half of the pictures (2,639 skipped in a 2,800-frame run
+with a hidden window) and held pictures up to 6 frames old. A late frame there just runs late. `PRM_CTR_PACING=1`
+prints once a second where a window's time went (frames run, late, skipped, swaps refused and let through stale, ms
+per frame in the game, drawing, presenting and waiting); a window's `--dump-frame` is the picture it shows.
+
 ## On the host GPU (`--renderer gpu`, the default)
 
 `src/ctr/gpu/pica_gpu.{h,cpp}` (`PicaGpu`, a `gpu::Backend`) draws what the software rasterizer would, on the host GPU
