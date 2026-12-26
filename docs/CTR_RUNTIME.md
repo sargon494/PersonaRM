@@ -501,10 +501,10 @@ behind its tiles) shows black there.
 
 | step | from | what it does | goal frames | GPU 3x fps | software fps |
 |---|---|---|---|---|---|
-| newgame | empty save | New Game to the capital (docs above) | 30,000 | 97 | SW_NEWGAME |
-| battle1 | owner's save | Load Game; the tutorial battle won (~4,000); the field menu: Skill, Item, Stock, Equip, Status, Quest, Burroughs; Save over slot 1 (~6,300) | 6,450 | 61 | SW_BATTLE1 |
-| battle2 | battle1's save | Load Game; a battle at ~2,250; Talk to the Centaur, which joins (~4,350); battle won (~5,400); Healing Water from the Item menu, Stock, Save (~8,600) | 8,700 | 102 | SW_BATTLE2 |
-| reload | battle2's save | Load Game: the field with the Centaur in the party (~1,500) | 1,600 | 132 | SW_RELOAD |
+| newgame | empty save | New Game to the capital (docs above) | 30,000 | 97 | 30 |
+| battle1 | owner's save | Load Game; the tutorial battle won (~4,000); the field menu: Skill, Item, Stock, Equip, Status, Quest, Burroughs; Save over slot 1 (~6,300) | 6,450 | 61 | 29 |
+| battle2 | battle1's save | Load Game; a battle at ~2,250; Talk to the Centaur, which joins (~4,350); battle won (~5,400); Healing Water from the Item menu, Stock, Save (~8,600) | 8,700 | 102 | 25 |
+| reload | battle2's save | Load Game: the field with the Centaur in the party (~1,500) | 1,600 | 132 | 43 |
 
 Every step reaches its goals on both renderers. No unimplemented service call and no `stopped:` line on the way.
 The battles and menus run all in generated code (0 instructions interpreted); the movie of New Game interprets
