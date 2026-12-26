@@ -326,3 +326,26 @@ else()
     add_test(NAME unit_test_release_files COMMAND bash ${PROJECT_SOURCE_DIR}/scripts/check-release-files.test.sh)
 endif()
 set_tests_properties(unit_test_release_files PROPERTIES LABELS "unit" TIMEOUT 120)
+
+# The in-game menu both hosts share (src/ui/ingame_menu.h) and each host's pages: logic, and drawn headlessly by SDL's
+# software renderer (PRM_MENU_SHOTS=<dir> writes the pages as PNGs).
+add_executable(unit_test_ingame_menu test_ingame_menu.cpp ${CMAKE_SOURCE_DIR}/src/host/ingame_pages.cpp ${CMAKE_SOURCE_DIR}/src/host/settings.cpp
+    ${CMAKE_SOURCE_DIR}/src/host/host_logic.cpp ${CMAKE_SOURCE_DIR}/tools/personarm_ctr/menu_pages.cpp)
+target_link_libraries(unit_test_ingame_menu PRIVATE personarm_ui personarm_ctr_lib personarm_core)
+target_include_directories(unit_test_ingame_menu PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/tools/personarm_ctr)
+add_test(NAME unit_test_ingame_menu COMMAND unit_test_ingame_menu)
+set_tests_properties(unit_test_ingame_menu PROPERTIES LABELS "unit" TIMEOUT 60)
+if(TARGET SDL3::SDL3)
+    add_executable(unit_test_ingame_menu_render test_ingame_menu_render.cpp ${CMAKE_SOURCE_DIR}/src/ui/ingame_menu_sdl.cpp
+        ${CMAKE_SOURCE_DIR}/src/host/ingame_pages.cpp ${CMAKE_SOURCE_DIR}/src/host/settings.cpp ${CMAKE_SOURCE_DIR}/src/host/host_logic.cpp
+        ${CMAKE_SOURCE_DIR}/tools/personarm_ctr/menu_pages.cpp)
+    target_link_libraries(unit_test_ingame_menu_render PRIVATE personarm_ui personarm_ctr_lib personarm_core SDL3::SDL3)
+    target_include_directories(unit_test_ingame_menu_render PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/tools/personarm_ctr)
+    add_test(NAME unit_test_ingame_menu_render COMMAND unit_test_ingame_menu_render)
+    set_tests_properties(unit_test_ingame_menu_render PROPERTIES LABELS "unit" TIMEOUT 60)
+    if(WIN32)
+        add_custom_command(TARGET unit_test_ingame_menu_render POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:unit_test_ingame_menu_render> $<TARGET_FILE_DIR:unit_test_ingame_menu_render>
+            COMMAND_EXPAND_LISTS)
+    endif()
+endif()

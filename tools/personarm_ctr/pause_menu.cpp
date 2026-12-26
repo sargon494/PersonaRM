@@ -1,132 +1,159 @@
 #include "pause_menu.h"
 
-#include <algorithm>
 #include <cmath>
-#include <string>
-#include <vector>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+#include "ctr/runtime/memory.h"
+#include "ui/ingame_menu_sdl.h"
 
 namespace personarm::ctr {
 
 int SdlPadButton(const std::string& name);  // sdl_input.cpp
 bool SdlPadDown(SDL_Gamepad* g, int button);
+bool SdlInputOpen(const CtrSettings& s);
 
 namespace {
-const char* const kItems[] = {"Resume", "Controls", "Screens", "Volume", "Quit to launcher"};
-constexpr int kCount = 5, kControls = 1, kScreensItem = 2, kVolume = 3, kQuitItem = 4;
-
 std::string Get(const std::map<std::string, std::string>& m, const char* k) {
     const auto it = m.find(k);
     return it == m.end() ? std::string() : it->second;
 }
-
-std::string PadName(const std::string& b) {
-    static const std::pair<const char*, const char*> kNames[] = {
-        {"South", "A/Cross"}, {"East", "B/Circle"}, {"West", "X/Square"}, {"North", "Y/Triangle"},
-        {"LeftTrigger", "LB/L1"}, {"RightTrigger", "RB/R1"}, {"LeftTrigger2", "LT/L2"}, {"RightTrigger2", "RT/R2"},
-        {"LeftThumb", "L3"}, {"RightThumb", "R3"}, {"Select", "Back"}, {"Start", "Start"}, {"DPadUp", "D-pad up"},
-        {"DPadDown", "D-pad down"}, {"DPadLeft", "D-pad left"}, {"DPadRight", "D-pad right"},
-    };
-    for (const auto& [n, label] : kNames)
-        if (b == n) return label;
-    return b.empty() ? "left stick" : b;
+std::string ReadFile(const std::string& path) {
+    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
-
-std::string Col(std::string s, size_t n) { return s.size() < n ? s + std::string(n - s.size(), ' ') : s.substr(0, n); }
+bool WriteFile(const std::string& path, const std::string& text) {
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::u8path(path).parent_path(), ec);
+    std::ofstream out(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
+    out << text;
+    return bool(out);
+}
+bool IsWidescreen(const Cheat& c) { return c.name.rfind("Widescreen", 0) == 0; }
 } // namespace
 
-bool PauseMenu::Event(const SDL_Event& e, Act* act) {
-    *act = kNone;
-    const bool key = e.type == SDL_EVENT_KEY_DOWN, pad = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-    if (release_ && ((e.type == SDL_EVENT_KEY_UP && int(e.key.scancode) == release_) ||
-                     (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && 1000 + int(e.gbutton.button) == release_))) {
-        release_ = 0;
-        return true;
-    }
-    if (!key && !pad) return false;
-    const int sc = key ? int(e.key.scancode) : -1, button = pad ? int(e.gbutton.button) : -1;
-    // an input of the player's (settings.toml's [keys] / [pad]) by its name, or a fixed key / button
-    auto bound = [&](const char* name) {
-        return (key && KeyScancode(Get(settings_.keys, name)) == sc) || (pad && SdlPadButton(Get(settings_.pad, name)) == button);
-    };
-    const bool guide = button == SDL_GAMEPAD_BUTTON_GUIDE, esc = sc == SDL_SCANCODE_ESCAPE;
-    if (!open) {
-        bool combo = false;  // Start and Select together, the player's
-        if (pad && (bound("start") || bound("select")))
-            combo = SdlPadDown(SDL_GetGamepadFromID(e.gbutton.which), SdlPadButton(Get(settings_.pad, bound("start") ? "select" : "start")));
-        if (!((esc && !e.key.repeat) || guide || combo)) return false;
-        open = true, sel_ = 0, controls_ = false;
-        return true;
-    }
-    const int release = key ? sc : 1000 + button;
-    const bool back = esc || guide || bound("b");
-    const bool ok = sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_SPACE || bound("a");
-    const bool up = sc == SDL_SCANCODE_UP || bound("up") || bound("circle_up");
-    const bool down = sc == SDL_SCANCODE_DOWN || bound("down") || bound("circle_down");
-    const int side = (sc == SDL_SCANCODE_RIGHT || bound("right") || bound("circle_right")) - (sc == SDL_SCANCODE_LEFT || bound("left") || bound("circle_left"));
-    if (controls_) {
-        if (back || ok) controls_ = false;
-        return true;
-    }
-    if (back && !(key && e.key.repeat)) Close(release);
-    else if (up) sel_ = (sel_ + kCount - 1) % kCount;
-    else if (down) sel_ = (sel_ + 1) % kCount;
-    else if (side && sel_ == kVolume) volume = std::clamp(std::round(volume * 10 + side) / 10, 0.0f, 1.0f);
-    else if (ok && !(key && e.key.repeat)) {
-        if (sel_ == 0) Close(release);
-        else if (sel_ == kControls) controls_ = true;
-        else if (sel_ == kScreensItem) *act = kScreens;
-        else if (sel_ == kQuitItem) *act = kQuit;
-    }
-    return true;
+PauseMenu::PauseMenu(SDL_Renderer* r, const CtrSettings& s, std::string settings_path, std::string cheats_path, bool smt4,
+                     std::vector<Cheat>* cheats, Memory* mem)
+    : ren_(r), settings_path_(std::move(settings_path)), cheats_path_(std::move(cheats_path)), cheats_(cheats), mem_(mem) {
+    page_.title = smt4 ? "Shin Megami Tensei IV" : "3DS game";
+    page_.how = "Native engine: running its recompiled code";
+    page_.from_launcher = std::getenv("PRM_LAUNCHER") != nullptr;
+    page_.enhancements = smt4;
+    page_.edit = s;
+    page_.started_shape = s.top_shape;
+    saved_layout_ = s.layout;
+    if (!cheats_path_.empty()) page_.cheats = ReadFile(cheats_path_);
 }
 
-void PauseMenu::Draw(SDL_Renderer* r, float w, float h) const {
-    if (!open) return;
-    std::vector<std::string> lines;
-    if (controls_) {
-        lines.push_back("CONTROLS");
-        lines.push_back("");
-        for (const CtrInput& i : kCtrInputs) {
-            const char* name = SDL_GetScancodeName(SDL_Scancode(KeyScancode(Get(settings_.keys, i.name))));
-            lines.push_back(Col(i.label, 17) + Col(*name ? name : "-", 10) + PadName(Get(settings_.pad, i.name)));
+bool PauseMenu::Event(const SDL_Event& e) {
+    const bool key = e.type == SDL_EVENT_KEY_DOWN, pad = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    if (!menu_.IsOpen()) {
+        const bool up = e.type == SDL_EVENT_KEY_UP || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
+        if (up && menu_.Blocking()) {  // the key or button that closed the menu, let go
+            ui::AddEvent(e, ren_, &in_);
+            return true;
         }
-        lines.push_back("Touch            left mouse button");
-        lines.push_back("");
-        lines.push_back("Change them in the launcher.");
-    } else {
-        lines.push_back("PAUSED");
-        lines.push_back("");
-        for (int i = 0; i < kCount; ++i)
-            lines.push_back(i == kVolume ? std::string("Volume  < ") + std::to_string(int(std::lround(volume * 100))) + "% >" : kItems[i]);
-        lines.push_back("");
-        lines.push_back("Esc / Guide: back");
+        if (!key && !pad) return false;
+        const int button = pad ? int(e.gbutton.button) : -1;
+        // Start and Select together, the player's (settings.toml's [pad])
+        auto bound = [&](const char* name) { return pad && SdlPadButton(Get(page_.edit.pad, name)) == button; };
+        bool combo = false;
+        if (bound("start") || bound("select"))
+            combo = SdlPadDown(SDL_GetGamepadFromID(e.gbutton.which), SdlPadButton(Get(page_.edit.pad, bound("start") ? "select" : "start")));
+        const bool esc = key && e.key.scancode == SDL_SCANCODE_ESCAPE && !e.key.repeat;
+        if (!(esc || button == SDL_GAMEPAD_BUTTON_GUIDE || combo)) return false;
+        menu_.Open("paused");
+        in_ = ui::Input();
+        return true;
     }
-    // 8 px glyphs at 10 px a line, the box in the middle of the layout; red marks the choice, as in the launcher
-    size_t cols = 0;
-    for (const std::string& l : lines) cols = std::max(cols, l.size());
-    const float pad = 8, bw = float(cols) * 8 + 2 * pad, bh = float(lines.size()) * 10 + 2 * pad - 2;
-    const float x = std::max(0.0f, (w - bw) / 2), y = std::max(0.0f, (h - bh) / 2);
-    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(r, 0, 0, 0, 150);
-    const SDL_FRect all{0, 0, w, h}, box{x, y, bw, bh};
-    SDL_RenderFillRect(r, &all);
-    SDL_SetRenderDrawColor(r, 0x16, 0x15, 0x1a, 235);
-    SDL_RenderFillRect(r, &box);
-    SDL_SetRenderDrawColor(r, 0xd7, 0x17, 0x2a, 255);
-    SDL_RenderRect(r, &box);
-    for (size_t i = 0; i < lines.size(); ++i) {
-        const float ly = y + pad + float(i) * 10;
-        const bool chosen = !controls_ && int(i) == sel_ + 2;
-        if (chosen) {
-            const SDL_FRect bar{x + 2, ly - 1, bw - 4, 10};
-            SDL_SetRenderDrawColor(r, 0xd7, 0x17, 0x2a, 255);
-            SDL_RenderFillRect(r, &bar);
+    ui::AddEvent(e, ren_, &in_);
+    return e.type != SDL_EVENT_QUIT && e.type != SDL_EVENT_WINDOW_FOCUS_LOST && e.type != SDL_EVENT_WINDOW_FOCUS_GAINED;
+}
+
+PauseMenu::Act PauseMenu::Draw(std::string& layout, int& scale) {
+    Act act = kNone;
+    // QA, as personarm_sdl's (docs/SETTINGS.md): PRM_MENU_AT=N[:settings/sound] opens it at the Nth picture, once;
+    // PRM_MENU_NAV=.ddo feeds a move a picture; PRM_WINDOW_SHOT=file.bmp saves the window after the moves, then quits
+    const char* qa_at = std::getenv("PRM_MENU_AT");
+    const char* qa_nav = std::getenv("PRM_MENU_NAV");
+    if (qa_at && ++qa_pictures_ == std::atol(qa_at)) {
+        menu_.Open("paused");
+        for (std::string rest = std::strchr(qa_at, ':') ? std::strchr(qa_at, ':') + 1 : ""; !rest.empty();) {
+            const size_t slash = rest.find('/');
+            menu_.Push(rest.substr(0, slash));
+            menu_.Begin(ui::Input(), 640, 480), BuildCtrMenu(menu_, page_), menu_.End();
+            rest = slash == std::string::npos ? "" : rest.substr(slash + 1);
         }
-        const bool dim = i + 1 == lines.size();
-        SDL_SetRenderDrawColor(r, i == 0 ? 0xff : dim ? 0x9b : 0xf0, i == 0 ? 0x33 : dim ? 0x98 : 0xee, i == 0 ? 0x47 : dim ? 0xa3 : 0xf2, 255);
-        if (chosen) SDL_SetRenderDrawColor(r, 255, 255, 255, 255);
-        SDL_RenderDebugText(r, x + pad, ly, lines[i].c_str());
     }
+    if (menu_.IsOpen() && qa_nav && qa_nav[qa_nav_at_]) {
+        static const std::string kKeys = "udlrob";
+        if (const size_t k = kKeys.find(qa_nav[qa_nav_at_++]); k != std::string::npos) in_.nav.push_back(ui::Nav(k));
+    }
+    if (!menu_.IsOpen()) {
+        menu_.Feed(in_);
+        in_ = ui::Input();
+        return act;
+    }
+    SDL_Window* win = SDL_GetRenderWindow(ren_);
+    float w = 0, h = 0;
+    ui::OutputSize(ren_, &w, &h);
+    page_.edit.layout = layout, page_.edit.scale = scale;
+    page_.fullscreen = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN;
+    menu_.Begin(in_, w, h);
+    BuildCtrMenu(menu_, page_);
+    menu_.End();
+    ui::Render(ren_, menu_.Commands());
+    in_ = ui::Input();
+    const char* shot = std::getenv("PRM_WINDOW_SHOT");
+    if (qa_at && shot && !(qa_nav && qa_nav[qa_nav_at_]))
+        if (SDL_Surface* s = SDL_RenderReadPixels(ren_, nullptr)) SDL_SaveBMP(s, shot), SDL_DestroySurface(s), act = kQuit;
+    if (page_.action == "resume") menu_.Close();
+    else if (page_.action == "fullscreen") SDL_SetWindowFullscreen(win, !page_.fullscreen);
+    else if (page_.action == "launcher") act = kLauncher;
+    else if (page_.action == "quit") act = kQuit;
+    bool save = false;
+    for (const std::string& c : page_.changed) {
+        save = true;
+        if (c == "layout") layout = saved_layout_ = page_.edit.layout, act = kLayout;
+        else if (c == "scale" && !page_.fullscreen) {
+            scale = page_.edit.scale;
+            const ScreenLayout l = LayoutScreens(layout, page_.started_shape);
+            SDL_SetWindowSize(win, int(std::ceil(l.width)) * scale, int(l.height) * scale);
+        } else if (c == "keys" || c == "pad") {
+            SdlInputOpen(page_.edit);
+        } else if (c == "enhancements" && cheats_ && mem_) {
+            // the new ones run from this frame; one turned off has its control byte cleared (0 = off, the overrides'
+            // x1). The widescreen ones stay as the run started: the screens' shape changes after a restart.
+            std::vector<Cheat> next;
+            for (const Cheat& n : ParseCheats(page_.cheats)) if (!IsWidescreen(n)) next.push_back(n);
+            for (const Cheat& old : *cheats_) {
+                if (IsWidescreen(old)) { next.push_back(old); continue; }
+                bool still = false;
+                for (const Cheat& n : next) still |= n.enabled && n.name == old.name;
+                if (old.enabled && !still)
+                    for (const auto& [first, value] : old.code) {
+                        const uint32_t zero = 0;
+                        (void)value;
+                        mem_->Write(first & 0x0FFFFFFF, &zero, 4u >> (first >> 28));
+                    }
+            }
+            *cheats_ = next;
+        }
+    }
+    if (save) Save();
+    return act;
+}
+
+void PauseMenu::Save() {
+    CtrSettings s = page_.edit;
+    s.layout = saved_layout_;  // F9 / F10 change the layout until the run ends; the menu's Layout is kept
+    if (!settings_path_.empty() && !WriteFile(settings_path_, WriteSettings(ReadFile(settings_path_), s)))
+        SDL_Log("pause menu: cannot write %s", settings_path_.c_str());
+    if (!cheats_path_.empty() && page_.enhancements && ReadFile(cheats_path_) != page_.cheats && !WriteFile(cheats_path_, page_.cheats))
+        SDL_Log("pause menu: cannot write %s", cheats_path_.c_str());
 }
 
 } // namespace personarm::ctr

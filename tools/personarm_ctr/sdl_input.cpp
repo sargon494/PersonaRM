@@ -52,9 +52,11 @@ bool SdlInputOpen(const CtrSettings& s) {
         {"select", kHidSelect}, {"up", kHidUp}, {"down", kHidDown}, {"left", kHidLeft}, {"right", kHidRight},
     };
     auto get = [](const std::map<std::string, std::string>& m, const char* k) { const auto it = m.find(k); return it == m.end() ? std::string() : it->second; };
+    g_binds.clear();  // again from the pause menu: the new bindings, the controllers stay open
     for (const auto& [name, bit] : kBits) g_binds.push_back({KeyScancode(get(s.keys, name)), SdlPadButton(get(s.pad, name)), bit});
     const char* circle[4] = {"circle_up", "circle_down", "circle_left", "circle_right"};
     for (int i = 0; i < 4; ++i) g_circle[i] = KeyScancode(get(s.keys, circle[i]));
+    if (g_open) return true;
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) return false;
     int n = 0;
     if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {

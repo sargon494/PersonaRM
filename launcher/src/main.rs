@@ -1728,7 +1728,8 @@ fn run_watcher(exe: &str, args: &[String]) {
     let log_path = log_dir().join("personarm_sdl.log");
     let log = std::fs::create_dir_all(log_dir()).and_then(|_| std::fs::File::create(&log_path));
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(args).stdout(std::process::Stdio::null());
+    // the games' in-game menu offers "Back to the launcher", and its Quit exits with 3: the launcher stays closed
+    cmd.args(args).stdout(std::process::Stdio::null()).env("PRM_LAUNCHER", "1");
     if let Some(home) = std::env::var_os("PRM_GAME_HOME") {
         // 3DS: the runtime keeps settings.toml in %APPDATA%\zakuro (~/.config/zakuro) whatever --data says: give it ours.
         let _ = std::fs::create_dir_all(&home);
@@ -1754,8 +1755,17 @@ fn run_watcher(exe: &str, args: &[String]) {
     let start = playtime::now();
     let t0 = std::time::Instant::now();
     let status = cmd.status();
-    record_session(args, start, t0.elapsed().as_secs(), status.as_ref().is_ok_and(|s| s.success()));
-    if !status.as_ref().is_ok_and(|s| s.success()) {
+    let quit_all = status.as_ref().is_ok_and(|s| s.code() == Some(3));
+    let ok = quit_all || status.as_ref().is_ok_and(|s| s.success());
+    record_session(args, start, t0.elapsed().as_secs(), ok);
+    if let Some(home) = std::env::var_os("PRM_GAME_HOME") {
+        // 3DS: what the game's menu changed, so the next PLAY keeps it
+        let mut c = load_launcher();
+        if ctr_read_back(std::path::Path::new(&home), &mut c.ctr, &mut c.ctr_scale) {
+            let _ = save_launcher(&c);
+        }
+    }
+    if !ok {
         let code = status.map_or("?".into(), |s| s.code().map_or("signal".into(), |c| c.to_string()));
         let tail = std::fs::read_to_string(&log_path).unwrap_or_default();
         let tail: Vec<&str> = tail.lines().rev().take(8).collect();
@@ -1764,7 +1774,7 @@ fn run_watcher(exe: &str, args: &[String]) {
 "));
         let _ = std::fs::write(log_dir().join("last_error.txt"), msg);
     }
-    if let Some(me) = update::relaunch_exe() {
+    if let Some(me) = update::relaunch_exe().filter(|_| !quit_all) {
         let _ = std::process::Command::new(me).spawn();
     }
 }

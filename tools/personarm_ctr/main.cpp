@@ -33,6 +33,7 @@
 
 #include "ctr/cartridge.h"
 #include "ctr/prepare.h"
+#include "ui/ingame_menu.h"  // kExitQuitAll
 #include "ctr/settings.h"
 #include "ctr/gpu/texture_pack.h"
 #include "ctr/runtime/runtime.h"
@@ -371,9 +372,13 @@ static int Run(int argc, char** argv) {
     const bool pads = SdlInputOpen(settings);
 #endif
 #ifdef PRM_CTR_WINDOW
-    PauseMenu menu(settings);
+    // the in-game menu, saving to the files the settings and cheats came from
+    char title_id[24];
+    std::snprintf(title_id, sizeof title_id, "%016llX.txt", static_cast<unsigned long long>(c.exheader.program_id));
+    PauseMenu menu(ren, settings, data.empty() ? "" : (fs::u8path(data) / ".." / "zakuro" / "settings.toml").u8string(),
+                   data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id == kSmt4TitleId, &cheats, &rt->mem);
 #endif
-    bool quit = false, paused = false;
+    bool quit = false, paused = false, quit_all = false;
 #ifdef PRM_CTR_WINDOW
     // a window running behind the console's time skips pictures, so the game and its sound keep their speed when
     // drawing is the slow part; one is drawn at least each 100 ms
@@ -393,8 +398,8 @@ static int Run(int argc, char** argv) {
             if (long(rt->frames) >= p.first && long(rt->frames) < p.first + 8) rt->hid_input.buttons |= p.second;
 #ifdef PRM_CTR_SDL
 #ifdef PRM_CTR_WINDOW
-        paused = menu.open;
-        sound.Gain(paused ? 0.0f : menu.volume);
+        paused = menu.IsOpen();
+        sound.Gain(paused ? 0.0f : menu.Gain());
         if (pads && !menu.Blocking()) {  // the player's input on top of the script's
 #else
         if (pads) {
@@ -431,18 +436,19 @@ static int Run(int argc, char** argv) {
         }
 #ifdef PRM_CTR_WINDOW
         if (window) {
+            auto relayout = [&] {  // the screens laid out as `layout` says
+                screens = LayoutScreens(layout, settings.top_shape);
+                SDL_SetRenderLogicalPresentation(ren, int(std::ceil(screens.width)), int(screens.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
+                if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN)) SDL_SetWindowSize(win, int(std::ceil(screens.width)) * scale, int(screens.height) * scale);
+            };
             for (SDL_Event e; SDL_PollEvent(&e);) {
-                PauseMenu::Act act = PauseMenu::kNone;  // Esc, Guide or Start+Select open the pause menu
-                const bool took = menu.Event(e, &act), cycle = act == PauseMenu::kScreens;
-                if (e.type == SDL_EVENT_QUIT || act == PauseMenu::kQuit) quit = true;
-                if (!cycle && (took || e.type != SDL_EVENT_KEY_DOWN || e.key.repeat)) continue;
+                if (e.type == SDL_EVENT_QUIT) quit = true;
+                if (menu.Event(e) || e.type != SDL_EVENT_KEY_DOWN || e.key.repeat) continue;  // Esc, Guide or Start+Select open the menu
                 const bool full = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN;
-                if (!cycle && (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT)))) SDL_SetWindowFullscreen(win, !full);
-                if (cycle || e.key.key == SDLK_F9 || e.key.key == SDLK_F10) {  // the next layout, or the other screen alone, until the run ends
-                    layout = cycle || e.key.key == SDLK_F9 ? NextLayout(layout) : OtherScreen(layout);
-                    screens = LayoutScreens(layout, settings.top_shape);
-                    SDL_SetRenderLogicalPresentation(ren, int(std::ceil(screens.width)), int(screens.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
-                    if (!full) SDL_SetWindowSize(win, int(std::ceil(screens.width)) * scale, int(screens.height) * scale);
+                if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))) SDL_SetWindowFullscreen(win, !full);
+                if (e.key.key == SDLK_F9 || e.key.key == SDLK_F10) {  // the next layout, or the other screen alone, until the run ends
+                    layout = e.key.key == SDLK_F9 ? NextLayout(layout) : OtherScreen(layout);
+                    relayout();
                 }
             }
             SDL_RenderClear(ren);
@@ -454,7 +460,12 @@ static int Run(int argc, char** argv) {
                 const SDL_FRect r{place[i]->x, place[i]->y, place[i]->w, place[i]->h};
                 SDL_RenderTexture(ren, tex[i], nullptr, &r);
             }
-            menu.Draw(ren, screens.width, screens.height);
+            switch (menu.Draw(layout, scale)) {
+                case PauseMenu::kLayout: relayout(); break;
+                case PauseMenu::kLauncher: quit = true; break;
+                case PauseMenu::kQuit: quit = quit_all = true; break;
+                default: break;
+            }
             SDL_RenderPresent(ren);
             // a frame each 1/59.83 s; behind time, pictures are skipped to catch up (skip_picture), and only after a
             // stall of a quarter second do the frames go on from now instead
@@ -494,7 +505,7 @@ static int Run(int argc, char** argv) {
         std::cout << "stopped" << (th ? " in " + th->name : std::string()) << ": " << rt->stop << "\n";
         return 1;
     }
-    return 0;
+    return quit_all && std::getenv("PRM_LAUNCHER") ? personarm::ui::kExitQuitAll : 0;  // Quit: the launcher stays closed
 }
 
 int main(int argc, char** argv) {
