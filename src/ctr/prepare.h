@@ -75,6 +75,11 @@ extern const CodePatch kCodePatches[kCodePatchCount];
 /// a message when the anchor or the code after it is not as expected (another recompiler version).
 bool ApplyCodePatch(std::string* text, const CodePatch& p, std::string* err);
 
+/// The recompiler's C with each instruction's temporaries folded into the statements that use them, which TinyCC
+/// (every variable in memory) runs faster: the same operations in the same order. Blocks it does not understand
+/// stay as they are.
+std::string SimplifyGeneratedC(const std::string& text);
+
 /// Compiles the generated C in `dir` (*.c, then hand/*.c) with libtcc into `library`, a DLL / .so: writes
 /// our recomp.h (and the C library headers it stands for) into `dir` first, applies kCodePatches in memory
 /// (how many it applied in `patched`), reports percent done. False with a message on any error, or when this

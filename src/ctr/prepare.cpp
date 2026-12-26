@@ -236,6 +236,267 @@ bool ApplyCodePatch(std::string* text, const CodePatch& p, std::string* err) {
     return true;
 }
 
+// -- the generated C made easier on TinyCC ------------------------------------------------------------------------
+
+namespace {
+// TinyCC keeps every named variable in memory and inlines nothing, so the recompiler's one-instruction blocks,
+// "{ uint32_t b = 0x10u; uint32_t a = reg0_; uint32_t r = a + b; reg0_ = r; }", are a chain of stores and loads
+// each waiting on the one before. Folding the temporaries into the statements that use them leaves one load and
+// one store ("reg0_ = (reg0_ + 0x10u);"): the same C, the same evaluation order of anything with side effects.
+struct Stmt {
+    enum Kind { kDecl, kAssign, kCall } kind;
+    std::string name, expr;  // kDecl: the temporary; kAssign: the variable assigned
+};
+
+bool IsIdentStart(char c) { return std::isalpha(static_cast<unsigned char>(c)) || c == '_'; }
+bool IsIdentChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+bool IsIdent(const std::string& s) {
+    if (s.empty() || !IsIdentStart(s[0])) return false;
+    for (char c : s) if (!IsIdentChar(c)) return false;
+    return true;
+}
+std::string Trim(const std::string& s) {
+    const size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+// Splits at `sep` outside parentheses and brackets.
+std::vector<std::string> SplitTop(const std::string& s, char sep) {
+    std::vector<std::string> out;
+    int depth = 0;
+    size_t from = 0;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '(' || s[i] == '[') ++depth;
+        else if (s[i] == ')' || s[i] == ']') --depth;
+        else if (s[i] == sep && depth == 0) { out.push_back(s.substr(from, i - from)); from = i + 1; }
+    }
+    out.push_back(s.substr(from));
+    return out;
+}
+// What must keep its place among calls and be read once: calls (but ror32, which is pure), the context's fields,
+// arrays and pointers. A '*' after an operand and before another is a multiplication.
+bool Impure(const std::string& e) {
+    if (e.find("->") != std::string::npos || e.find('[') != std::string::npos) return true;
+    for (size_t i = 0; i < e.size(); ++i) {
+        if (e[i] == '*') {
+            const size_t before = e.find_last_not_of(' ', i - (i > 0)), after = e.find_first_not_of(' ', i + 1);
+            if (i == 0 || before == std::string::npos || !(IsIdentChar(e[before]) || e[before] == ')') || after == std::string::npos ||
+                e[after] == ')' || e[after] == '*')
+                return true;
+        }
+        if (!IsIdentStart(e[i]) || (i > 0 && IsIdentChar(e[i - 1]))) continue;
+        size_t j = i;
+        while (j < e.size() && IsIdentChar(e[j])) ++j;
+        const size_t next = e.find_first_not_of(' ', j);
+        if (next != std::string::npos && e[next] == '(' && e.compare(i, j - i, "ror32") != 0) return true;
+        i = j - 1;
+    }
+    return false;
+}
+// The identifiers an expression reads, field names after -> or . left out.
+std::vector<std::string> Idents(const std::string& e) {
+    std::vector<std::string> out;
+    for (size_t i = 0; i < e.size(); ++i) {
+        if (std::isdigit(static_cast<unsigned char>(e[i]))) { while (i < e.size() && IsIdentChar(e[i])) ++i; continue; }
+        if (!IsIdentStart(e[i])) continue;
+        size_t j = i;
+        while (j < e.size() && IsIdentChar(e[j])) ++j;
+        const bool field = (i >= 1 && e[i - 1] == '.') || (i >= 2 && e[i - 2] == '-' && e[i - 1] == '>');
+        if (!field) out.push_back(e.substr(i, j - i));
+        i = j - 1;
+    }
+    return out;
+}
+int Uses(const std::string& e, const std::string& name) {
+    int n = 0;
+    for (const std::string& id : Idents(e)) n += id == name;
+    return n;
+}
+// `e` with each identifier in `with` replaced by its text.
+std::string Substitute(const std::string& e, const std::vector<std::pair<std::string, std::string>>& with) {
+    if (with.empty()) return e;
+    std::string out;
+    for (size_t i = 0; i < e.size();) {
+        if (std::isdigit(static_cast<unsigned char>(e[i]))) {
+            const size_t j = i;
+            while (i < e.size() && IsIdentChar(e[i])) ++i;
+            out.append(e, j, i - j);
+            continue;
+        }
+        if (!IsIdentStart(e[i])) { out += e[i++]; continue; }
+        size_t j = i;
+        while (j < e.size() && IsIdentChar(e[j])) ++j;
+        const bool field = (i >= 1 && e[i - 1] == '.') || (i >= 2 && e[i - 2] == '-' && e[i - 1] == '>');
+        const std::string id = e.substr(i, j - i);
+        const std::string* to = nullptr;
+        if (!field)
+            for (const auto& w : with) if (w.first == id) to = &w.second;
+        out += to ? *to : id;
+        i = j;
+    }
+    return out;
+}
+bool IsAtom(const std::string& e) {
+    if (IsIdent(e)) return true;
+    if (e.empty() || !std::isdigit(static_cast<unsigned char>(e[0]))) return false;
+    for (char c : e) if (!IsIdentChar(c)) return false;
+    return true;
+}
+
+// One innermost block's body, rewritten; false when it is not made only of declarations of uint32_t temporaries,
+// assignments to plain variables and guest stores.
+bool SimplifyBlock(const std::string& body, std::string* out) {
+    if (body.find("uint32_t ") == std::string::npos) return false;
+    for (const char* bad : {"/*", "//", "\"", "'", "#", "{", "++", "--", "+=", "-=", "|=", "&=", "^=", "<<=", ">>=", "(&", ", &", "= &"})
+        if (body.find(bad) != std::string::npos) return false;
+    std::vector<Stmt> stmts;
+    std::vector<std::string> parts = SplitTop(body, ';');
+    if (!Trim(parts.back()).empty()) return false;  // text after the last statement
+    parts.pop_back();
+    for (const std::string& raw : parts) {
+        const std::string s = Trim(raw);
+        if (s.empty()) continue;
+        if (s.rfind("(void)", 0) == 0) {
+            if (!IsIdent(Trim(s.substr(6)))) return false;
+            continue;  // marks a temporary used; nothing to run
+        }
+        if (s.rfind("uint32_t ", 0) == 0) {
+            for (const std::string& d : SplitTop(s.substr(9), ',')) {
+                const size_t eq = d.find('=');
+                if (eq == std::string::npos || d.compare(eq, 2, "==") == 0) return false;
+                const std::string name = Trim(d.substr(0, eq)), expr = Trim(d.substr(eq + 1));
+                if (!IsIdent(name) || expr.empty()) return false;
+                stmts.push_back({Stmt::kDecl, name, expr});
+            }
+            continue;
+        }
+        if (s.rfind("mem_write", 0) == 0) { stmts.push_back({Stmt::kCall, "", s}); continue; }
+        const size_t eq = s.find('=');
+        if (eq == std::string::npos || eq + 1 >= s.size() || s[eq + 1] == '=') return false;
+        const std::string lhs = Trim(s.substr(0, eq)), rhs = Trim(s.substr(eq + 1));
+        if (!IsIdent(lhs) || rhs.empty()) return false;
+        stmts.push_back({Stmt::kAssign, lhs, rhs});
+    }
+    // an assignment inside an expression would make the analysis below wrong
+    for (const Stmt& s : stmts) {
+        for (size_t i = 0; i < s.expr.size(); ++i)
+            if (s.expr[i] == '=' && !(i > 0 && std::strchr("=!<>", s.expr[i - 1])) && !(i + 1 < s.expr.size() && s.expr[i + 1] == '='))
+                return false;
+    }
+    // temporaries: declared once, never assigned after
+    for (size_t i = 0; i < stmts.size(); ++i) {
+        if (stmts[i].kind != Stmt::kDecl) continue;
+        for (size_t j = 0; j < stmts.size(); ++j) {
+            if (j == i) continue;
+            if (stmts[j].name == stmts[i].name && (stmts[j].kind != Stmt::kCall)) return false;
+            if (j < i && Uses(stmts[j].expr, stmts[i].name)) return false;
+        }
+    }
+    std::vector<std::pair<std::string, std::string>> inlined;
+    std::vector<bool> drop(stmts.size(), false);
+    for (size_t i = 0; i < stmts.size(); ++i) {
+        stmts[i].expr = Substitute(stmts[i].expr, inlined);
+        if (stmts[i].kind != Stmt::kDecl) continue;
+        const std::string& e = stmts[i].expr;
+        const bool impure = Impure(e);
+        const std::vector<std::string> reads = Idents(e);
+        int uses = 0;
+        bool ok = true;
+        for (size_t j = i + 1; j < stmts.size() && ok; ++j) {
+            const int n = Uses(stmts[j].expr, stmts[i].name);
+            if (!n) continue;
+            uses += n;
+            for (size_t k = i + 1; k < j && ok; ++k) {
+                if (stmts[k].kind != Stmt::kCall && std::find(reads.begin(), reads.end(), stmts[k].name) != reads.end()) ok = false;
+                if (impure && (stmts[k].kind == Stmt::kCall || Impure(stmts[k].expr))) ok = false;
+            }
+        }
+        if (!ok || (impure && uses != 1) || (uses > 1 && !IsAtom(e))) continue;
+        if (impure && uses == 0) continue;
+        drop[i] = true;
+        const bool plain = IsAtom(e) && (e.rfind("reg", 0) == 0 || std::isdigit(static_cast<unsigned char>(e[0])));
+        inlined.push_back({stmts[i].name, plain ? e : "((uint32_t)(" + e + "))"});
+    }
+    std::string text = "\n";
+    for (size_t i = 0; i < stmts.size(); ++i) {
+        if (drop[i]) continue;
+        const Stmt& s = stmts[i];
+        text += "    ";
+        text += s.kind == Stmt::kDecl ? "uint32_t " + s.name + " = " + s.expr : s.kind == Stmt::kAssign ? s.name + " = " + s.expr : s.expr;
+        text += ";\n";
+    }
+    *out = text + "    ";
+    return true;
+}
+} // namespace
+
+// A guest load or store whose address has no side effects reads it again instead of keeping it in a variable
+// (recomp.h's mem_read32_p and the rest): TinyCC would store it and load it back three times.
+std::string PureAddresses(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    size_t copied = 0;
+    for (size_t at = text.find("mem_"); at != std::string::npos; at = text.find("mem_", at + 4)) {
+        if (at > 0 && IsIdentChar(text[at - 1])) continue;
+        size_t name_end = at;
+        while (name_end < text.size() && IsIdentChar(text[name_end])) ++name_end;
+        const std::string name = text.substr(at, name_end - at);
+        const bool write = name == "mem_write8" || name == "mem_write16" || name == "mem_write32";
+        if (!write && name != "mem_read8" && name != "mem_read16" && name != "mem_read32") continue;
+        if (text.compare(name_end, 6, "(ctx, ") != 0) continue;
+        // the address: up to the ',' (a store) or ')' (a load) that closes it
+        const size_t from = name_end + 6;
+        int depth = 0;
+        size_t end = from;
+        for (; end < text.size(); ++end) {
+            const char c = text[end];
+            if (c == '(' || c == '[') ++depth;
+            else if ((c == ')' || c == ']') && depth > 0) --depth;
+            else if (depth == 0 && (c == ')' || c == ',' || c == ';' || c == '\n')) break;
+        }
+        if (end >= text.size() || text[end] != (write ? ',' : ')') || Impure(text.substr(from, end - from))) continue;
+        out.append(text, copied, name_end - copied);
+        out += "_p";
+        copied = name_end;
+    }
+    out.append(text, copied, std::string::npos);
+    return out;
+}
+
+std::string SimplifyGeneratedC(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    size_t copied = 0, line = 0;
+    std::vector<std::pair<size_t, bool>> open;  // '{' positions, and whether a block opened inside
+    bool directive = false;  // a #define line: its braces are macro text
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\n') { directive = false; line = i + 1; continue; }
+        if (c == '#' && text.find_first_not_of(" \t", line) == i) directive = true;
+        if (directive) continue;
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {  // comments hold no code
+            const size_t end = text.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 1;
+            continue;
+        }
+        if (c == '{') {
+            if (!open.empty()) open.back().second = true;
+            open.push_back({i, false});
+        } else if (c == '}' && !open.empty()) {
+            const auto [at, nested] = open.back();
+            open.pop_back();
+            std::string body;
+            if (!nested && SimplifyBlock(text.substr(at + 1, i - at - 1), &body)) {
+                out.append(text, copied, at + 1 - copied);
+                out += body;
+                copied = i;
+            }
+        }
+    }
+    out.append(text, copied, std::string::npos);
+    return PureAddresses(out);
+}
+
 bool CheckImage(Cartridge& c, uint64_t title_id, std::string* err) {
     if (c.program_id != title_id) {
         *err = "this image is title " + Hex16(c.program_id) + " (" + c.exheader.name + "), not " + Hex16(title_id);
@@ -279,6 +540,7 @@ std::string CacheKey(uint64_t title_id, const std::string& code_hash, const std:
     std::string k = "smt4 library 1\n" + Hex16(title_id) + " " + code_hash + "\nrecompiler " + kRecompilerCommit +
                     "\ncompiler " + PRM_TCC_COMMIT + "\n" + reinterpret_cast<const char*>(kRecompHeader);
     for (const CodePatch& p : kCodePatches) k += std::string("\n") + p.anchor + p.new_text;
+    k += "\nsimplified 2";
     for (const auto& [name, text] : overrides) k += "\n" + name + "\n" + text;
     if (!hints.empty()) k += "\nhints";
     for (uint32_t a : hints) k += " " + std::to_string(a);
@@ -367,6 +629,7 @@ bool CompileGameCode(const fs::path& dir, const fs::path& library, int* patched,
             if (!ApplyCodePatch(&text, p, err)) { *err = f.generic_u8string() + ": " + *err; return false; }
             ++*patched;
         }
+        text = SimplifyGeneratedC(text);
         text = "#line 1 \"" + f.generic_u8string() + "\"\n" + text;
         if (tcc_compile_string(tcc, text.c_str()) != 0) { *err = "compiler error in " + f.generic_u8string() + ": " + errors.text; return false; }
         done += text.size();

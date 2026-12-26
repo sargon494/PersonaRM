@@ -135,6 +135,20 @@ typedef struct Origins {
     uint8_t *prm_p_ = (pages)[prm_a_ >> 12]; \
     (prm_p_ && (prm_a_ & 0xFFF) <= 0x1000 - prm_n_) ? prm_p_ + (prm_a_ & 0xFFF) : (uint8_t *)0; })
 
+/* the same with an address that has no side effects (prepare's PureAddresses picks them), read again where it is
+   needed rather than kept in a variable, which TinyCC would store and load back */
+#define PRM_READ_P(c, pages, a, T, last, slow) \
+    (((pages)[(a) >> 12] && ((a) & 0xFFF) <= (last)) ? *(const T *)((pages)[(a) >> 12] + ((a) & 0xFFF)) : (c)->host->slow((c), (a)))
+#define PRM_WRITE_P(c, pages, a, value, T, last, slow) \
+    (((pages)[(a) >> 12] && ((a) & 0xFFF) <= (last)) ? (void)(*(T *)((pages)[(a) >> 12] + ((a) & 0xFFF)) = (T)(value)) \
+                                                      : (c)->host->slow((c), (a), (T)(value)))
+#define mem_read8_p(c, address) PRM_READ_P((c), READ_PAGES(c), address, uint8_t, 0xFFFu, read8)
+#define mem_read16_p(c, address) PRM_READ_P((c), READ_PAGES(c), address, uint16_t, 0xFFEu, read16)
+#define mem_read32_p(c, address) PRM_READ_P((c), READ_PAGES(c), address, uint32_t, 0xFFCu, read32)
+#define mem_write8_p(c, address, value) PRM_WRITE_P((c), WRITE_PAGES(c), address, value, uint8_t, 0xFFFu, write8)
+#define mem_write16_p(c, address, value) PRM_WRITE_P((c), WRITE_PAGES(c), address, value, uint16_t, 0xFFEu, write16)
+#define mem_write32_p(c, address, value) PRM_WRITE_P((c), WRITE_PAGES(c), address, value, uint32_t, 0xFFCu, write32)
+
 #define mem_read8(c, address) mem_read8_in((c), READ_PAGES(c), (address))
 #define mem_read16(c, address) mem_read16_in((c), READ_PAGES(c), (address))
 #define mem_read32(c, address) mem_read32_in((c), READ_PAGES(c), (address))
@@ -249,7 +263,7 @@ static inline uint32_t media_parallel_lanes(Context *ctx, int op1, int op2, uint
 #define MEDIA_H 0x80808080u
 #define MEDIA_L 0x7F7F7F7Fu
 static inline uint32_t media_ge_bits(uint32_t x) { return (x >> 7 & 1) | (x >> 14 & 2) | (x >> 21 & 4) | (x >> 28 & 8); }
-static inline uint32_t media_parallel(Context *ctx, int op1, int op2, uint32_t a, uint32_t b) {
+static inline uint32_t media_parallel_fn(Context *ctx, int op1, int op2, uint32_t a, uint32_t b) {
     if (op2 == 4 && (op1 == 5 || op1 == 6)) {  /* uadd8, uqadd8 */
         uint32_t sum = ((a & MEDIA_L) + (b & MEDIA_L)) ^ ((a ^ b) & MEDIA_H);
         uint32_t carry = ((a & b) | ((a | b) & ~sum)) & MEDIA_H;
@@ -268,10 +282,21 @@ static inline uint32_t media_parallel(Context *ctx, int op1, int op2, uint32_t a
     if (op2 == 4 && op1 == 7) return (a & b) + (((a ^ b) >> 1) & MEDIA_L);  /* uhadd8 */
     return media_parallel_lanes(ctx, op1, op2, a, b);
 }
-static inline uint32_t media_select(Context *ctx, uint32_t a, uint32_t b) {
-    uint32_t ge = ctx->ge, mask = (ge & 1) * 0xFFu | (ge >> 1 & 1) * 0xFF00u | (ge >> 2 & 1) * 0xFF0000u | (ge >> 3 & 1) * 0xFF000000u;
-    return (a & mask) | (b & ~mask);
-}
+/* the generated code names the operation with constants, so these pick the word form while compiling (TinyCC
+   leaves out the branch of a constant ?: not taken) instead of calling the function above, which tests them */
+#define MEDIA_UHADD8(a, b) ({ uint32_t x_ = (a), y_ = (b); (x_ & y_) + (((x_ ^ y_) >> 1) & MEDIA_L); })
+#define MEDIA_UQADD8(a, b) ({ uint32_t x_ = (a), y_ = (b), s_ = ((x_ & MEDIA_L) + (y_ & MEDIA_L)) ^ ((x_ ^ y_) & MEDIA_H); \
+    s_ | (((((x_ & y_) | ((x_ | y_) & ~s_)) & MEDIA_H) >> 7) * 0xFFu); })
+#define MEDIA_UQSUB8(a, b) ({ uint32_t x_ = (a), y_ = (b), d_ = ((x_ | MEDIA_H) - (y_ & MEDIA_L)) ^ ((x_ ^ ~y_) & MEDIA_H); \
+    d_ & ~(((((~x_ & y_) | (~(x_ ^ y_) & d_)) & MEDIA_H) >> 7) * 0xFFu); })
+#define media_parallel(c, op1, op2, a, b) \
+    ((op2) == 4 && (op1) == 7 ? MEDIA_UHADD8(a, b) : (op2) == 4 && (op1) == 6 ? MEDIA_UQADD8(a, b) \
+     : (op2) == 7 && (op1) == 6 ? MEDIA_UQSUB8(a, b) : media_parallel_fn((c), (op1), (op2), (a), (b)))
+static const uint32_t media_ge_masks[16] = {
+    0x00000000u, 0x000000FFu, 0x0000FF00u, 0x0000FFFFu, 0x00FF0000u, 0x00FF00FFu, 0x00FFFF00u, 0x00FFFFFFu,
+    0xFF000000u, 0xFF0000FFu, 0xFF00FF00u, 0xFF00FFFFu, 0xFFFF0000u, 0xFFFF00FFu, 0xFFFFFF00u, 0xFFFFFFFFu,
+};
+#define media_select(c, a, b) ({ uint32_t m_ = media_ge_masks[(c)->ge & 15]; ((a) & m_) | ((b) & ~m_); })
 static inline uint32_t add_halves(uint32_t a, uint32_t b) { return ((a + b) & 0xFFFF) | (((a >> 16) + (b >> 16)) << 16); }
 static inline uint32_t media_usad8(uint32_t a, uint32_t b) {
     uint32_t sum = 0;
