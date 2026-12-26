@@ -482,6 +482,52 @@ skips drawing until frame N, so a late scene is reached in a few minutes.
 Not reached yet: the castle (B on the talk menu opens the kingdom map; Mikado Castle is its last entry), the first
 battle and the game's save menu. The input script is the next thing to grow.
 
+## The host stack, movies on the GPU renderer, leaving a run
+
+**The host stack.** Guest calls are C calls (the ABI above), so the game's call chains nest on the main thread's
+stack, up to `RECOMP_DEPTH_LIMIT` (2,048) frames. Past it `CALL` unwinds every frame (`EXIT_UNWIND`) and the run
+loop goes on from r15 on a fresh stack: the limit already fails gracefully, as long as the stack holds 2,048 frames.
+TinyCC's frames in SMT IV's library are 416 bytes at the median and up to 4,080 (every prologue's `sub rsp`), so
+8 MiB at worst. Measured in the first battle (the owner's save, Load Game, `scripts/b1.txt`, 7,000 frames, GPU
+renderer): calls 814 deep at most (sampled where the code calls the host), 1.3 MiB of stack: Windows' default 1 MiB
+overflowed there, Linux's and macOS's 8 MiB hold today's depth but not the worst case. So the emulation stays on the
+main thread (SDL's video and events need it, and the GPU renderer records from inside a frame) with 64 MiB there on
+every OS: linked on Windows (`/STACK`) and macOS (`-stack_size`), and on Linux the soft stack limit raised at the
+start of `run` (`main.cpp`, `GrowStack`; Linux grows the main thread's stack up to the limit as it stands when it
+grows). In WSL Linux (Ubuntu, gcc 15, the library prepared there with the same hints) the battle runs the same: 814
+deep, 1.3 MiB; with the soft limit at 1 MiB it passes (raised at the start), with the hard limit at 1 MiB it crashes
+as Windows did, and `run` says on stderr that the limit could not be raised.
+
+**Movies on the GPU renderer.** Each movie seen so far, headless from a New Game with `--fixed-clock`, frames dumped
+along the way and the sound written with `--dump-audio`, software against GPU 1x and 4x (the owner's PC, in use for
+a game meanwhile, so the times are a few ms either way):
+
+| movie | frames | software ms/frame | GPU 1x | GPU 4x | pictures against software | readbacks (before -> after) |
+|---|---|---|---|---|---|---|
+| title logos | 1,000-1,600 | 190 | 8.0 | 12.1 | same up to rounding (PSNR 42 / 39 dB at 1x / 4x, the 3D title) | 113 -> 10 |
+| after the name | 7,000-9,800 | 97 | 21 | 18 | the movie identical (PSNR 99 dB, 7,200-9,000) | 1,036 -> 18 |
+| the opening, credits over the castle | 19,500-25,000 | 22 | 27 | 23 | identical to 24,500 | 12 |
+
+The sound is the same bytes on all three (the renderer does not touch it): no gaps beyond the movies' own pauses, no
+jumps out of proportion with the music around them; the opening's music reaches full scale and clips 176 samples in
+92 seconds, the same in software. What is left of a movie's time is the game's own decoder: about 22 ms of game code
+per picture in the opening against 3 ms of GPU, the same on either renderer.
+
+The readbacks were SMT IV clearing a 160-row band of its 480x400 buffer (black, for the bottom screen) under each
+movie picture, then sending that band on: a fill of part of a GPU buffer read the whole buffer back first, a stall
+each picture. A band of whole rows is now filled on the GPU too (a blit through the scissor), and memory's copy of it
+counts as current, so sending it on reads nothing back (`PicaGpu::Fill`, `Surface::synced_from/to`;
+`unit_test_ctr_gpu_renderer` checks it against the software's bytes).
+
+**Leaving a run.** The sound's teardown (`audio_out.h`) quits SDL's audio alone, not SDL as a whole, so the window
+and the GPU renderer free their own things in any order: a run that stops early with its window open no longer has
+it closed under it. `unit_test_ctr_teardown` closes the two in both orders on SDL's dummy drivers (no game data, in
+CI). `tools/ctr_exit_test.sh` drives the in-game menu (`PRM_MENU_AT` / `PRM_MENU_NAV`, docs/SETTINGS.md) with the
+game: Back to the launcher (exit 0), Quit with `PRM_LAUNCHER=1` (3), Quit without it (0) and the end of `--frames`
+(0), hidden window, GPU renderer, sound on through SDL's dummy driver. All four pass on a Debug build (the debug CRT,
+whose reports a debug `personarm_ctr` sends to stderr instead of a dialog); with the double free of PR 186 put back,
+all four crash.
+
 ## Runtime layout (`src/ctr/`)
 
 Reuses the PS1 host layer: `src/host` (SDL window, settings, the main loop), `src/rendering` (the SDL_gpu device,

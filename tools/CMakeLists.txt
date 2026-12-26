@@ -24,11 +24,14 @@ target_link_libraries(p2text PRIVATE p2text_lib)
 add_executable(personarm_ctr personarm_ctr/main.cpp)
 target_link_libraries(personarm_ctr PRIVATE personarm_ctr_lib personarm_core)  # personarm_core: the PNG writer
 # the game's recompiled calls nest on the host stack, up to RECOMP_DEPTH_LIMIT (src/ctr/recomp.h) of libtcc's large
-# frames: Windows' default 1 MiB overflows in SMT IV's first battle; Linux's main thread has 8 MiB
+# frames (up to 4 KiB each, 8 MiB at worst): Windows' default 1 MiB overflows in SMT IV's first battle (1.3 MiB used);
+# macOS's main thread has 8 MiB; Linux raises its limit at run time (main.cpp, GrowStack)
 if(MSVC)
     target_link_options(personarm_ctr PRIVATE /STACK:67108864)
 elseif(MINGW)
     target_link_options(personarm_ctr PRIVATE -Wl,--stack,67108864)
+elseif(APPLE)
+    target_link_options(personarm_ctr PRIVATE -Wl,-stack_size,0x4000000)
 endif()
 if(TARGET SDL3::SDL3)  # run --window, the game's sound and the player's keyboard and gamepads (-DPRM_WITH_SDL3=ON)
     target_sources(personarm_ctr PRIVATE personarm_ctr/sdl_input.cpp personarm_ctr/pause_menu.cpp personarm_ctr/menu_pages.cpp

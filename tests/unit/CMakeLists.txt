@@ -320,6 +320,20 @@ if(TARGET personarm_ctr_gpu)  # the 3DS GPU renderer (-DPRM_WITH_SDL3=ON); its G
     add_test(NAME unit_test_ctr_gpu_renderer COMMAND unit_test_ctr_gpu_renderer)
     set_tests_properties(unit_test_ctr_gpu_renderer PROPERTIES LABELS "unit" TIMEOUT 120)
 endif()
+if(TARGET SDL3::SDL3)  # personarm_ctr run's sound and window teardown, on SDL's dummy drivers
+    add_executable(unit_test_ctr_teardown test_ctr_teardown.cpp)
+    target_link_libraries(unit_test_ctr_teardown PRIVATE SDL3::SDL3)
+    target_include_directories(unit_test_ctr_teardown PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/tools/personarm_ctr)
+    target_compile_definitions(unit_test_ctr_teardown PRIVATE PRM_HAVE_SDL3)
+    target_compile_features(unit_test_ctr_teardown PRIVATE cxx_std_17)
+    if(WIN32)
+        add_custom_command(TARGET unit_test_ctr_teardown POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:unit_test_ctr_teardown> $<TARGET_FILE_DIR:unit_test_ctr_teardown>
+            COMMAND_EXPAND_LISTS)
+    endif()
+    add_test(NAME unit_test_ctr_teardown COMMAND unit_test_ctr_teardown)
+    set_tests_properties(unit_test_ctr_teardown PROPERTIES LABELS "unit" TIMEOUT 60)
+endif()
 add_executable(unit_test_ctr_texture_pack test_ctr_texture_pack.cpp)
 target_link_libraries(unit_test_ctr_texture_pack PRIVATE personarm_ctr_lib)
 add_test(NAME unit_test_ctr_texture_pack COMMAND unit_test_ctr_texture_pack)
