@@ -190,6 +190,8 @@ public:
     gpu::Pica& Gpu();
     /// What a screen (0 top 400x240, 1 bottom 320x240) shows, upright, 0xAABBGGRR per pixel, row by row.
     std::vector<uint32_t> Screen(int screen);
+    /// Where that picture is: its framebuffer's physical address, format and bytes per column. False: none (black).
+    bool ScreenBuffer(int screen, uint32_t* address, gpu::Color* format, uint32_t* stride) const;
 
     /// Stops the run with a message; the first stop wins.
     void Stop(const std::string& why);

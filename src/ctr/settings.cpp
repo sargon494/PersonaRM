@@ -92,6 +92,7 @@ CtrSettings ParseSettings(const std::string& toml) {
         else if (key == "top_shape") s.top_shape = v;
         else if (key == "scale" && number) s.scale = std::clamp(int(n), 1, 8);
         else if (key == "resolution" && number) s.resolution = std::clamp(int(n), 1, 8);
+        else if (key == "native_renderer" && (v == "gpu" || v == "software")) s.renderer = v;  // not "renderer": Classic's own
         else if (key == "volume" && number) s.volume = std::clamp(float(n), 0.0f, 1.0f);
         else if (key == "mute") s.mute = v == "true";
     }

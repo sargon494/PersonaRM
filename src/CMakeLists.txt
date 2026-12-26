@@ -279,6 +279,19 @@ if(PRM_WITH_SDL3)
         FetchContent_MakeAvailable(SDL3)
     endif()
 
+    # What both host GPU renderers share (rendering/gpu_device.h), and the 3DS one (ctr/gpu/pica_gpu.h).
+    add_library(prm_gpu_device STATIC rendering/gpu_device.cpp rendering/gpu_device.h)
+    target_include_directories(prm_gpu_device PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(prm_gpu_device PUBLIC SDL3::SDL3)
+    target_compile_features(prm_gpu_device PUBLIC cxx_std_17)
+    add_library(personarm_ctr_gpu STATIC ctr/gpu/pica_gpu.cpp ctr/gpu/pica_gpu.h)
+    target_link_libraries(personarm_ctr_gpu PUBLIC personarm_ctr_lib prm_gpu_device)
+    if(MSVC)
+        target_compile_options(personarm_ctr_gpu PRIVATE /W4)
+    else()
+        target_compile_options(personarm_ctr_gpu PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
     add_executable(personarm_sdl
         host/sdl_main.cpp
         host/host_logic.cpp
@@ -288,7 +301,7 @@ if(PRM_WITH_SDL3)
         rendering/gpu_renderer.cpp
         rendering/gpu_renderer.h
     )
-    target_link_libraries(personarm_sdl PRIVATE personarm_core personarm_recomp_modules SDL3::SDL3)
+    target_link_libraries(personarm_sdl PRIVATE personarm_core personarm_recomp_modules prm_gpu_device SDL3::SDL3)
 
     # Controller glyphs: the vendored Kenney PNGs (CC0) embedded as a generated header.
     set(glyph_dir ${CMAKE_BINARY_DIR}/generated/controller_glyphs)
@@ -320,6 +333,19 @@ if(PRM_WITH_SDL3)
             target_compile_definitions(prm_gpu_shaders INTERFACE PRM_GPU_SPIRV)
             add_dependencies(prm_gpu_shaders prm_gpu_spirv)
             target_link_libraries(personarm_sdl PRIVATE prm_gpu_shaders)
+            set(pica_spirv_dir ${CMAKE_BINARY_DIR}/generated/pica_spirv)
+            set(pica_shaders "kShaderVs;vert;kShaderPs;frag;kShaderBlitVs;vert;kShaderBlitPs;frag;kShaderBlitDepthPs;frag")
+            add_custom_command(OUTPUT ${pica_spirv_dir}/pica_spirv.h
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${pica_spirv_dir}
+                COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/ctr/gpu/pica_gpu.cpp -DOUT=${pica_spirv_dir}
+                        "-DSHADERS=${pica_shaders}" -DHEADER=pica_spirv.h
+                        -DGLSLANG=${GLSLANG_VALIDATOR} -P ${PROJECT_SOURCE_DIR}/cmake/gpu_spirv.cmake
+                DEPENDS ctr/gpu/pica_gpu.cpp ${PROJECT_SOURCE_DIR}/cmake/gpu_spirv.cmake
+                COMMENT "3DS GPU renderer shaders: HLSL -> SPIR-V")
+            add_custom_target(prm_pica_spirv DEPENDS ${pica_spirv_dir}/pica_spirv.h)
+            add_dependencies(personarm_ctr_gpu prm_pica_spirv)
+            target_include_directories(personarm_ctr_gpu PRIVATE ${pica_spirv_dir})
+            target_compile_definitions(personarm_ctr_gpu PRIVATE PRM_GPU_SPIRV)
         else()
             message(STATUS "glslangValidator not found: no Vulkan shaders, --renderer gpu falls back to software")
         endif()

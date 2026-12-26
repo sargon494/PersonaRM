@@ -212,7 +212,7 @@ set_tests_properties(unit_test_frame_interp PROPERTIES LABELS "unit" TIMEOUT 120
 
 if(TARGET SDL3::SDL3)  # host GPU renderer (-DPRM_WITH_SDL3=ON); skips itself without a GPU device
     add_executable(unit_test_gpu_renderer test_gpu_renderer.cpp ${PROJECT_SOURCE_DIR}/src/rendering/gpu_renderer.cpp)
-    target_link_libraries(unit_test_gpu_renderer PRIVATE personarm_core SDL3::SDL3)
+    target_link_libraries(unit_test_gpu_renderer PRIVATE personarm_core prm_gpu_device SDL3::SDL3)
     if(TARGET prm_gpu_shaders)
         target_link_libraries(unit_test_gpu_renderer PRIVATE prm_gpu_shaders)
     endif()
@@ -309,6 +309,17 @@ add_executable(unit_test_ctr_gpu test_ctr_gpu.cpp)
 target_link_libraries(unit_test_ctr_gpu PRIVATE personarm_ctr_lib)
 add_test(NAME unit_test_ctr_gpu COMMAND unit_test_ctr_gpu)
 set_tests_properties(unit_test_ctr_gpu PROPERTIES LABELS "unit" TIMEOUT 60)
+if(TARGET personarm_ctr_gpu)  # the 3DS GPU renderer (-DPRM_WITH_SDL3=ON); its GPU part skips itself without a device
+    add_executable(unit_test_ctr_gpu_renderer test_ctr_gpu_renderer.cpp)
+    target_link_libraries(unit_test_ctr_gpu_renderer PRIVATE personarm_ctr_gpu)
+    if(WIN32)
+        add_custom_command(TARGET unit_test_ctr_gpu_renderer POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:unit_test_ctr_gpu_renderer> $<TARGET_FILE_DIR:unit_test_ctr_gpu_renderer>
+            COMMAND_EXPAND_LISTS)
+    endif()
+    add_test(NAME unit_test_ctr_gpu_renderer COMMAND unit_test_ctr_gpu_renderer)
+    set_tests_properties(unit_test_ctr_gpu_renderer PROPERTIES LABELS "unit" TIMEOUT 120)
+endif()
 add_executable(unit_test_ctr_texture_pack test_ctr_texture_pack.cpp)
 target_link_libraries(unit_test_ctr_texture_pack PRIVATE personarm_ctr_lib)
 add_test(NAME unit_test_ctr_texture_pack COMMAND unit_test_ctr_texture_pack)

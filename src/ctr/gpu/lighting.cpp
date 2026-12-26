@@ -70,6 +70,7 @@ void LightTables::Write(uint32_t* regs, uint32_t value) {
         entries[table][entry][1] = value >> 23 & 1 ? -step : step;
     }
     regs[kTableIndex] = (index & ~0xFFu) | ((entry + 1) & 0xFF);
+    ++version;
 }
 
 bool Lighting::Read(const uint32_t* regs) {

@@ -132,6 +132,7 @@ void Pica::Reset() {
 void Pica::RunList(uint32_t paddr, uint32_t size) {
     ++stats.lists;
     ++generation_;
+    state_dirty = true;  // the CPU may have written textures since
     std::vector<uint32_t> words;
     for (int jumps = 0; jumps < 256; ++jumps) {
         const uint8_t* p = host_(paddr, size);
@@ -165,6 +166,7 @@ void Pica::Write(uint32_t id, uint32_t value, uint32_t mask) {
     for (int b = 0; b < 4; ++b)
         if (mask >> b & 1) m |= 0xFFu << (8 * b);
     value = regs[id] = (regs[id] & ~m) | (value & m);
+    if (id < 0x200) state_dirty = true;  // the pixel stage's registers; the vertex stage's are above
     switch (id) {
     case kDrawArrays: Draw(false); break;
     case kDrawElements: Draw(true); break;
@@ -391,6 +393,13 @@ void Pica::Triangle(const Vertex& a, const Vertex& b, const Vertex& c) {
         else if (zw < -1 && zw > -1.00001f) v.pos[2] = -v.pos[3];
         return v;
     };
+    {  // most triangles are inside: drawn as they are, without the polygon lists
+        const Vertex t[3] = {held(a), held(b), held(c)};
+        bool inside = true;
+        for (int plane = 0; plane < 3 && inside; ++plane)
+            for (const Vertex& v : t) inside = inside && dist(v, plane) >= 0;
+        if (inside) { Rasterize(t); return; }
+    }
     std::vector<Vertex> poly = {held(a), held(b), held(c)}, next;
     for (int plane = 0; plane < 3 && !poly.empty(); ++plane) {
         next.clear();
@@ -430,6 +439,8 @@ Pica::Texture Pica::Bind(int unit) {
     if (!t.w || !t.h || !bits) return t;
     if ((t.params >> 28 & 7) && !(unit == 0 && (t.params >> 28 & 7) == 3)) ++stats.unknown;  // cube, shadow: sampled as 2D
     const uint32_t paddr = (regs[r[3]] & 0x0FFFFFFF) << 3, bytes = uint32_t(t.w) * uint32_t(t.h) * uint32_t(bits) / 8;
+    if (backend && backend->DrawnTexture(paddr, format, &t)) return t;
+    SyncMemory(paddr, bytes);  // a texture the host GPU drew
     const uint8_t* data = host_(paddr, bytes);
     if (!data) return t;
     stats.texture_formats |= 1u << format;
@@ -444,11 +455,13 @@ Pica::Texture Pica::Bind(int unit) {
             for (int y = 0; y < t.h; ++y)  // upright: stored from the bottom up
                 for (int x = 0; x < t.w; ++x) d.texels[size_t(y) * size_t(t.w) + size_t(x)] = DecodeTexel(format, data, uint32_t(t.w), uint32_t(x), uint32_t(t.h - 1 - y));
             d.hd = replace_texture ? replace_texture(format, t.w, t.h, data, d.texels.data()) : nullptr;
+            d.id = ++decodes_;
         }
         d.paddr = paddr;
         d.checked = generation_;
     }
     t.texels = d.texels.data();
+    t.id = d.id;
     if (d.hd) {  // sampled at its own size: the coordinates are fractions of the texture
         t.texels = d.hd->texels.data();
         t.w = d.hd->w;
@@ -513,6 +526,12 @@ void Pica::Rasterize(const Vertex* v) {
     if (area == 0) return;
     const uint32_t cull = regs[kCull] & 3;
     if (cull && ((area > 0) != flip) == (cull == 1)) return;
+    if (backend) {
+        const float win[3][4] = {{s[0].x, s[0].y, s[0].z, s[0].iw}, {s[1].x, s[1].y, s[1].z, s[1].iw}, {s[2].x, s[2].y, s[2].z, s[2].iw}};
+        ++stats.triangles;
+        backend->Triangle(*this, v, win);
+        return;
+    }
     int order[3] = {0, 1, 2};
     if (area < 0) { std::swap(order[1], order[2]); area = -area; }
 
@@ -820,12 +839,17 @@ void Pica::Rasterize(const Vertex* v) {
     stats.pixels += drawn;
 
     // a texture this draw wrote over is compared again at its next use
-    const uint32_t color_pa = (regs[kColorAddr] & 0x0FFFFFFF) << 3, color_end = color_pa + uint32_t(width * height * bpp);
-    const uint32_t depth_pa = (regs[kDepthAddr] & 0x0FFFFFFF) << 3, depth_end = depth ? depth_pa + uint32_t(width * height * dbpp) : depth_pa;
-    for (auto& [key, d] : decoded_) {
-        const uint32_t end = d.paddr + uint32_t(d.raw.size());
-        if ((d.paddr < color_end && color_pa < end) || (d.paddr < depth_end && depth_pa < end)) d.checked = 0;
-    }
+    Invalidate((regs[kColorAddr] & 0x0FFFFFFF) << 3, uint32_t(width * height * bpp));
+    if (depth) Invalidate((regs[kDepthAddr] & 0x0FFFFFFF) << 3, uint32_t(width * height * dbpp));
+}
+
+void Pica::Invalidate(uint32_t addr, uint32_t size) {
+    for (auto& [key, d] : decoded_)
+        if (d.paddr < addr + size && addr < d.paddr + uint32_t(d.raw.size())) d.checked = 0;
+}
+
+void Pica::SyncMemory(uint32_t addr, uint32_t size) {
+    if (backend && size && backend->Sync(addr, size)) Invalidate(addr, size);
 }
 
 // -- the engines GSP drives ---------------------------------------------------------------------------------------
@@ -835,6 +859,8 @@ void Pica::MemoryFill(uint32_t start, uint32_t end, uint32_t value, uint32_t con
     uint8_t* p = host_(start, end - start);
     if (!p) return;
     ++stats.fills;
+    if (backend) backend->Fill(*this, start, end, value, control);
+    Invalidate(start, end - start);
     const uint32_t width = (control & 0x300) == 0 ? 2 : (control & 0x300) == 0x100 ? 3 : 4;
     const uint32_t n = end - start;
     std::memcpy(p, &value, std::min(width, n));
@@ -855,16 +881,21 @@ void Pica::DisplayTransfer(uint32_t in, uint32_t out, uint32_t in_size, uint32_t
         skipping_ = skip_picture && skip_picture();
         if (skip) { stats.skipped += !skip_draws; return; }
     }
+    if (backend && backend->Transfer(*this, in, out, in_size, out_size, flags)) { ++stats.transfers; return; }
     const Color fi = ScreenFormat(flags >> 8), fo = ScreenFormat(flags >> 12);
     const uint32_t ib = uint32_t(BytesPerPixel(fi)), ob = uint32_t(BytesPerPixel(fo));
     const uint32_t down = flags >> 24 & 3, sx = down ? 2 : 1, sy = down == 2 ? 2 : 1;
     const uint32_t ow = (out_size & 0xFFFF) / sx, oh = (out_size >> 16) / sy;
     const uint32_t cw = std::min(ow, iw / sx), ch = std::min(oh, ih / sy);
     if (flipv && (flags >> 2 & 1)) out += (iw - std::min(iw, out_size & 0xFFFF)) * (oh ? oh - 1 : 0) * ob;
+    SyncMemory(in, iw * ih * ib);
+    SyncMemory(out, ow * oh * ob);  // a part of a GPU copy the transfer leaves as it was
     const uint8_t* src = host_(in, iw * ih * ib);
     uint8_t* dst = host_(out, ow * oh * ob);
     if (!src || !dst || !cw || !ch) return;
     ++stats.transfers;
+    if (backend) backend->Written(out, ow * oh * ob);
+    Invalidate(out, ow * oh * ob);
     auto rows = [&](int part, int parts) {  // rows in bands of 8, as Rasterize
         for (uint32_t y = 0; y < ch; ++y) {
             if (int(y >> 3) % parts != part) { y |= 7; continue; }
@@ -895,6 +926,15 @@ void Pica::DisplayTransfer(uint32_t in, uint32_t out, uint32_t in_size, uint32_t
 void Pica::TextureCopy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap, uint32_t out_gap) {
     const uint32_t iw = (in_gap & 0xFFFF) * 16, is = (in_gap >> 16) * 16, ow = (out_gap & 0xFFFF) * 16, os = (out_gap >> 16) * 16;
     ++stats.copies;
+    if (backend && backend->Copy(*this, in, out, size, in_gap, out_gap)) return;
+    {  // the bytes it reads and writes, gaps included
+        const uint32_t rows = iw && ow ? size / std::min(iw, ow) : 1;
+        const uint32_t in_span = iw && ow ? rows * (iw + is) : size, out_span = iw && ow ? rows * (ow + os) : size;
+        SyncMemory(in, in_span);
+        SyncMemory(out, out_span);
+        if (backend) backend->Written(out, out_span);
+        Invalidate(out, out_span);
+    }
     if (!iw || !ow) {
         const uint8_t* s = host_(in, size);
         uint8_t* d = host_(out, size);
