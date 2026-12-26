@@ -81,6 +81,7 @@ int main() {
     ctr::CtrMenu c;
     c.title = "Shin Megami Tensei IV", c.how = "Native engine: running its recompiled code", c.enhancements = true, c.from_launcher = true;
     c.started_shape = c.edit.top_shape;
+    c.states = true, c.slot_age = [](int) -> int64_t { return 300; };
     ui::Menu n;
     auto build = [&] { ctr::BuildCtrMenu(n, c); };
     n.Open("paused");

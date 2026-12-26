@@ -24,6 +24,8 @@ constexpr uint32_t kAppBytes = 64u << 20;                                 // mem
 
 enum class Region { Application, System, Base };
 
+class StateIo;
+
 class Memory {
 public:
     Memory();
@@ -50,6 +52,9 @@ public:
     uint32_t Read32(uint32_t va) const;
     void Write32(uint32_t va, uint32_t value);
     std::string ReadCString(uint32_t va, uint32_t max) const;
+
+    /// Save states (src/ctr/state.h): the memories, the pages handed out and the page tables.
+    void Serialize(StateIo& io);
 
     uint8_t* const* read_pages() const { return read_.data(); }
     uint8_t* const* write_pages() const { return write_.data(); }

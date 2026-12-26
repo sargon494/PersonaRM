@@ -482,6 +482,56 @@ skips drawing until frame N, so a late scene is reached in a few minutes.
 Not reached yet: the castle (B on the talk menu opens the kingdom map; Mikado Castle is its last entry), the first
 battle and the game's save menu. The input script is the next thing to grow.
 
+## Save states and Reset
+
+`src/ctr/state.{h,cpp}`, tested by `unit_test_ctr_state` (and the DSP's part in `unit_test_ctr_audio`). A state is
+the whole emulated machine at the end of a frame:
+
+- **Memory**: FCRAM, VRAM, DSP RAM and AXI WRAM (the config and shared pages), stored as their pages that are not all
+  zeros; the pages handed out per region; both page tables, as (virtual page, physical page, writable).
+- **Kernel**: every thread (its CPU context, VFP registers, priority, TLS, what it waits on and until when), every
+  object (events, mutexes, semaphores, address arbiters and their waiters, shared memory blocks, sessions and ports,
+  the thread and process objects), the handle table, the scheduler's clocks (cycles, the next frame, audio frame and
+  preemption), free TLS slots, pulsed events and the heap's top. There are no timers in the kernel yet.
+- **Services**: fs:USER's open files (path, where in the image or the host file) and directories with their cursor,
+  archives (a writable archive's folder and a file's host path are kept relative to the run's save folder, so a state
+  follows it), the card's and SD card's busy times; APT, srv:; gsp::Gpu's shared block, interrupt event, the screens'
+  registers and a queue held for a refresh; hid:USER's shared memory, events and ring positions; y2r:u's settings;
+  dsp::DSP's pipes, semaphore, interrupts, and the DSP's 24 voices (queues, the buffer playing, its position, filters,
+  ramps) and mixer.
+- **GPU**: the register file, the vertex shader unit (program, swizzles, uniforms), the lighting and fog tables, a
+  draw in progress (immediate vertices, the strip and list being assembled, a pending jump), and frame skipping's
+  skipped buffers. The pictures themselves are in memory: before saving, what the host GPU renderer holds newer than
+  memory is read back (`Pica::SyncMemory`); after loading, all its surfaces are marked stale and the decoded textures
+  forgotten, so both rebuild from memory.
+
+Not saved: the recompiled library (the code it runs is the game's), the host's pointers (set again on loading), the
+counters of host time, and the save data itself (it lives in host files, which a state names but does not hold:
+loading a state does not undo a save the game wrote since). The file is a 48-byte header (`PRMCTRST`, the format
+version `kStateVersion`, a word over the sizes of the structs kept as their bytes, the title id, a 64-bit FNV-1a of the
+game's decompressed code, the body's size and CRC-32) and the body; a state of another game, another version of it,
+another format or a damaged one is refused with a message and the run untouched. A field added to a component goes
+into its function in `state.cpp` and bumps `kStateVersion`. One function per component walks the fields both ways
+(`StateIo` writing or reading), so saving and loading cannot disagree; a state loaded and saved again is the same
+bytes, which the unit test checks for each component and for a whole runtime, also five frames after loading.
+
+**Reset** loads a state taken in memory right after `Load`, before the first frame (the pause menu takes it when it
+is made, a few MB as most memory is still zeros): a fresh kernel, the exe reloaded, frame 0; the console's clock is
+the one it booted with.
+
+**Where.** `personarm_ctr run --save-state N <file>` saves at the end of frame N (repeatable), `--load-state <file>`
+starts the run from a state, at its frame (frame dumps and the input script go by the frame counter, which the state
+carries). In the window, F5 saves to the current slot, F8 loads it, F6 / F7 pick slot 1-4, and the pause menu has
+Reset and the slot row ("Saved N min ago" / "Empty"); files `<save dir>/states/slotN.state` (`--save-dir`, else
+`<data>/user`), written whole or not at all (a `.tmp` renamed).
+
+**Checked** headless (USA, `--fixed-clock --mute`, the owner's save and `scripts/b1.txt` of the first battle; both
+renderers, the GPU one at 3x): states saved at frame 600 (the boot notice), 2500 (the tutorial battle), 4000 (its
+result screen) and 5500 (the second battle, Bufu being cast), 34-43 MB each. A run from each state, to 300 frames on,
+dumped the same frames as a run that never saved (10 dumps per point, byte for byte) and the same sound (every
+sample), and the run that saved at all four points dumped the same 44 frames and sound as the one that never did.
+SOFTWARE_RESULT
+
 ## Runtime layout (`src/ctr/`)
 
 Reuses the PS1 host layer: `src/host` (SDL window, settings, the main loop), `src/rendering` (the SDL_gpu device,

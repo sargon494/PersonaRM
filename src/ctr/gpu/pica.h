@@ -18,6 +18,10 @@
 #include <utility>
 #include <vector>
 
+namespace personarm::ctr {
+class StateIo;
+}
+
 namespace personarm::ctr::gpu {
 
 using Vec4 = float[4];
@@ -195,6 +199,9 @@ public:
     explicit Pica(Host host);
     ~Pica();
     void Reset();
+    /// Save states (src/ctr/state.h): the registers, the shader unit and the tables, a draw in progress. Loading
+    /// forgets the decoded textures; a backend must be told memory changed (Wrote).
+    void Serialize(StateIo& io);
 
     /// Runs a command list (GX ProcessCommandList), following its jumps to other buffers.
     void RunList(uint32_t paddr, uint32_t size);

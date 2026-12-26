@@ -14,6 +14,8 @@
 //   the game draws there in the same form (docs/CTR_GPU.md, "Texture packs").
 //   --fixed-clock: the console's clock starts at 2026-01-01 instead of now, so two runs draw the same frames.
 //   --skip-pictures: every other picture is skipped, as a window behind time does (testing frame skipping headless).
+//   --save-state N <file>: the whole machine at the end of frame N (src/ctr/state.h); --load-state <file>: the run starts
+//   from one, at its frame. The window's F5 / F8 and pause menu keep them in <save dir>/states/slotN.state.
 //   The summary's "time:" line gives frames per second and the host time in the game's code and in the GPU.
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
@@ -41,6 +43,7 @@
 #include "ctr/prepare.h"
 #include "ui/ingame_menu.h"  // kExitQuitAll
 #include "ctr/settings.h"
+#include "ctr/state.h"
 #include "ctr/gpu/texture_pack.h"
 #include "ctr/runtime/runtime.h"
 #include "loader/png_codec.h"
@@ -264,7 +267,8 @@ static int Run(int argc, char** argv) {
     int scale = 0;     // window size, times the screens' layout (settings.toml's, else 2)
     long fast_until = 0;  // draws skipped before this frame
     bool window = false, hidden = false, mute = false, fixed_clock = false, skip_pictures = false;
-    std::vector<std::pair<long, std::string>> dumps;  // (frame, png)
+    std::vector<std::pair<long, std::string>> dumps, state_saves;  // (frame, png), (frame, state file)
+    std::string load_state;
     std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
     static const char* const kButtons[12] = {"A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L", "X", "Y"};
     for (int i = 3; i < argc; ++i) {
@@ -279,6 +283,8 @@ static int Run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--skip-pictures")) skip_pictures = true;
         else if (!std::strcmp(argv[i], "--dump-audio") && i + 1 < argc) wav = argv[++i];
         else if (!std::strcmp(argv[i], "--dump-frame") && i + 2 < argc) { dumps.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
+        else if (!std::strcmp(argv[i], "--save-state") && i + 2 < argc) { state_saves.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
+        else if (!std::strcmp(argv[i], "--load-state") && i + 1 < argc) load_state = argv[++i];
         else if (!std::strcmp(argv[i], "--press") && i + 2 < argc) {
             const auto b = std::find_if(std::begin(kButtons), std::end(kButtons), [&](const char* k) { return !std::strcmp(k, argv[i + 1]); });
             if (b == std::end(kButtons)) { std::cerr << "unknown button " << argv[i + 1] << " (A B X Y L R START SELECT UP DOWN LEFT RIGHT)\n"; return 2; }
@@ -308,6 +314,7 @@ static int Run(int argc, char** argv) {
     }
     if (frames < 0 && !window) frames = 600;
     for (auto& d : dumps) if (frames >= 0) frames = std::max(frames, d.first);
+    for (auto& d : state_saves) if (frames >= 0) frames = std::max(frames, d.first);
     // the player's settings, from the file the launcher writes for both engines
     const CtrSettings settings = data.empty() ? CtrSettings() : ParseSettings(ReadText(fs::u8path(data) / ".." / "zakuro" / "settings.toml"));
     if (!scale) scale = settings.scale ? settings.scale : 2;
@@ -412,7 +419,7 @@ static int Run(int argc, char** argv) {
     char title_id[24];
     std::snprintf(title_id, sizeof title_id, "%016llX.txt", static_cast<unsigned long long>(c.exheader.program_id));
     PauseMenu menu(ren, settings, data.empty() ? "" : (fs::u8path(data) / ".." / "zakuro" / "settings.toml").u8string(),
-                   data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id == kSmt4TitleId, &cheats, &rt->mem);
+                   data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id == kSmt4TitleId, &cheats, rt.get());
 #endif
     bool quit = false, paused = false, quit_all = false;
 #ifdef PRM_CTR_WINDOW
@@ -428,6 +435,7 @@ static int Run(int argc, char** argv) {
     };
 #endif
     if (skip_pictures) rt->Gpu().skip_picture = [n = 0]() mutable { return ++n % 2 == 0; };
+    if (!load_state.empty() && !LoadStateFile(*rt, load_state, &err)) { std::cerr << load_state << ": " << err << "\n"; return 1; }
     const auto started = std::chrono::steady_clock::now();
     auto drawn_from = started;  // --fast-until: when drawing started, for the drawn stretch's time per frame
     for (;;) {
@@ -473,6 +481,8 @@ static int Run(int argc, char** argv) {
                 return 1;
             }
         }
+        for (auto& d : state_saves)
+            if (long(rt->frames) == d.first && !SaveStateFile(*rt, d.second, &err)) { std::cerr << err << "\n"; return 1; }
 #ifdef PRM_CTR_WINDOW
         if (window) {
             auto relayout = [&] {  // the screens laid out as `layout` says
@@ -576,7 +586,7 @@ int main(int argc, char** argv) {
                      "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]\n"
                      "                         [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]\n"
                      "                         [--textures <dir>] [--fast-until N] [--mute] [--dump-audio <wav>] [--fixed-clock] [--skip-pictures]\n"
-                     "                         [--renderer gpu|software] [--resolution N]\n";
+                     "                         [--renderer gpu|software] [--resolution N] [--save-state N <file>]... [--load-state <file>]\n";
         return 2;
     }
     const std::string cmd = argv[1];

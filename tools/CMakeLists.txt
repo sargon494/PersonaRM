@@ -25,7 +25,7 @@ add_executable(personarm_ctr personarm_ctr/main.cpp)
 target_link_libraries(personarm_ctr PRIVATE personarm_ctr_lib personarm_core)  # personarm_core: the PNG writer
 if(TARGET SDL3::SDL3)  # run --window, the game's sound and the player's keyboard and gamepads (-DPRM_WITH_SDL3=ON)
     target_sources(personarm_ctr PRIVATE personarm_ctr/sdl_input.cpp personarm_ctr/pause_menu.cpp personarm_ctr/menu_pages.cpp
-        ${PROJECT_SOURCE_DIR}/src/ui/ingame_menu_sdl.cpp)
+        ${PROJECT_SOURCE_DIR}/src/ui/ingame_menu_sdl.cpp ${PROJECT_SOURCE_DIR}/src/host/host_logic.cpp)  # host_logic: AgoText
     target_link_libraries(personarm_ctr PRIVATE personarm_ui SDL3::SDL3 personarm_ctr_gpu)  # personarm_ctr_gpu: --renderer gpu
     target_compile_definitions(personarm_ctr PRIVATE PRM_CTR_SDL PRM_HAVE_SDL3 PRM_CTR_WINDOW)
     if(WIN32)

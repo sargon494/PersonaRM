@@ -190,7 +190,7 @@ add_library(personarm_ctr_lib STATIC ctr/cartridge.cpp ctr/cartridge.h ctr/prepa
     ctr/runtime/abi.h ctr/runtime/memory.h ctr/runtime/memory.cpp ctr/runtime/runtime.h ctr/runtime/kernel.cpp
     ctr/runtime/services.cpp ctr/runtime/fs.cpp ctr/runtime/hid.cpp ctr/runtime/y2r.cpp ctr/runtime/loader.cpp ctr/runtime/interpreter.h ctr/runtime/interpreter.cpp
     ctr/runtime/dsp.cpp ctr/audio/dsp_hle.h ctr/audio/dsp_hle.cpp
-    ctr/runtime/gsp.cpp ctr/gpu/pica.h ctr/gpu/pica.cpp ctr/gpu/lighting.cpp ctr/gpu/shader.cpp ctr/gpu/texture.cpp ctr/gpu/texture_pack.h
+    ctr/state.h ctr/state.cpp ctr/runtime/gsp.cpp ctr/gpu/pica.h ctr/gpu/pica.cpp ctr/gpu/lighting.cpp ctr/gpu/shader.cpp ctr/gpu/texture.cpp ctr/gpu/texture_pack.h
     ctr/gpu/texture_pack.cpp)
 target_include_directories(personarm_ctr_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(personarm_ctr_lib PUBLIC ${CMAKE_DL_LIBS})  # the runtime loads the prepared library

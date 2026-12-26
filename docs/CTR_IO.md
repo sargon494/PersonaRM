@@ -50,8 +50,9 @@ personarm_ctr run <image> --native <library> --mute [--frames N] [--trace <file>
 
 - **Pause menu** (`pause_menu.cpp`, `menu_pages.cpp`, with `--window`): Esc, the gamepad's Guide, or Start and Select
   held together open the in-game menu both hosts share (docs/SETTINGS.md, "In-game menu", for the keys, mouse and
-  look). Paused: Resume, Fullscreen, Settings, Back to the launcher (when the launcher started the game) and Quit; no
-  Reset (the runtime cannot restart a title in place yet) and no save states. Settings: Screens (layout, window size,
+  look). Paused: Resume, Reset (back to the moment before the first frame), Fullscreen, Save states (Slot 1-4 with
+  "Saved N min ago" or "Empty", Save state, Load state; docs/CTR_RUNTIME.md, "Save states and Reset"), Settings, Back
+  to the launcher (when the launcher started the game) and Quit. Settings: Screens (layout, window size,
   and for SMT IV Widescreen, "Applies after restart"), Sound (volume, mute), Enhancements (SMT IV: EXP and Macca
   multipliers, Easy recruit), Controls and Controller (the bindings above: choose one, press a key or button; Esc
   cancels; the defaults). Layout, window size, sound, bindings and enhancements apply at once; an enhancement turned
@@ -60,7 +61,8 @@ personarm_ctr run <image> --native <library> --mute [--frames N] [--trace <file>
   While it is open the game does not run, its sound is silenced and it gets no keyboard, gamepad or touch input; the
   key or button that closes it is held back until let go. It is drawn over the screens at the window's own pixels,
   never into the game's picture or a frame dump. Quit exits with 3 when the launcher started the game (the launcher
-  stays closed). Other keys: F9 / F10 layouts, F11 or Alt+Enter fullscreen.
+  stays closed). Other keys: F5 save state, F8 load state, F6 / F7 previous / next slot (the window's title says
+  what happened for a few seconds), F9 / F10 layouts, F11 or Alt+Enter fullscreen.
 
 ## hid:USER
 

@@ -75,6 +75,9 @@ bool Runtime::Load(Cartridge* cart, std::string* err) {
     const ExHeader& x = cart->exheader;
     std::vector<uint8_t> code;
     if (!cart->ReadCode(&code, err)) return false;
+    title_id = x.program_id;
+    code_hash = 0xCBF29CE484222325ull;
+    for (uint8_t b : code) code_hash = (code_hash ^ b) * 0x100000001B3ull;
 
     // the config page and the shared page, read-only, in AXI WRAM
     uint8_t* config = mem.HostOf(kAxiPaddr);

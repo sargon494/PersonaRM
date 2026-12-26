@@ -2,6 +2,8 @@
 // Settings and its sections, over settings.toml and the SMT IV enhancements of the cheat file. Pure logic: the
 // window side (pause_menu.cpp) carries out what the player chose. Unit-tested in tests/unit/test_ingame_menu.cpp.
 #pragma once
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -17,8 +19,11 @@ struct CtrMenu {
     CtrSettings edit;           // settings.toml as the menu shows and changes it
     std::string started_shape;  // the top screen's shape this run started with
     std::string cheats;         // the cheat file's text as the menu changes it
+    bool states = false;        // Reset and the save-state slots
+    int slot = 0;               // the save-state slot (0-3, shown as 1-4); the menu may change it
+    std::function<int64_t(int)> slot_age;  // seconds since slot N was saved, < 0 = empty
     // what the player chose this frame
-    std::string action;                // resume, fullscreen, launcher, quit; "" none
+    std::string action;                // resume, reset, fullscreen, save_state, load_state, launcher, quit; "" none
     std::vector<std::string> changed;  // layout, top_shape, scale, volume, keys, pad, enhancements
 };
 
