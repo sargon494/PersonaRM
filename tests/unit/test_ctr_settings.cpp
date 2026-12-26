@@ -3,6 +3,9 @@
 #undef NDEBUG
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
 #include <memory>
 
 #include "ctr/runtime/memory.h"
@@ -22,6 +25,33 @@ static void TestSettings() {
     CHECK(s.layout == "top_only" && s.top_shape == "wide16x9" && s.resolution == 3 && s.scale == 3 && s.volume == 0.25f && s.mute);
     const CtrSettings bad = ParseSettings("scale = lots\nvolume = 7\nresolution = 99\n");
     CHECK(bad.scale == 0 && bad.volume == 1.0f && bad.resolution == 8);
+}
+
+static void TestControls() {
+    // the defaults: the launcher's (CTR_INPUTS in launcher/src/model.rs), W A S D on the circle pad
+    const CtrSettings d;
+    CHECK(d.keys.size() == 16 && d.pad.size() == 12);
+    CHECK(d.keys.at("circle_up") == "KeyW" && d.keys.at("circle_left") == "KeyA" && d.keys.at("a") == "KeyL" && d.pad.at("a") == "South");
+    for (const CtrInput& i : kCtrInputs) CHECK(KeyScancode(i.key) > 0 && KeyScancode(i.key) != KeyScancode("Escape"));
+    CHECK(KeyScancode("KeyA") == 4 && KeyScancode("KeyZ") == 29 && KeyScancode("Digit1") == 30 && KeyScancode("Digit0") == 39);
+    CHECK(KeyScancode("Enter") == 40 && KeyScancode("ArrowUp") == 82 && KeyScancode("F1") == 58 && KeyScancode("F12") == 69 && KeyScancode("F13") == 104);
+    CHECK(KeyScancode("ShiftLeft") == 225 && KeyScancode("Numpad0") == 98 && KeyScancode("KeyAA") == 0 && KeyScancode("F0") == 0 && KeyScancode("") == 0);
+
+    // what the launcher writes into Classic's file at PLAY (its test ctr_controls_reach_the_settings_file makes this
+    // fixture): A on Space and on the controller's top button, Y on the bottom one, the rest the defaults
+    std::ifstream in(PRM_CTR_CONTROLS_FIXTURE, std::ios::binary);
+    CHECK(in.is_open());
+    const CtrSettings s = ParseSettings(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+    CHECK(s.layout == "stacked" && s.keys.at("a") == "Space" && s.pad.at("a") == "North" && s.pad.at("y") == "South");
+    CHECK(!s.keys.count("zl"));  // Classic's own, not an input here
+    for (const CtrInput& i : kCtrInputs) {
+        if (!std::strcmp(i.name, "a")) continue;
+        CHECK(s.keys.at(i.name) == i.key);
+        if (*i.pad && std::strcmp(i.name, "y")) CHECK(s.pad.at(i.name) == i.pad);
+    }
+    // a table of its own or an empty value changes nothing
+    const CtrSettings t = ParseSettings("[keys]\na = \"\"\n[enhancements]\nb = \"KeyX\"\n[pad]\nb = \"West\"\n");
+    CHECK(t.keys.at("a") == "KeyL" && t.keys.at("b") == "KeyK" && t.pad.at("b") == "West");
 }
 
 static void TestCheats() {
@@ -84,6 +114,7 @@ static void TestLayouts() {
 
 int main() {
     TestSettings();
+    TestControls();
     TestCheats();
     TestLayouts();
     std::printf("test_ctr_settings: %d checks passed\n", g_checks);

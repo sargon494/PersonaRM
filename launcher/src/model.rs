@@ -131,11 +131,137 @@ pub struct CtrOptions {
     pub macca: u32,
     /// Every demon negotiation goes the player's way.
     pub easy_recruit: bool,
+    /// The controls, both engines: input of `CTR_INPUTS` -> keyboard code ("KeyW") / controller button ("South").
+    pub keys: BTreeMap<String, String>,
+    pub pad: BTreeMap<String, String>,
 }
 
 impl Default for CtrOptions {
     fn default() -> Self {
-        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false }
+        let keys = CTR_INPUTS.iter().map(|i| (i.0.to_string(), i.2.to_string())).collect();
+        let pad = CTR_INPUTS.iter().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
+        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, keys, pad }
+    }
+}
+
+/// The 3DS inputs the player binds: name in the runtime's settings.toml [keys] / [pad] (the names both engines read),
+/// label, default key, default controller button ("" = none: the circle pad is the left stick). Same table as
+/// `kCtrInputs` in src/ctr/settings.cpp.
+pub const CTR_INPUTS: [(&str, &str, &str, &str); 16] = [
+    ("a", "A", "KeyL", "South"), ("b", "B", "KeyK", "East"), ("x", "X", "KeyI", "West"), ("y", "Y", "KeyJ", "North"),
+    ("l", "L", "KeyQ", "LeftTrigger"), ("r", "R", "KeyE", "RightTrigger"),
+    ("start", "Start", "Enter", "Start"), ("select", "Select", "Backspace", "Select"),
+    ("up", "D-pad up", "ArrowUp", "DPadUp"), ("down", "D-pad down", "ArrowDown", "DPadDown"),
+    ("left", "D-pad left", "ArrowLeft", "DPadLeft"), ("right", "D-pad right", "ArrowRight", "DPadRight"),
+    ("circle_up", "Circle pad up", "KeyW", ""), ("circle_down", "Circle pad down", "KeyS", ""),
+    ("circle_left", "Circle pad left", "KeyA", ""), ("circle_right", "Circle pad right", "KeyD", ""),
+];
+
+/// Keys the games' windows keep: Esc the menu, F9 / F10 the screens, F11 fullscreen; F1 pause, F5 / F8 states (Classic).
+pub const CTR_RESERVED_KEYS: [&str; 7] = ["Escape", "F1", "F5", "F8", "F9", "F10", "F11"];
+
+/// Controller buttons a 3DS input can take, by place as settings.toml names them: (name, label). Not Guide: it opens the menu.
+pub const CTR_PAD_BUTTONS: [(&str, &str); 16] = [
+    ("South", "A / Cross (bottom)"), ("East", "B / Circle (right)"), ("West", "X / Square (left)"), ("North", "Y / Triangle (top)"),
+    ("LeftTrigger", "LB / L1"), ("RightTrigger", "RB / R1"), ("LeftTrigger2", "LT / L2"), ("RightTrigger2", "RT / R2"),
+    ("LeftThumb", "L3 (left stick click)"), ("RightThumb", "R3 (right stick click)"), ("Start", "Start / Menu"), ("Select", "Back / View / Select"),
+    ("DPadUp", "D-pad up"), ("DPadDown", "D-pad down"), ("DPadLeft", "D-pad left"), ("DPadRight", "D-pad right"),
+];
+
+/// The keyboard code (as settings.toml names keys, "KeyW") of the name egui gives a key (`Key::name`); None for
+/// keys the runtimes do not take.
+pub fn ctr_key_code(egui_name: &str) -> Option<String> {
+    Some(match egui_name {
+        n if n.len() == 1 && n.chars().all(|c| c.is_ascii_uppercase()) => format!("Key{n}"),
+        n if n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) => format!("Digit{n}"),
+        "Up" | "Down" | "Left" | "Right" => format!("Arrow{egui_name}"),
+        "Equals" | "Plus" => "Equal".into(),
+        "OpenBracket" => "BracketLeft".into(),
+        "CloseBracket" => "BracketRight".into(),
+        "Backtick" => "Backquote".into(),
+        n if ctr_key_label(n).is_some() => n.into(),
+        _ => return None,
+    })
+}
+
+/// How a keyboard code shows ("KeyW" -> "W", "ArrowUp" -> "Up"); None when it is not one the runtimes take.
+pub fn ctr_key_label(code: &str) -> Option<String> {
+    const NAMED: [(&str, &str); 25] = [
+        ("Enter", "Enter"), ("Space", "Space"), ("Backspace", "Backspace"), ("Tab", "Tab"), ("Insert", "Insert"),
+        ("Delete", "Delete"), ("Home", "Home"), ("End", "End"), ("PageUp", "Page Up"), ("PageDown", "Page Down"),
+        ("Minus", "-"), ("Equal", "="), ("Comma", ","), ("Period", "."), ("Slash", "/"), ("Backslash", "\\"),
+        ("Semicolon", ";"), ("Quote", "'"), ("Backquote", "`"), ("BracketLeft", "["), ("BracketRight", "]"),
+        ("ShiftLeft", "Shift"), ("ControlLeft", "Ctrl"), ("AltLeft", "Alt"), ("Escape", "Esc"),
+    ];
+    let one = |rest: Option<&str>, ok: fn(char) -> bool| rest.filter(|r| r.len() == 1 && r.chars().all(ok)).map(String::from);
+    one(code.strip_prefix("Key"), |c| c.is_ascii_uppercase())
+        .or_else(|| one(code.strip_prefix("Digit"), |c| c.is_ascii_digit()))
+        .or_else(|| code.strip_prefix("Arrow").filter(|d| ["Up", "Down", "Left", "Right"].contains(d)).map(String::from))
+        .or_else(|| code.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=24).contains(n) && code[1..] == n.to_string()).map(|_| code.to_string()))
+        .or_else(|| NAMED.iter().find(|n| n.0 == code).map(|n| n.1.to_string()))
+}
+
+impl CtrOptions {
+    /// An input's key or button, its default when the saved one is missing or not one the runtimes take.
+    pub fn key(&self, input: &str) -> String {
+        let d = CTR_INPUTS.iter().find(|i| i.0 == input).map_or("", |i| i.2);
+        self.keys.get(input).filter(|k| ctr_key_label(k).is_some()).map_or(d, |k| k.as_str()).to_string()
+    }
+    pub fn button(&self, input: &str) -> String {
+        let d = CTR_INPUTS.iter().find(|i| i.0 == input).map_or("", |i| i.3);
+        self.pad.get(input).filter(|b| !d.is_empty() && CTR_PAD_BUTTONS.iter().any(|p| p.0 == b.as_str())).map_or(d, |b| b.as_str()).to_string()
+    }
+
+    /// Bind a 3DS input to a key. Refuses the keys the game windows keep; a key another input has swaps places
+    /// with this one's old key, so no key is ever on two inputs. Err = the reason, nothing changed.
+    pub fn bind_ctr_key(&mut self, input: &str, code: &str) -> Result<(), String> {
+        let label = ctr_key_label(code).ok_or("not a key the games take")?;
+        if CTR_RESERVED_KEYS.contains(&code) {
+            return Err(format!("{label} is kept by the game window (menu, screens, fullscreen)"));
+        }
+        let old = self.key(input);
+        if !CTR_INPUTS.iter().any(|i| i.0 == input) {
+            return Err("unknown input".into());
+        }
+        if let Some(other) = CTR_INPUTS.iter().find(|i| i.0 != input && self.key(i.0) == code) {
+            self.keys.insert(other.0.into(), old);
+        }
+        self.keys.insert(input.into(), code.into());
+        Ok(())
+    }
+
+    /// Bind a 3DS input to a controller button; one another input has swaps places, as with keys.
+    pub fn bind_ctr_pad(&mut self, input: &str, button: &str) -> Result<(), String> {
+        if !CTR_PAD_BUTTONS.iter().any(|p| p.0 == button) {
+            return Err(format!("{button} opens the menu or is not a button"));
+        }
+        if !CTR_INPUTS.iter().any(|i| i.0 == input && !i.3.is_empty()) {
+            return Err("that input is on the left stick".into());
+        }
+        let old = self.button(input);
+        if let Some(other) = CTR_INPUTS.iter().find(|i| i.0 != input && !i.3.is_empty() && self.button(i.0) == button) {
+            self.pad.insert(other.0.into(), old);
+        }
+        self.pad.insert(input.into(), button.into());
+        Ok(())
+    }
+
+    /// Inputs that share a key or a button (a hand-edited launcher.json): (input, input).
+    pub fn ctr_conflicts(&self) -> Vec<(&'static str, &'static str)> {
+        let mut out = Vec::new();
+        for (n, a) in CTR_INPUTS.iter().enumerate() {
+            for b in &CTR_INPUTS[n + 1..] {
+                if self.key(a.0) == self.key(b.0) || (!a.3.is_empty() && !b.3.is_empty() && self.button(a.0) == self.button(b.0)) {
+                    out.push((a.0, b.0));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn reset_controls(&mut self) {
+        let d = Self::default();
+        (self.keys, self.pad) = (d.keys, d.pad);
     }
 }
 
@@ -706,18 +832,38 @@ pub fn ctr_settings(o: &CtrOptions) -> Vec<(&'static str, String)> {
     vec![("layout", format!("\"{layout}\"")), ("top_shape", format!("\"{shape}\"")), ("resolution", o.resolution.clamp(1, 8).to_string())]
 }
 
+/// The controls as settings.toml's [keys] and [pad] lines (TOML strings); the rest of those tables is the runtime's.
+pub fn ctr_controls(o: &CtrOptions) -> (Vec<(&'static str, String)>, Vec<(&'static str, String)>) {
+    let keys = CTR_INPUTS.iter().map(|i| (i.0, format!("\"{}\"", o.key(i.0)))).collect();
+    let pad = CTR_INPUTS.iter().filter(|i| !i.3.is_empty()).map(|i| (i.0, format!("\"{}\"", o.button(i.0)))).collect();
+    (keys, pad)
+}
+
 /// Sets top-level `key = value` lines of a TOML text, keeping every other line as it is: a key is replaced
 /// where it is, else added before the first [table] (top-level keys must come before it).
 pub fn toml_set(text: &str, kv: &[(&str, String)]) -> String {
+    toml_set_in(text, "", kv)
+}
+
+/// The same within `[table]` ("" = the top level), the table added at the end when the text has none.
+pub fn toml_set_in(text: &str, table: &str, kv: &[(&str, String)]) -> String {
     let mut lines: Vec<String> = strip_bom(text).lines().map(String::from).collect();
+    let header = format!("[{table}]");
+    if !table.is_empty() && !lines.iter().any(|l| l.trim() == header) {
+        if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push(header.clone());
+    }
     for (k, v) in kv {
-        let table = lines.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(lines.len());
+        let start = if table.is_empty() { 0 } else { lines.iter().position(|l| l.trim() == header).map_or(0, |i| i + 1) };
+        let end = lines[start..].iter().position(|l| l.trim_start().starts_with('[')).map_or(lines.len(), |i| start + i);
         let is_key = |l: &String| l.trim_start().strip_prefix(k).is_some_and(|r| r.trim_start().starts_with('='));
         let line = format!("{k} = {v}");
-        match lines[..table].iter().position(is_key) {
-            Some(i) => lines[i] = line,
+        match lines[start..end].iter().position(is_key) {
+            Some(i) => lines[start + i] = line,
             None => {
-                let at = (0..table).rev().find(|&i| !lines[i].trim().is_empty()).map_or(0, |i| i + 1); // before the blank lines
+                let at = (start..end).rev().find(|&i| !lines[i].trim().is_empty()).map_or(start, |i| i + 1); // before the blank lines
                 lines.insert(at, line)
             }
         }
@@ -775,7 +921,9 @@ pub fn cheats_merge(text: &str, managed: &[String], on: &[(String, String)]) -> 
 pub fn ctr_apply(home: &std::path::Path, o: &CtrOptions) -> std::io::Result<()> {
     let settings = home.join("zakuro").join("settings.toml");
     std::fs::create_dir_all(home.join("zakuro"))?;
-    std::fs::write(&settings, toml_set(&std::fs::read_to_string(&settings).unwrap_or_default(), &ctr_settings(o)))?;
+    let text = toml_set(&std::fs::read_to_string(&settings).unwrap_or_default(), &ctr_settings(o));
+    let (keys, pad) = ctr_controls(o);
+    std::fs::write(&settings, toml_set_in(&toml_set_in(&text, "keys", &keys), "pad", &pad))?;
     let title = home.file_name().unwrap_or_default().to_string_lossy();
     if title != SMT4_TITLE {
         return Ok(());
@@ -1249,6 +1397,65 @@ mod tests {
         assert_eq!(toml_set("", &[("resolution", "3".into())]), "resolution = 3\n");
         // applying twice changes nothing
         assert_eq!(toml_set(&out, &[("layout", "\"top_only\"".into())]), out);
+    }
+
+    #[test]
+    fn ctr_controls_defaults_and_binding() {
+        let mut o = CtrOptions::default();
+        // new players move with W A S D; no key or button is on two inputs, none is one the windows keep
+        assert_eq!(["circle_up", "circle_left", "circle_down", "circle_right"].map(|i| o.key(i)), ["KeyW", "KeyA", "KeyS", "KeyD"]);
+        assert!(o.ctr_conflicts().is_empty());
+        assert!(CTR_INPUTS.iter().all(|i| ctr_key_label(i.2).is_some() && !CTR_RESERVED_KEYS.contains(&i.2)));
+        assert!(CTR_INPUTS.iter().all(|i| i.3.is_empty() || CTR_PAD_BUTTONS.iter().any(|p| p.0 == i.3)));
+        // the windows' keys are refused, nothing changes
+        for k in ["Escape", "F9", "F10", "F11"] {
+            assert!(o.bind_ctr_key("a", k).is_err());
+        }
+        assert!(o.bind_ctr_key("a", "NotAKey").is_err() && o.bind_ctr_pad("a", "Mode").is_err() && o.bind_ctr_pad("circle_up", "South").is_err());
+        assert_eq!(o, CtrOptions::default());
+        // a key another input has swaps places: A gets W, the circle pad's up gets A's old L
+        o.bind_ctr_key("a", "KeyW").unwrap();
+        assert_eq!((o.key("a"), o.key("circle_up")), ("KeyW".to_string(), "KeyL".to_string()));
+        o.bind_ctr_pad("b", "South").unwrap();
+        assert_eq!((o.button("b"), o.button("a")), ("South".to_string(), "East".to_string()));
+        assert!(o.ctr_conflicts().is_empty());
+        // a hand-edited launcher.json: shared keys are found, unknown values read as the default
+        o.keys.insert("x".into(), "KeyW".into());
+        o.keys.insert("y".into(), "Nonsense".into());
+        assert_eq!(o.ctr_conflicts(), [("a", "x")]);
+        assert_eq!(o.key("y"), "KeyJ");
+        o.reset_controls();
+        assert_eq!(o, CtrOptions::default());
+        // what a pressed key is called, and how it shows
+        assert_eq!(["W", "7", "Up", "Enter", "Space", "OpenBracket", "F3"].map(|k| ctr_key_code(k)), ["KeyW", "Digit7", "ArrowUp", "Enter", "Space", "BracketLeft", "F3"].map(|c| Some(c.to_string())));
+        assert_eq!(ctr_key_code("Copy"), None);
+        assert_eq!(["KeyW", "ArrowLeft", "ShiftLeft", "Backslash"].map(|c| ctr_key_label(c).unwrap()), ["W", "Left", "Shift", "\\"]);
+        assert_eq!(ctr_key_label("F99"), None);
+        // launcher.json from before the controls: the defaults
+        let old: LauncherConfig = serde_json::from_str(r#"{"ctr":{"layout":"stacked"}}"#).unwrap();
+        assert_eq!((old.ctr.keys, old.ctr.pad), (CtrOptions::default().keys, CtrOptions::default().pad));
+    }
+
+    #[test]
+    fn ctr_controls_reach_the_settings_file() {
+        // Classic's own file, with its other keys and buttons: ours are replaced or added, the rest kept. The result is
+        // tests/unit/fixtures/ctr_controls.toml, which the runtime's test (test_ctr_settings.cpp) reads back.
+        let home = std::env::temp_dir().join(format!("prm-ctr-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("zakuro")).unwrap();
+        let file = home.join("zakuro").join("settings.toml");
+        std::fs::write(&file, "show_fps = true\n\n[keys]\na = \"KeyX\"\nzl = \"Digit1\"\n\n[pad]\na = \"East\"\n").unwrap();
+        let mut o = CtrOptions::default();
+        o.bind_ctr_key("a", "Space").unwrap();
+        o.bind_ctr_pad("a", "North").unwrap();
+        ctr_apply(&home, &o).unwrap();
+        let out = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(out, include_str!("../../tests/unit/fixtures/ctr_controls.toml").replace("\r\n", "\n"));
+        ctr_apply(&home, &o).unwrap(); // again: the same
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), out);
+        // no file yet: both tables are made
+        assert!(toml_set_in("", "keys", &[("a", "\"KeyL\"".into())]).starts_with("[keys]\na = \"KeyL\"\n"));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

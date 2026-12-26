@@ -49,11 +49,24 @@ The game page starts with a **First time** checklist until the image is set and 
 (`ctr_prepared`: `native/smt4.dll` exists): pick the image, PLAY prepares (once, about 15 s, nothing to install), play.
 Then the image field and the sections **Engine**, **Display** (**Window scale**, `--scale`; Default = the runtime's own
 setting; fullscreen is F11 in the game, there is no flag or setting for it; Screens; Internal resolution),
-**Enhancements**, **Sound** (**Mute**, the same switch as Settings > Mute, adds `--mute`), **Files** (the saves
-folder with **Open folder**, the cover), Problems and Playtime.
+**Enhancements**, **Sound** (**Mute**, the same switch as Settings > Mute, adds `--mute`), **Controls**, **Files** (the
+saves folder with **Open folder**, the cover), Problems and Playtime.
 
-Options written to the runtime's `settings.toml` before each PLAY (only these keys; everything else in the file, such
-as keys, controller, volume or what the player changed in its menu, is kept; `toml_set` in `launcher/src/model.rs`):
+**Controls** (`ctr.keys` / `ctr.pad` in `launcher.json`, both engines): each 3DS input (A, B, X, Y, L, R, Start,
+Select, the D-pad, the circle pad's four directions) has a key, set by clicking it and pressing a key (Esc cancels;
+Shift, Ctrl and Alt alone count), and a controller button picked from a list (the launcher reads no controller; the
+circle pad is the left stick, touch is the left mouse button on the bottom screen). Defaults: circle pad W A S D,
+A / B / X / Y on L / K / I / J (the console's diamond), L / R on Q / E, Start / Select on Enter / Backspace, D-pad on
+the arrow keys; controller buttons by their Xbox letters (A = bottom). A key or button another input has swaps places
+with the old one, so none is on two inputs (`bind_ctr_key`, `bind_ctr_pad`; a hand-edited `launcher.json` that shares
+one gets a red line, `ctr_conflicts`). Refused: Esc, F1, F5, F8, F9, F10, F11 (the windows keep them) and Guide (it
+opens the menu). **Reset to defaults** puts them all back. A **Pause menu** row says how each engine opens its menu:
+Classic Esc or Home / Guide, Native Esc, Guide or Start + Select. Written at each PLAY into `settings.toml`'s `[keys]`
+and `[pad]` tables (`ctr_controls`, `toml_set_in`; Classic's other entries there, ZL / ZR and the C-stick, are kept),
+so a change made in Classic's own menu to one of these is replaced at the next PLAY.
+
+Options written to the runtime's `settings.toml` before each PLAY (only these keys and the controls above; everything
+else in the file, such as volume or what the player changed in its menu, is kept; `toml_set` in `launcher/src/model.rs`):
 
 | Launcher | Key | Default |
 |---|---|---|
@@ -104,7 +117,7 @@ our own runtime (docs/CTR_RUNTIME.md, docs/CTR_IO.md). Native runs the same prep
 It reads the same `settings.toml` and cheat file `ctr_apply` writes, so Screens, Widescreen and the other enhancements
 apply there too (F11 / Alt+Enter fullscreen, F9 / F10 layouts); Internal resolution is Classic only for now: with
 Native picked it is tagged CLASSIC ONLY and the Engine hint says so (both go away with `NATIVE_CLASSIC_ONLY = false`
-in `launcher/src/main.rs`). Esc closes the window. A runtime error (cannot load the library, an image it cannot open, a stop in the game)
+in `launcher/src/main.rs`). Esc opens its pause menu (Quit to launcher is there). A runtime error (cannot load the library, an image it cannot open, a stop in the game)
 goes to `logs/personarm_sdl.log` and is shown when the launcher reopens, as for Classic.
 
 ## Playtime
