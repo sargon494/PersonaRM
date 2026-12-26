@@ -9,6 +9,8 @@ PersonaRM itself is GPL-3.0-or-later (see [LICENSE](LICENSE)). It ships or embed
 - **SDL3** (zlib license): window, input and audio of `personarm_sdl`.
 - **TinyCC** (LGPL-2.1): the compiler `personarm_native` and `personarm_ctr` use on your PC; its license and source
   location are in `licenses/` of the release archive.
+- **Azahar** (github.com/azahar-emu/azahar, GPLv3 or any later version): `personarm_ctr`'s stand-in for the console's bad word
+  list (`src/ctr/runtime/fs.cpp`) has the layout and placeholder contents of its open bad word archive.
 
 ## 3DS (Shin Megami Tensei IV, docs/CTR_RUNTIME.md)
 
@@ -27,9 +29,10 @@ release archive.
   and services (input and save data among them, keeping saves in its folder layout), and the RomFS builder for the
   system's bad word list; its ARM11 interpreter there follows the behaviour of Zakuro's CPU (zakuro-cpu) and of
   3dsrecomp's `recomp.h` helpers; `src/ctr/audio` and `src/ctr/runtime/dsp.cpp` adapt its audio DSP (voices,
-  mixer, the dsp::DSP service);
+  mixer, the dsp::DSP service), `src/ctr/runtime/y2r.cpp` its y2r:u service;
   its GPU (`src/ctr/gpu`, `src/ctr/runtime/gsp.cpp`) follows Zakuro's GSP service and software rasterizer (display
-  transfer, buffer orientation, clipping, texture combiners).
+  transfer, buffer orientation, clipping, texture combiners), and `src/ctr/gpu/lighting.cpp` and the fog its
+  fragment lighting and fog.
 - **smt4-recomp** (github.com/Invictus-potens/smt4-recomp), Copyright (c) 2026 felip: `games/smt4` (the program's
   crate and its `Cargo.lock`), the enhancements in `games/smt4/overrides` (widescreen, EXP and Macca multipliers,
   easy recruit), their code patches (`kCodePatches` in `src/ctr/prepare.cpp`) and their cheat codes (`smt4_cheats`

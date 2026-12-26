@@ -313,6 +313,10 @@ add_executable(unit_test_ctr_texture_pack test_ctr_texture_pack.cpp)
 target_link_libraries(unit_test_ctr_texture_pack PRIVATE personarm_ctr_lib)
 add_test(NAME unit_test_ctr_texture_pack COMMAND unit_test_ctr_texture_pack)
 set_tests_properties(unit_test_ctr_texture_pack PROPERTIES LABELS "unit" TIMEOUT 60)
+add_executable(unit_test_ctr_settings test_ctr_settings.cpp)
+target_link_libraries(unit_test_ctr_settings PRIVATE personarm_ctr_lib)
+add_test(NAME unit_test_ctr_settings COMMAND unit_test_ctr_settings)
+set_tests_properties(unit_test_ctr_settings PROPERTIES LABELS "unit" TIMEOUT 60)
 
 # The release's file rules (scripts/check-release-files.*): synthetic files, no game data.
 if(WIN32)

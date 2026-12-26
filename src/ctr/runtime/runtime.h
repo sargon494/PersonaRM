@@ -75,6 +75,21 @@ bool ParseInputScript(const std::string& text, std::vector<ScriptedInput>* out, 
 /// Every scripted input held at `frame`, merged.
 HidInput ScriptedAt(const std::vector<ScriptedInput>& script, uint64_t frame);
 
+/// y2r:u's settings (y2r.cpp): the formats, the size, the coefficients and the buffers of a conversion.
+struct Y2r {
+    Y2r();
+    struct Buffer { uint32_t address = 0; uint16_t transfer = 0, gap = 0; };
+    uint32_t input_format = 0, output_format = 0, rotation = 0, line_width = 0, lines = 0, standard = 0, alpha = 0xFF;
+    uint32_t dithering[2] = {};
+    bool tiled = false, end_interrupt = false;
+    int32_t coefficients[8];
+    Buffer y, u, v, yuyv, out;
+    int event = -1;  // the end event's object, made when the title first asks for it
+};
+/// The RGB bytes a conversion writes, from its gathered samples: planes of Y, U and V (input formats 0-3), or the
+/// YUYV stream in `y` (format 4); output in rows or 8x8 tiles, RGBA8, RGB8, RGB5A1 or RGB565 as the GPU stores them.
+std::vector<uint8_t> Y2rConvert(const Y2r& s, const std::vector<uint8_t>& y, const std::vector<uint8_t>& u, const std::vector<uint8_t>& v);
+
 enum class Kind { Thread, Event, Mutex, Semaphore, Arbiter, SharedMemory, Session, Port, Process, ResourceLimit };
 enum class Reset { OneShot, Sticky, Pulse };
 
@@ -242,6 +257,10 @@ public:
     uint32_t hid_paddr = 0, hid_index = 0, hid_handle = 0, hid_previous = 0;
     uint32_t hid_accelerometer = 0, hid_gyroscope = 0, hid_motion_index[2] = {};  // users, ring positions
     uint64_t hid_ticks[4][2] = {};  // pad, touch, accelerometer, gyroscope: the ring's last two restarts
+    // y2r:u (y2r.cpp)
+    bool Y2rRequest(uint32_t cmd);
+    void Y2rRun();
+    Y2r y2r;
     int dsp_semaphore = -1;
     std::vector<uint32_t> dsp_interrupts;
     std::vector<uint8_t> dsp_pipe[8];
@@ -251,8 +270,8 @@ public:
     std::vector<int16_t> audio_out;  // what the speakers played since the host took it: stereo at audio::kSampleRate
 };
 
-/// A RomFS level 3 image holding `files` (name, bytes) in a nameless directory under the root, as the system's
-/// archives keep theirs (the shared "bad word list" a title reads).
+/// A RomFS level 3 image holding `files` (name, bytes) in its root directory, as the system's archives keep
+/// theirs (the shared "bad word list" a title reads).
 std::vector<uint8_t> BuildRomFs(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files);
 
 } // namespace personarm::ctr

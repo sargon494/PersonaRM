@@ -413,6 +413,65 @@ tail, which the interpreter runs as Zakuro does, and the rest of a block after a
 `RunCode` puts 98% of the game code's time in the generated code itself and about 2% in the host (lookup, run loop,
 interpreter): TinyCC keeps every value on the stack, so what is left to gain is in the generated code, not the runtime.
 
+## Settings and enhancements on Native
+
+`personarm_ctr run --data <data>` reads the files the launcher writes for Classic, so both engines get the same
+options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr_settings`):
+
+- **`<data>/../zakuro/settings.toml`** (top-level keys): `layout` (`stacked`, `side_by_side`, `large_top`,
+  `top_only`, `bottom_only`), `top_shape` (`console`, `wide16x9`, `wide21x9`: the top screen shown that wide),
+  `scale` (when `--scale` is not given), `volume` (0-1, the speakers' gain) and `mute`. The window and `--dump-frame`
+  use the layout (a dump is the window's picture at the console's size, 427x240 for top only at 16:9). In the window,
+  F11 or Alt+Enter toggles fullscreen, F9 moves to the next layout and F10 swaps top only / bottom only, until the run
+  ends. `resolution` is read and not used: the rasterizer draws at the console's resolution (internal resolution
+  needs changes in its core, docs/CTR_GPU.md).
+- **`<data>/cheats/<TITLEID>.txt`** (Citra's format): the cheats that are on run once a frame before the frame, as
+  Classic runs them. The launcher's enhancements are such cheats: each writes its control byte (`0x004EFF00`-`05`),
+  which the overrides prepare compiled in (`games/smt4/overrides`) read, so Widescreen 16:9 / 21:9, Hero and Demon
+  EXP, Macca and Easy Recruit work as on Classic. Only plain writes (code types 0, 1 and 2) run; a cheat with other
+  lines is skipped with a message.
+
+Checked headless (USA, `--fixed-clock`, the title menu script of the section above, 2,400 frames): with the
+Widescreen 16:9 cheat the opening's 3D notice is drawn with a wider view (628 more triangles over the run, frames from
+1100 on differ) and `top_only` + `wide16x9` dumps 427x240 with the notice in its right proportions; `side_by_side`
+dumps 720x240 and `large_top` at 21:9 720x240 with the small bottom screen at the lower right. EXP and recruit were not
+seen in a battle (the script does not reach one): their bytes are written by the same path as the widescreen one, and
+the unit test checks them in memory.
+
+## Past the title menu: New Game and the opening dream
+
+The same build with `--fixed-clock`, New Game (UP then A on the title menu, which starts on Load Game), A pressed
+every 40 frames through the text, the name typed on the game's own touch keyboard and the circle pad held up in the
+two walkable scenes. Frame numbers are from those runs and repeat exactly:
+
+| frame | scene |
+|---|---|
+| ~1,400 | title menu; New Game at 1,700 |
+| ~2,900 | the dream opens: the hero walks toward a light, voices ask who he is |
+| ~6,150 | name entry on the game's keyboard (bottom screen, touch); "Is ... correct?" Yes/No |
+| ~7,000-9,800 | the movie after the name (Y2R decodes it), subtitles |
+| ~10,000 | burning Tokyo, the first scene under the player's control (circle pad walks, B turns the camera) |
+| ~14,000 | Walter's conversation |
+| ~15,600 | the desert: walking up to Jonathan, his conversation |
+| ~18,000 | the shore with the girl |
+
+What stopped it on the way, and the fix:
+
+- **The bad word list.** After the name is confirmed the game checks it against the console's bad word list
+  (`ngword:`). Ours had the files in a subdirectory and no `version.dat`, so the game's filter object stayed
+  uninitialised and the check read through a null pointer. The archive now has the open list's layout: files in the
+  root, `version.dat` and `0.txt`..`16.txt` (`fs.cpp`, `BuildRomFs`).
+- **`y2r:u`**, the YUV to RGB converter the movie decoder uses: every command, the conversion run at once with the
+  end event signalled (`runtime/y2r.cpp`, adapted from Zakuro). Rotation is not done.
+- **Lighting, fog and projected textures** in burning Tokyo (docs/CTR_GPU.md).
+
+Speed: the walkable 3D scenes draw at about 15-25 frames a second headless on the owner's PC (a busy one), the
+movie decoder runs in the interpreter (129 million instructions by frame 13,000; the hints file of the section above
+recompiles it at the next PLAY). `run --fast-until N` skips drawing until frame N, so a late scene is reached in a few minutes.
+
+Not reached yet: the village where the game proper starts, the first battle and the game's save menu. The
+input script is the next thing to grow.
+
 ## Runtime layout (`src/ctr/`)
 
 Reuses the PS1 host layer: `src/host` (SDL window, settings, the main loop), `src/rendering` (the SDL_gpu device,

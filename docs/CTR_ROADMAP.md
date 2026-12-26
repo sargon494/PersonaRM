@@ -255,12 +255,18 @@ milestone 1.
 
 **Milestone 5 has its first part** (docs/CTR_IO.md): input (script, keyboard, gamepads) and save data on disk, in Zakuro's layout.
 The launcher's switch-over has started: SMT IV's page has **Engine: Classic / Native (new)** (default Classic), and
-Native runs `personarm_ctr run ... --window` with the same preparation and save folder (docs/LAUNCHER.md). Left for
-the switch: screens, resolution and enhancements on Native, then Native as the default.
+Native runs `personarm_ctr run ... --window` with the same preparation and save folder (docs/LAUNCHER.md). The screens
+(layout, widescreen shape, fullscreen), volume and every enhancement now work on Native from the same settings and
+cheat files (docs/CTR_RUNTIME.md, "Settings and enhancements on Native"). Left for the switch: internal resolution,
+then Native as the default.
 
 Audio: the DSP at a high level (voices, mixes, output to SDL), docs/CTR_AUDIO.md.
 
 **Milestone 3 has its first part** (docs/CTR_GPU.md): a software PICA200 draws both screens in `personarm_ctr run --window` / `--dump-frame`.
+
+**Past the title menu** (docs/CTR_RUNTIME.md, "Past the title menu"): New Game, naming the hero on the game's
+keyboard, the movie and the opening dream's walkable scenes (burning Tokyo, the desert) run on our runtime, with
+lighting and fog. Next: the village, the first battle and saving.
 
 For milestone 3 (GPU for play): texture replacement reads the Citra/Azahar custom texture pack format (PNG files named
 by the texture hash, `pack.json`), so the community HD packs for SMT IV work when the player installs one; we never
