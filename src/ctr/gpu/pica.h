@@ -233,7 +233,8 @@ public:
     Backend* backend = nullptr;
     /// A register the pixel stage reads was written since the backend last looked (it clears this).
     bool state_dirty = true;
-    /// A texture unit's texture, decoded (cached) from guest memory; for the backend.
+    /// A texture unit's texture, decoded (cached) from guest memory; for the backend. A draw binds its enabled units
+    /// in order, 0 to 2: the texels stay alive until the next draw's first unit is bound.
     BoundTexture Bind(int unit);
     /// Writes back what the backend holds newer than memory over [addr, addr + size), before the CPU reads it.
     void SyncMemory(uint32_t addr, uint32_t size);
