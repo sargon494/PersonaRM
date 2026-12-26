@@ -255,5 +255,153 @@
     ]
    }
   ]
+ },
+ {
+  "name": "naraku",
+  "from": "battle2",
+  "script": "naraku.txt",
+  "frames": 2700,
+  "probes": [
+   {
+    "what": "walking the 1st stratum",
+    "frame": 1901,
+    "fstate": 21,
+    "map": [
+     10,
+     2
+    ],
+    "near": [
+     980,
+     -1073,
+     80
+    ]
+   },
+   {
+    "what": "Hope's call",
+    "frame": 2021,
+    "fstate": 55,
+    "map": [
+     10,
+     2
+    ]
+   },
+   {
+    "what": "Hope's window",
+    "frame": 2070,
+    "box": [
+     60,
+     20,
+     320,
+     130
+    ],
+    "rgb": [
+     69,
+     63,
+     48
+    ]
+   },
+   {
+    "what": "his text box",
+    "frame": 2070,
+    "box": [
+     20,
+     180,
+     380,
+     225
+    ],
+    "rgb": [
+     224,
+     216,
+     214
+    ]
+   },
+   {
+    "what": "walked back, the field",
+    "frame": 2690,
+    "fstate": 21,
+    "map": [
+     10,
+     2
+    ],
+    "near": [
+     240,
+     -1350,
+     150
+    ]
+   },
+   {
+    "what": "the field after the call",
+    "frame": 2690,
+    "box": [
+     0,
+     20,
+     400,
+     240
+    ],
+    "rgb": [
+     76,
+     54,
+     37
+    ]
+   }
+  ]
+ },
+ {
+  "name": "talk",
+  "from": "battle2",
+  "script": "talk.txt",
+  "frames": 4300,
+  "probes": [
+   {
+    "what": "a battle (no field)",
+    "frame": 1990,
+    "fstate": null,
+    "map": null
+   },
+   {
+    "what": "the demon talks",
+    "frame": 2783,
+    "box": [
+     0,
+     180,
+     400,
+     240
+    ],
+    "rgb": [
+     191,
+     187,
+     185
+    ]
+   },
+   {
+    "what": "back in the field",
+    "frame": 4290,
+    "fstate": 21,
+    "map": [
+     10,
+     2
+    ],
+    "near": [
+     1282,
+     -823,
+     100
+    ]
+   },
+   {
+    "what": "the field",
+    "frame": 4290,
+    "box": [
+     0,
+     20,
+     400,
+     240
+    ],
+    "rgb": [
+     57,
+     49,
+     30
+    ]
+   }
+  ]
  }
 ]

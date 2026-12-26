@@ -598,18 +598,45 @@ crashes and hangs. The scripts are button timelines (`tools/smt4_tour/scripts/`)
 fps is not the real speed and a screen that keeps an old picture (the field menu's top screen shows the field
 behind its tiles) shows black there.
 
+A probe without a box reads the guest's memory at its frame (`PRM_CTR_DUMPMEM`) instead of a colour: the field's
+state (0x15 walking, none in a battle: the field object at `0x447E28` is gone), map and sub (+0x2C / +0x30), and the
+player's position within a radius (x, z of the camera's target at `0x49F170` / `0x49F178`; the camera itself is at
+`0x49F164` / `0x49F16C`; found by diffing dumps taken while walking).
+
+**Walking scripts** come from `tools/smt4_tour/nav.py`: from a state in the field it walks toward points in closed
+loop, 40 frames a round (load the state, hold the circle pad, save a state, read memory), along the shortest path on
+the area's floor taken from its collision file (`map/mNNN/aNNN_SS.col`, from `personarm_ctr extract --romfs`:
+vertices, normals, quads and triangles; floors face up, walls are the vertical polygons over 80 units tall, kept two
+cells of 25 units away). The pad is camera-relative, so each round turns the wanted direction by the camera's.
+Events (Hope's calls) get A every 20 frames, battles Talk with `--talk`. Every input is written with its frame, and
+since `--fixed-clock` runs repeat, the lines played from the same start walk the same way: the steps below were made
+so, and their memory probes pass from the game save as they did in the closed loop. About 6 s a round.
+
 | step | from | what it does | goal frames | GPU 3x fps | software fps |
 |---|---|---|---|---|---|
 | newgame | empty save | New Game to the capital (docs above) | 30,000 | 97 | 30 |
 | battle1 | owner's save | Load Game; the tutorial battle won (~4,000); the field menu: Skill, Item, Stock, Equip, Status, Quest, Burroughs; Save over slot 1 (~6,300) | 6,450 | 61 | 29 |
 | battle2 | battle1's save | Load Game; a battle at ~2,250; Talk to the Centaur, which joins (~4,350); battle won (~5,400); Healing Water from the Item menu, Stock, Save (~8,600) | 8,700 | 102 | 25 |
 | reload | battle2's save | Load Game: the field with the Centaur in the party (~1,500) | 1,600 | 132 | 43 |
+| naraku | battle2's save | Load Game; walk Naraku's 1st stratum north and round the upper ring (memory: at (980, -1073) at 1,901); Hope calls (~2,020): the zone west is beyond the training area; A through it, the game walks Flynn back to (240, -1350) (~2,430) | 2,700 | 131-162 | 36 |
+| talk | battle2's save | Load Game; walk north and east; a Gryphon strikes first (~1,942); Talk and A through its questions and its demand for an item; it leaves a gift instead of joining (a demon above the hero's level does not join); the field again at (1282, -823) (~4,230) | 4,300 | 57-108 | 23 |
 
-Every step reaches its goals on both renderers. No unimplemented service call and no `stopped:` line on the way.
-The battles and menus run all in generated code (0 instructions interpreted); the movie of New Game interprets
-9.9 million. Not reached by script yet: the rest of the Naraku training (walking a 3D maze by timeline is the
-next thing), a shop, the overworld and the first boss. The map tour (docs/SMT4_MAP_TOUR.md) loads every field
-area, overworld included, without playing there.
+Every step reaches its goals on both renderers (the GPU renderer at 3x; the ranges are runs on the owner's PC while
+it was in use). No unimplemented service call and no `stopped:` line on the way. The battles, menus, walks and
+Hope's call run all in generated code (0 instructions interpreted); the movie of New Game interprets 9.9 million.
+
+**Not reached yet, and why.** The story asks for Training Exercise II before the rest of Naraku (the quest menu:
+recruit three demons; the party has the Centaur only), and the demons met on the 1st stratum so far (a Gryphon) are
+above Flynn's level 2, so Talk ends with a gift, not a recruit. Until the party is levelled or a lower demon is met,
+the first boss (Training III and on), the way back to the capital and its shop, and the overworld as a story step
+stay out of reach; the west of the stratum is closed by Hope's call (the `naraku` step), the east room is behind a
+door. A warp to the overworld (map 41) from Naraku loads its streets but leaves Flynn on the Naraku camera and below
+the ground even with his position poked (`0x4BCCEC`..`0x4BCD18`, four copies): not a story step, left out. The map
+tour (docs/SMT4_MAP_TOUR.md) loads every field area, overworld included, without playing there.
+
+Seen on the way, the same on both renderers (so not a renderer's difference; real hardware would tell whether it
+is the game's look): the demons walking the field are drawn as blocks of cyan and white noise, and the bottom
+screen in Naraku is grey static with a few dots (the map app is not installed yet at this point of the story?).
 
 Known issues on the way (repro: step or tour command, frame):
 

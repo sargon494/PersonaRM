@@ -1,0 +1,30 @@
+# From battle2's save: Load Game (~1500); walk Naraku's 1st stratum north, round the upper ring and west (circle pad
+# toward the path points, a line every 40 frames: made by nav.py, see docs/CTR_RUNTIME.md); at ~2020 Hope calls (the zone
+# beyond the training area): A through it; the game walks Flynn back east (~2430).
+650 A
+900 A
+1100 A
+1250 A
+1400 A
+1501 circle -0.061 1.000 40
+1541 circle 0.407 1.000 40
+1581 circle 0.559 1.000 40
+1621 circle 0.004 1.000 40
+1661 circle -0.167 1.000 40
+1701 circle 0.424 1.000 40
+1741 circle 0.881 1.000 40
+1781 circle 0.314 1.000 40
+1821 circle -0.347 1.000 40
+1861 circle -1.000 0.907 40
+1901 circle -0.998 1.000 40
+1941 circle -1.000 0.665 40
+1981 circle -0.360 1.000 40
+2060 A
+2100 A
+2140 A
+2180 A
+2220 A
+2260 A
+2300 A
+2340 A
+2380 A
