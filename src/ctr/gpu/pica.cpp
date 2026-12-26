@@ -1,8 +1,7 @@
 // The PICA200's command lists, vertex pipeline and pixel pipeline in software (pica.h, docs/CTR_GPU.md).
 //
-// shortcut: no gas, procedural textures, stencil, logic ops other than copy, cube or shadow
-// textures, mipmaps or geometry shaders; the title screen needs none. Each is a Stats::unknown count or a plain
-// fallback, upgrade when a scene past the title shows the gap.
+// shortcut: no gas, procedural textures, stencil, logic ops other than copy or geometry shaders; the title
+// screen needs none. Each is a Stats::unknown count or a plain fallback, upgrade when a scene past the title shows the gap.
 
 #include <algorithm>
 #include <atomic>
@@ -319,6 +318,15 @@ void Pica::Draw(bool indexed) {
     strip_count_ = strip_slot_ = list_count_ = 0;
     if (skip_draws || skipping_) return;
     NoteMissing();
+    for (int u = 0; u < 3; ++u) {
+        const uint32_t* r = kTexRegs[u];
+        const uint32_t params = regs[r[2]], size = regs[r[1]];
+        if ((regs[kTexConfig] >> u & 1) && (u || !(params >> 28 & 7)) &&
+            (TextureLevels(int(size >> 16 & 0x7FF), int(size & 0x7FF), regs[r[2] + 1]) > 1 || (params >> 1 & 1) != (params >> 2 & 1))) {
+            ++stats.mipmapped;
+            break;
+        }
+    }
     if ((regs[kGeoStage] & 3) == 2) { ++stats.unknown; stats.missing |= kMissingGeometry; return; }  // a geometry shader
     const uint32_t count = regs[kCount], base = (regs[kAttribBase] & 0x1FFFFFFE) << 3;
     const bool wide = regs[kIndex] >> 31;
@@ -458,8 +466,6 @@ void Pica::NoteMissing() {
     if (regs[0x105] & 1) m |= kMissingStencil;
     if (regs[kTexConfig] >> 3 & 1) m |= kMissingProcTex;
     if (!(regs[kColorOp] >> 8 & 1) && (regs[0x102] & 0xF) != 3) m |= kMissingLogicOp;  // logic ops instead of blending
-    for (int u = 0; u < 3; ++u)
-        if ((regs[kTexConfig] >> u & 1) && (regs[kTexRegs[u][2]] >> 28 & 7) && !(u == 0 && (regs[kTexRegs[u][2]] >> 28 & 7) == 3)) m |= kMissingTexType;
     stats.missing |= m;
 }
 
@@ -520,6 +526,9 @@ void Pica::Triangle(const Vertex& a, const Vertex& b, const Vertex& c) {
     }
 }
 
+// decoded textures' ids, across every Pica: a host GPU's cache outlives the Pica it drew for (a new one, the tests)
+static std::atomic<uint64_t> g_decodes{0};
+
 Pica::Texture Pica::Bind(int unit) {
     const uint32_t* r = kTexRegs[unit];
     Texture t;
@@ -531,54 +540,112 @@ Pica::Texture Pica::Bind(int unit) {
     t.w = int(size >> 16 & 0x7FF);
     const int bits = TexelBits(format);
     if (!t.w || !t.h || !bits) return t;
-    if ((t.params >> 28 & 7) && !(unit == 0 && (t.params >> 28 & 7) == 3)) ++stats.unknown;  // cube, shadow: sampled as 2D
-    const uint32_t paddr = (regs[r[3]] & 0x0FFFFFFF) << 3, bytes = uint32_t(t.w) * uint32_t(t.h) * uint32_t(bits) / 8;
-    if (backend && backend->DrawnTexture(paddr, format, &t)) return t;
-    SyncMemory(paddr, bytes);  // a texture the host GPU drew
-    const uint8_t* data = host_(paddr, bytes);
-    if (!data) return t;
+    const uint32_t type = unit == 0 ? t.params >> 28 & 7 : kTex2D;
+    const bool cube = type == kTexCube || type == kTexShadowCube;
+    const uint32_t paddr = (regs[r[3]] & 0x0FFFFFFF) << 3;
+    t.lod = regs[r[2] + 1];
+    // shortcut: shadow textures are read at their first level, as the console's soft shadows always filter it
+    int levels = type == kTexShadow2D || type == kTexShadowCube ? 1 : TextureLevels(t.w, t.h, t.lod);
+    // each face's bytes, its levels after the first
+    uint32_t bytes = uint32_t(TextureLevelOffset(t.w, t.h, levels) * uint32_t(bits) / 8);
+    // a cube map's six faces, stacked in one picture from +x down (rows face * h on); faces 1-5 share bits 22-27 of
+    // the first face's address
+    uint32_t faces[6] = {paddr};
+    if (cube)
+        for (int f = 1; f < 6; ++f) faces[f] = ((regs[0x85] & 0x0FC00000) | (regs[0x85 + f] & 0x3FFFFF)) << 3;
+    const int count = cube ? 6 : 1;
+    if (!cube && backend && backend->DrawnTexture(paddr, format, &t)) return t;
+    const uint8_t* data[6] = {};
+    for (int f = 0; f < count; ++f) {
+        SyncMemory(faces[f], bytes);  // a texture the host GPU drew
+        if (!(data[f] = host_(faces[f], bytes)) && levels > 1) {  // levels past the end of memory: the first alone
+            levels = 1, bytes = uint32_t(t.w) * uint32_t(t.h) * uint32_t(bits) / 8, f = -1;
+            continue;
+        }
+        if (!data[f]) return t;
+    }
     stats.texture_formats |= 1u << format;
-    if (on_texture) on_texture(paddr, t.w, t.h, format, data);
-    const uint64_t key = uint64_t(paddr) << 26 | uint64_t(t.w) << 15 | uint64_t(t.h) << 4 | format;
+    if (on_texture) for (int f = 0; f < count; ++f) on_texture(faces[f], t.w, t.h, format, data[f]);
+    const uint64_t key = uint64_t(paddr) << 26 | uint64_t(t.w) << 15 | uint64_t(t.h) << 4 | format | uint64_t(cube) << 60 |
+                         uint64_t(levels - 1) << 61;
     // shortcut: all go when full, a size cap if memory shows. Only at a draw's first enabled unit (draws bind 0, 1, 2 in
     // order): a lower unit's texels are still to be sampled, so the cache may run two over until the next draw.
     const bool first = !(regs[kTexConfig] & ((1u << unit) - 1));
     if (first && decoded_.size() >= 256 && !decoded_.count(key)) decoded_.clear();
     Decoded& d = decoded_[key];
     if (d.checked != generation_) {
-        if (d.raw.size() != bytes || std::memcmp(d.raw.data(), data, bytes) != 0) {
-            d.raw.assign(data, data + bytes);
-            d.texels.resize(size_t(t.w) * size_t(t.h));
-            for (int y = 0; y < t.h; ++y)  // upright: stored from the bottom up
-                for (int x = 0; x < t.w; ++x) d.texels[size_t(y) * size_t(t.w) + size_t(x)] = DecodeTexel(format, data, uint32_t(t.w), uint32_t(x), uint32_t(t.h - 1 - y));
-            d.hd = replace_texture ? replace_texture(format, t.w, t.h, data, d.texels.data()) : nullptr;
-            d.id = ++decodes_;
+        bool same = d.raw.size() == bytes * uint32_t(count);
+        for (int f = 0; f < count && same; ++f) same = std::memcmp(d.raw.data() + size_t(f) * bytes, data[f], bytes) == 0;
+        if (!same) {
+            d.raw.resize(size_t(bytes) * size_t(count));
+            d.texels.resize(TextureLevelOffset(t.w, t.h, levels) * size_t(count));
+            for (int f = 0; f < count; ++f) std::memcpy(d.raw.data() + size_t(f) * bytes, data[f], bytes);
+            // level by level, the faces stacked in each (level k: w >> k wide, count * h >> k high)
+            for (int k = 0; k < levels; ++k) {
+                const int lw = t.w >> k, lh = t.h >> k;
+                const size_t at = TextureLevelOffset(t.w, t.h, k);
+                for (int f = 0; f < count; ++f) {
+                    const uint8_t* in = data[f] + at * size_t(bits) / 8;
+                    uint32_t* out = d.texels.data() + at * size_t(count) + size_t(f) * size_t(lw) * size_t(lh);
+                    for (int y = 0; y < lh; ++y)  // upright: stored from the bottom up
+                        for (int x = 0; x < lw; ++x) out[size_t(y) * size_t(lw) + size_t(x)] = DecodeTexel(format, in, uint32_t(lw), uint32_t(x), uint32_t(lh - 1 - y));
+                }
+            }
+            // shortcut: HD packs replace 2D textures only, cube maps and shadow textures are the game's
+            d.hd = replace_texture && type != kTexShadow2D && !cube ? replace_texture(format, t.w, t.h, data[0], d.texels.data()) : nullptr;
+            d.id = ++g_decodes;
         }
         d.paddr = paddr;
         d.checked = generation_;
     }
+    t.h *= count;
     t.texels = d.texels.data();
     t.id = d.id;
+    t.levels = levels;
     if (d.hd && d.hd->ready.load(std::memory_order_acquire)) {  // sampled at its own size: the coordinates are fractions
         t.texels = d.hd->texels.data();
         t.w = d.hd->w;
         t.h = d.hd->h;
+        t.levels = 1;  // shortcut: the software samples a replacement's one level; the GPU makes its own mips
         t.id |= BoundTexture::kReplaced;  // another picture than the original's under the same decode
     }
     return t;
 }
 
-uint32_t Pica::Sample(const Texture& tex, float s, float t) {
+uint32_t Pica::Sample(const Texture& tex, float s, float t, int face, int64_t shadow_z, float lod) {
     if (!tex.texels) return 0;
-    const int w = tex.w, h = tex.h;
+    const uint32_t params = tex.params;
+    const bool linear = lod > 0 ? params >> 2 & 1 : params >> 1 & 1;  // the min filter, else the mag filter
+    if (tex.levels < 2) return SampleLevel(tex, 0, linear, s, t, face, shadow_z);
+    const float level = TextureLevel(lod, tex.lod, tex.levels);
+    if (!(params >> 24 & 1)) return SampleLevel(tex, int(level + 0.5f), linear, s, t, face, shadow_z);  // the nearest level
+    // between the two nearest levels, in 1/256ths as the bilinear filter
+    const int k = int(level), a = int((level - float(k)) * 256);
+    const uint32_t c0 = SampleLevel(tex, k, linear, s, t, face, shadow_z);
+    if (!a) return c0;
+    const Rgba8 p = Unpack(c0), q = Unpack(SampleLevel(tex, k + 1, linear, s, t, face, shadow_z));
+    Rgba8 o;
+    for (int c = 0; c < 4; ++c) o.c[c] = (p.c[c] * (256 - a) + q.c[c] * a + 128) >> 8;
+    return Pack(o);
+}
+
+uint32_t Pica::SampleLevel(const Texture& tex, int level, bool linear, float s, float t, int face, int64_t shadow_z) {
+    // a cube map: face `face` of the six stacked; a shadow texture: each texel tested against shadow_z
+    const int w = tex.w >> level, h = face >= 0 ? (tex.h >> level) / 6 : tex.h >> level;
+    const size_t first = TextureLevelOffset(tex.w, tex.h, level) + (face >= 0 ? size_t(face) * size_t(h) * size_t(w) : 0);
+    const bool shadow = shadow_z >= 0;
     const uint32_t params = tex.params;
     const uint32_t ws = params >> 12 & 7, wt = params >> 8 & 7;
     // a coordinate through its wrap mode, each once; -1 off a texture clamped to the border, whose color it reads
+    // (a shadow texture is lit there)
     auto wrap = [](int i, int size, uint32_t mode) { return (mode & 3) == 1 && (i < 0 || i >= size) ? -1 : Wrap(i, size, mode); };
-    auto texel = [&](int x, int y) { return x < 0 || y < 0 ? tex.border : tex.texels[size_t(y) * size_t(w) + size_t(x)]; };
+    auto texel = [&](int x, int y) {
+        if (shadow) return x < 0 || y < 0 ? 0xFFFFFFFFu : ShadowTest(tex.texels[first + size_t(y) * size_t(w) + size_t(x)], shadow_z) * 0x01010101u;
+        return x < 0 || y < 0 ? tex.border : tex.texels[first + size_t(y) * size_t(w) + size_t(x)];
+    };
     const float u = s * float(w), v = t * float(h);
-    if (!(params >> 1 & 1)) return texel(wrap(int(std::floor(u)), w, ws), wrap(int(std::floor(v)), h, wt));  // nearest
-    // shortcut: the magnification filter decides for minification too; mipmaps are not read
+    // shortcut: shadow textures are always filtered (as the console's soft shadows), whatever their filter says
+    if (!linear && !shadow) return texel(wrap(int(std::floor(u)), w, ws), wrap(int(std::floor(v)), h, wt));  // nearest
     const float fu = u - 0.5f, fv = v - 0.5f;
     const int x0 = int(std::floor(fu)), y0 = int(std::floor(fv));
     const int ax = int((fu - float(x0)) * 256), ay = int((fv - float(y0)) * 256);
@@ -595,14 +662,17 @@ uint32_t Pica::Sample(const Texture& tex, float s, float t) {
 void Pica::Rasterize(const Vertex* v) {
     const uint32_t fb = regs[kFbSize];
     const int width = int(fb & 0x7FF), height = int((fb >> 12 & 0x3FF) + 1);
-    const Color format = BufferFormat(regs[kColorFormat] >> 16);
+    // shadow mode: each pixel's depth and density into the color buffer, 4 bytes a pixel (ShadowWrite), nothing else
+    const bool shadow_pass = (regs[kColorOp] & 3) == 3;
+    const Color format = shadow_pass ? Color::RGBA8 : BufferFormat(regs[kColorFormat] >> 16);
     const int bpp = BytesPerPixel(format);
-    uint8_t* color = host_((regs[kColorAddr] & 0x0FFFFFFF) << 3, uint32_t(width * height * bpp));
+    const uint32_t color_addr = (regs[kColorAddr] & 0x0FFFFFFF) << 3;
+    uint8_t* color = host_(color_addr, uint32_t(width * height * bpp));
     if (!color || width < 8) return;
     const uint32_t depth_format = regs[kDepthFormat] & 3;
     const int dbpp = depth_format == 0 ? 2 : depth_format == 3 ? 4 : 3;
     const uint32_t dcm = regs[kDepthColorMask];
-    const bool depth_test = dcm & 1, depth_write = (dcm >> 12 & 1) && (regs[kDepthWrite] & 3);
+    const bool depth_test = (dcm & 1) && !shadow_pass, depth_write = (dcm >> 12 & 1) && (regs[kDepthWrite] & 3) && !shadow_pass;
     uint8_t* depth = depth_test || depth_write ? host_((regs[kDepthAddr] & 0x0FFFFFFF) << 3, uint32_t(width * height * dbpp)) : nullptr;
 
     // to the window: y up from the bottom of the buffer, on a sixteenth of a pixel
@@ -624,7 +694,10 @@ void Pica::Rasterize(const Vertex* v) {
     if (area == 0) return;
     const uint32_t cull = regs[kCull] & 3;
     if (cull && ((area > 0) != flip) == (cull == 1)) return;
-    if (backend) {
+    // shortcut: a host GPU has no read-modify-write of a 24-bit depth in a color buffer, so shadow passes are drawn
+    // here, in memory, and the backend told; upgrade if a scene draws big shadow maps
+    if (shadow_pass && backend) SyncMemory(color_addr, uint32_t(width * height * bpp));
+    if (backend && !shadow_pass) {
         const float win[3][4] = {{s[0].x, s[0].y, s[0].z, s[0].iw}, {s[1].x, s[1].y, s[1].z, s[1].iw}, {s[2].x, s[2].y, s[2].z, s[2].iw}};
         ++stats.triangles;
         backend->Triangle(*this, v, win);
@@ -687,6 +760,7 @@ void Pica::Rasterize(const Vertex* v) {
     Texture textures[3];
     for (int u = 0; u < 3; ++u)
         if (tex_config >> u & 1) textures[u] = Bind(u);
+    const uint32_t type0 = textures[0].params >> 28 & 7, shadow_tex = regs[0x08B];
     Lighting lighting;
     const bool lit = uses_fragment && lighting.Read(regs);  // the title menu leaves lighting on for draws that never read it
     // fog: mixed in after the combiners by the fragment's depth, through the table
@@ -715,6 +789,29 @@ void Pica::Rasterize(const Vertex* v) {
                              !std::memcmp(w[0]->quat, w[2]->quat, sizeof w[0]->quat);
     if (same_normal) Lighting::Normal(w[0]->quat, normal);
     const S* sv[3] = {&s[order[0]], &s[order[1]], &s[order[2]]};
+    // mipmaps and the min filter: a pixel's footprint on the texture, from how its coordinates change a pixel right
+    // and a pixel up. The weights l (below) change by constant steps; u = sum(l iw u) / sum(l iw) by
+    // (sum(dl iw u) - u sum(dl iw)) / sum(l iw). shortcut: 2D textures only, other types of unit 0 at level 0.
+    struct Grad { bool on = false; float ax[2], ay[2], bx, by; } grad[3];
+    {
+        double tot = 0;
+        for (int i = 0; i < 3; ++i) tot += double(DY[i]) * double(X[i]) - double(DX[i]) * double(Y[i]);
+        for (int u = 0; u < 3; ++u) {
+            const Texture& t = textures[u];
+            if (!t.texels || tot == 0 || (t.id & BoundTexture::kReplaced) || (u == 0 && type0 != kTex2D) ||
+                (t.levels < 2 && (t.params >> 1 & 1) == (t.params >> 2 & 1)))
+                continue;
+            const int set = u == 2 && (tex_config >> 13 & 1) ? 1 : u;
+            Grad& g = grad[u];
+            g = {true, {0, 0}, {0, 0}, 0, 0};
+            for (int k = 0; k < 3; ++k) {
+                const int i = (k + 1) % 3;  // l[k] is edge i's function over tot
+                const float dx = float(-double(DY[i]) * 16 / tot) * sv[k]->iw, dy = float(double(DX[i]) * 16 / tot) * sv[k]->iw;
+                g.bx += dx, g.by += dy;
+                for (int c = 0; c < 2; ++c) g.ax[c] += dx * w[k]->uv[set][c], g.ay[c] += dy * w[k]->uv[set][c];
+            }
+        }
+    }
     const Rgba8 buffer_color = Unpack(regs[kTevBufferColor]);
     const Rgba8 konst[6] = {Unpack(stages[0].konst), Unpack(stages[1].konst), Unpack(stages[2].konst), Unpack(stages[3].konst),
                             Unpack(stages[4].konst), Unpack(stages[5].konst)};
@@ -766,7 +863,7 @@ void Pica::Rasterize(const Vertex* v) {
                 uint8_t* dp = depth ? depth + size_t(off) * size_t(dbpp) : nullptr;
                 uint32_t dz = 0;
                 float z = 0;
-                if (dp || fog) {
+                if (dp || fog || shadow_pass) {
                     z = (l[0] * sv[0]->z + l[1] * sv[1]->z + l[2] * sv[2]->z) * depth_scale + depth_offset;
                     if (w_buffer) z /= iw;
                     z = std::clamp(z, 0.0f, 1.0f);
@@ -785,12 +882,26 @@ void Pica::Rasterize(const Vertex* v) {
                     if (!(tex_config >> u & 1)) continue;
                     const int set = u == 2 && (tex_config >> 13 & 1) ? 1 : u;
                     float su = attr(offsetof(Vertex, uv) + 8 * set), tv = attr(offsetof(Vertex, uv) + 8 * set + 4);
-                    if (u == 0 && (textures[0].params >> 28 & 7) == 3) {  // projected: over coordinate set 0's w
-                        const float q = attr(offsetof(Vertex, uv0w));
-                        su /= q;
-                        tv /= q;
+                    int face = -1;
+                    int64_t shadow_z = -1;
+                    float lod = 0;
+                    if (grad[u].on) {
+                        const Grad& g = grad[u];
+                        const float W = float(textures[u].w), H = float(textures[u].h);
+                        const float ux = (g.ax[0] - su * g.bx) / iw * W, vx = (g.ax[1] - tv * g.bx) / iw * H;
+                        const float uy = (g.ay[0] - su * g.by) / iw * W, vy = (g.ay[1] - tv * g.by) / iw * H;
+                        lod = TextureLod(std::sqrt(std::max(ux * ux + vx * vx, uy * uy + vy * vy)), textures[u].lod);
                     }
-                    tex[u] = Unpack(Sample(textures[u], su, tv));
+                    if (u == 0 && type0 != kTex2D) {  // unit 0's other types read coordinate set 0's w too
+                        const float q = attr(offsetof(Vertex, uv0w));
+                        if (type0 == kTexDisabled) { tex[0] = {}; continue; }
+                        if (type0 == kTexProjection || (type0 == kTexShadow2D && !(shadow_tex & 1))) su /= q, tv /= q;  // bit 0: orthographic
+                        float depth_ref = std::fabs(q);
+                        if (type0 == kTexCube || type0 == kTexShadowCube) face = CubeFace(su, tv, q, &su, &tv, &depth_ref);
+                        if (type0 == kTexShadow2D || type0 == kTexShadowCube)
+                            shadow_z = std::max<int64_t>(0, int64_t(std::min(depth_ref, 1.0f) * 0xFFFFFF) - int64_t(shadow_tex >> 1 & 0x7FFFFF) * 2);
+                    }
+                    tex[u] = Unpack(Sample(textures[u], su, tv, face, shadow_z, lod));
                 }
 
                 if (lit) {  // the fragment colors for sources 1 and 2
@@ -869,6 +980,11 @@ void Pica::Rasterize(const Vertex* v) {
                 }
 
                 if ((alpha_test & 1) && !Compare(alpha_test >> 4, float(prev.c[3]), float(alpha_test >> 8 & 0xFF))) continue;
+                if (shadow_pass) {  // the density from the combiners' green
+                    ShadowWrite(color + size_t(off) * 4, uint32_t(z * float(0xFFFFFF)), uint32_t(prev.c[1]), regs[0x130]);
+                    ++n;
+                    continue;
+                }
                 if (fog) {
                     const float index = (fog_flip ? 1 - z : z) * 128, entry = std::clamp(std::floor(index), 0.0f, 127.0f);
                     const float* fe = fog_table_[int(entry)];
@@ -937,7 +1053,8 @@ void Pica::Rasterize(const Vertex* v) {
     stats.pixels += drawn;
 
     // a texture this draw wrote over is compared again at its next use
-    Invalidate((regs[kColorAddr] & 0x0FFFFFFF) << 3, uint32_t(width * height * bpp));
+    Invalidate(color_addr, uint32_t(width * height * bpp));
+    if (shadow_pass && backend) backend->Written(color_addr, uint32_t(width * height * bpp));  // its copy is older now
     if (depth) Invalidate((regs[kDepthAddr] & 0x0FFFFFFF) << 3, uint32_t(width * height * dbpp));
 }
 

@@ -29,8 +29,9 @@ struct FragState {
     uint32_t konst[8] = {};      // per stage: its constant color
     uint32_t misc[4] = {};       // 0x0E0 (buffer updates, fog), 0x0FD buffer color, 0x104 alpha test, 0x080 texture config
     uint32_t tex[3][4] = {};     // per unit: parameters, border color, width, height (0 when nothing is bound)
+    uint32_t texl[3][4] = {};    // per unit: LOD register, mip levels, log2 of texels a pixel over the internal one's (float), HD pack's own mips
     float depth[4] = {};         // scale, offset, 1 for a w-buffer, the depth buffer's largest value (0: none)
-    uint32_t extra[4] = {};      // fog color, unit 0 projected, fragment lighting read, output rounded down to (Color, +1)
+    uint32_t extra[4] = {};      // fog color, unit 0 shadow texture register, fragment lighting read, output rounded down to (Color, +1)
     float fog[128][2] = {};      // the fog table: factor, step to the next
     uint32_t light_config[4] = {};  // configuration, lights, bump (mode | unit << 4 | rebuild << 8), shadow bits
     uint32_t lookup[8][4] = {};  // d0, d1, fresnel, reflect red, green, blue, spotlight: on, input, absolute; [7] fresnel/clamp bits
@@ -44,7 +45,7 @@ static_assert(sizeof(FragState) % 16 == 0, "constant buffer rows");
 /// the software rasterizer.
 bool CombinersReadLighting(const uint32_t* regs);
 /// The draw's state from the registers, the fog table, the bound textures and, when `lit`, the lighting.
-void ReadFragState(const uint32_t* regs, const float fog[128][2], const BoundTexture tex[3], const Lighting* lit, FragState* s);
+void ReadFragState(const uint32_t* regs, const float fog[128][2], const BoundTexture tex[3], const Lighting* lit, FragState* s, uint32_t scale = 1);
 /// What a pipeline bakes in: blending, color write mask, depth test and write, and whether a depth buffer is attached
 /// (`alpha`: the color buffer has an alpha channel; else alpha is not written, it reads as 255).
 uint64_t PipelineKey(const uint32_t* regs, bool depth, bool alpha);
@@ -115,7 +116,7 @@ private:
         uint32_t first = 0, count = 0;    // draw: vertices; upload, download: staging offset, row pitch (texels)
         uint32_t w = 0, h = 0;            // the target's size (upload, download: the region's)
         uint64_t pipe = 0, batch = 0;     // draw: PipelineKey with the target's format in bits 42-49; blit: the target's format
-        uint32_t state = 0;
+        uint32_t state = 0;               // draw: its FragState; upload: the mip level
         SDL_GPUTexture* tex[4] = {};
         int32_t scissor[4] = {};
         float color[4] = {};              // draw: blend constant; clear: color, or depth in [0]
