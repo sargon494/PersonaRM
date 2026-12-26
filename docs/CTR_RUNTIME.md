@@ -521,8 +521,8 @@ counts as current, so sending it on reads nothing back (`PicaGpu::Fill`, `Surfac
 
 **Leaving a run.** The sound's teardown (`audio_out.h`) quits SDL's audio alone, not SDL as a whole, so the window
 and the GPU renderer free their own things in any order: a run that stops early with its window open no longer has
-it closed under it. `unit_test_ctr_teardown` closes the two in both orders on SDL's dummy drivers (no game data, in
-CI). `tools/ctr_exit_test.sh` drives the in-game menu (`PRM_MENU_AT` / `PRM_MENU_NAV`, docs/SETTINGS.md) with the
+it closed under it. `unit_test_ctr_teardown` closes the two in both orders on SDL's dummy drivers (no game data;
+built with `PRM_WITH_SDL3=ON`, which CI's test jobs do not use yet, like the other SDL tests). `tools/ctr_exit_test.sh` drives the in-game menu (`PRM_MENU_AT` / `PRM_MENU_NAV`, docs/SETTINGS.md) with the
 game: Back to the launcher (exit 0), Quit with `PRM_LAUNCHER=1` (3), Quit without it (0) and the end of `--frames`
 (0), hidden window, GPU renderer, sound on through SDL's dummy driver. All four pass on a Debug build (the debug CRT,
 whose reports a debug `personarm_ctr` sends to stderr instead of a dialog); with the double free of PR 186 put back,
