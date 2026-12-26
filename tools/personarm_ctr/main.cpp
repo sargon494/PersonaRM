@@ -361,6 +361,16 @@ static int Run(int argc, char** argv) {
     const bool pads = SdlInputOpen();
 #endif
     bool quit = false;
+#ifdef PRM_CTR_WINDOW
+    // a window running behind the console's time skips pictures, up to 3 in a row, so the game and its sound keep
+    // their speed when drawing is the slow part
+    bool late = false;
+    int skipped_run = 0;
+    if (window) rt->Gpu().skip_picture = [&] {
+        skipped_run = late && skipped_run < 3 ? skipped_run + 1 : 0;
+        return skipped_run > 0;
+    };
+#endif
     const auto started = std::chrono::steady_clock::now();
     for (;;) {
         rt->hid_input = ScriptedAt(script, rt->frames);
@@ -424,6 +434,7 @@ static int Run(int argc, char** argv) {
             SDL_RenderPresent(ren);
             // a frame each 1/59.83 s; after a stall the frames go on from now rather than hurry to catch up
             const Uint64 frame_ns = kCyclesPerFrame * 1000000000ull / kCpuHz, now = SDL_GetTicksNS();
+            late = due_ns && now > due_ns + frame_ns;
             if (!due_ns || now > due_ns + 4 * frame_ns) due_ns = now;
             due_ns += frame_ns;
             if (due_ns > now) SDL_DelayPrecise(due_ns - now);
@@ -449,7 +460,7 @@ static int Run(int argc, char** argv) {
         const personarm::ctr::gpu::Stats& g = rt->pica->stats;
         std::cout << "gpu: " << g.lists << " lists, " << g.draws << " array draws, " << g.triangles << " triangles, " << g.pixels << " pixels, "
                   << g.fills << " fills, " << g.transfers << " transfers, " << g.copies << " copies, texture formats 0x" << Hex(g.texture_formats, 0)
-                  << ", " << g.unknown << " not implemented" << (g.missing ? ", not drawn yet: " + personarm::ctr::gpu::MissingNames(g.missing) : std::string())
+                  << ", " << g.unknown << " not implemented" << (g.skipped ? ", " + std::to_string(g.skipped) + " pictures skipped" : std::string()) << (g.missing ? ", not drawn yet: " + personarm::ctr::gpu::MissingNames(g.missing) : std::string())
                   << "\n";
     }
     if (pack.loaded || pack.dumped) std::cout << "textures: " << pack.loaded << " replaced, " << pack.dumped << " dumped\n";

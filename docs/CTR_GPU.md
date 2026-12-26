@@ -92,6 +92,29 @@ frame and the Load screen at 13 ms. With `--window` the first 900 frames run at 
 `--window` paces the frames itself at the console's 59.83 Hz (SDL_DelayPrecise) instead of the display's vsync,
 which would run the game too fast on a display faster than 60 Hz.
 
+**Where it stands in the story scenes** (owner's PC, a 400-frame stretch of each, headless, all threads):
+
+| scene | GPU per frame | pixels per frame |
+|---|---|---|
+| title menu (frames 1300-1700) | about 22 ms (45 ms per picture, 30 pictures a second) | 0.6 million, mostly lit sprites |
+| the opening dream (3000-3400) | about 72 ms | 1.4 million (clouds, 15x overdraw) |
+| burning Tokyo (10400-10800) | about 59 ms | |
+| the capital (29000-29400) | about 60 ms | |
+
+The pixel loop costs about 150-200 ns per pixel on one thread (bilinear sampling, the generic combiners and blending,
+per-pixel fragment lighting for the lit sprites) and scales about 4.7x on the 6 cores. 60 frames a second in these
+scenes needs 4-5x more, which software alone will not give: the next step for speed is drawing on the host GPU.
+
+Since then: fragment lighting is worked out only for draws whose combiners read it (the title menu leaves it on for
+draws that never do), a flat triangle's normal once, and a spotlight's half vector only for the lights that have one
+(title menu GPU time about halved, same pictures).
+
+**Frame skipping.** A window running behind the console's time skips pictures, at most 3 in a row: their draws and
+their transfer to the screen (`Pica::skip_picture`, asked at each picture's transfer). The game and its sound keep
+their speed, which a software GPU at 15 frames a second could not (the sound broke up as the game ran slower than
+real time); the summary line counts the pictures skipped. Headless runs and frame dumps never skip. The opening, to
+frame 3,400 with an offscreen window: 51 frames a second on average (at most 59.83), 1,677 pictures skipped.
+
 ## Texture packs
 
 HD texture packs in the format 3DS players already use (Citra's custom textures, as Azahar keeps them), so a pack

@@ -143,7 +143,7 @@ using Host = std::function<uint8_t*(uint32_t paddr, uint32_t size)>;
 
 /// What the draws touched, for --gpu-stats and the tests.
 struct Stats {
-    uint64_t lists = 0, draws = 0, triangles = 0, pixels = 0, fills = 0, transfers = 0, copies = 0;
+    uint64_t lists = 0, draws = 0, triangles = 0, pixels = 0, fills = 0, transfers = 0, copies = 0, skipped = 0;  // skipped: pictures
     uint32_t texture_formats = 0;  // bit per format sampled
     uint32_t unknown = 0;          // draws skipped for something not implemented (geometry shaders)
     uint32_t missing = 0;          // kMissing... bits: features draws asked for that are not drawn yet
@@ -178,6 +178,9 @@ public:
     /// Draws are counted but not drawn, nor pictures transferred to the screens (personarm_ctr run --fast-until:
     /// getting to a late scene quickly).
     bool skip_draws = false;
+    /// Frame skipping: asked at each picture's transfer to a screen whether the next one is drawn (false) or
+    /// skipped (true): its draws and its transfer, so the screen keeps the last one. A window behind time uses it.
+    std::function<bool()> skip_picture;
     /// Debugging: called for each texture a draw binds (physical address, size, format, its bytes).
     std::function<void(uint32_t paddr, int w, int h, uint32_t format, const uint8_t* data)> on_texture;
     /// A texture drawn in place of one the game binds (an HD pack, texture_pack.h): its own size, rows as `texels`.
@@ -207,6 +210,7 @@ private:
     std::unordered_map<uint64_t, Decoded> decoded_;
     uint64_t generation_ = 1;
     struct Pool;
+    bool skipping_ = false;  // the picture being drawn is skipped (skip_picture)
     std::unique_ptr<Pool> pool_;  // made at the first big triangle
 
     Host host_;

@@ -262,6 +262,18 @@ static void TestDraw() {
     // a fill with a 24-bit pattern
     p.MemoryFill(kBase + 0x3000, kBase + 0x3009, 0x00332211, 0x100);
     CHECK(g_mem[0x3000] == 0x11 && g_mem[0x3003] == 0x11 && g_mem[0x3008] == 0x33 && g_mem[0x3009] == 0);
+
+    // frame skipping: decided at a picture's transfer, the next picture's draws and transfer are skipped
+    p.skip_picture = [] { return true; };
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // drawn, decides
+    const uint64_t drawn = p.stats.pixels;
+    vertex(0, -1, 0xFF00);
+    vertex(1, -1, 0xFF00);
+    vertex(0, 1, 0xFF00);
+    vertex(1, 1, 0xFF00);
+    std::fill(g_mem.begin() + 0x2000, g_mem.begin() + 0x2000 + 8 * 8 * 3, uint8_t(0x55));
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);
+    CHECK(p.stats.pixels == drawn && pixel(4, 0) == 0 && p.stats.skipped == 1 && g_mem[0x2000] == 0x55);
 }
 
 // A textured quad big enough to be drawn on several threads: every pixel once, the texture mirrored across, and the

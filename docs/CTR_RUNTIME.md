@@ -465,9 +465,16 @@ What stopped it on the way, and the fix:
   end event signalled (`runtime/y2r.cpp`, adapted from Zakuro). Rotation is not done.
 - **Lighting, fog and projected textures** in burning Tokyo (docs/CTR_GPU.md).
 
-Speed: the walkable 3D scenes draw at about 15-25 frames a second headless on the owner's PC (a busy one), the
-movie decoder runs in the interpreter (129 million instructions by frame 13,000; the hints file of the section above
-recompiles it at the next PLAY). `run --fast-until N` skips drawing until frame N, so a late scene is reached in a few minutes.
+Speed: the walkable 3D scenes draw at about 15-25 frames a second headless on the owner's PC (docs/CTR_GPU.md, "Where
+it stands"); a window skips pictures to keep the game's speed. The movie decoder (frames 7,000-9,800) ran 126 million
+instructions in the interpreter, not for missing entries but because its blocks are hundreds of instructions long:
+generated code stopped short of one for the budget, and the interpreter ran up to the next entry. Now a budget stop
+goes on in its own function (generated functions take any of their blocks as r15 through their dispatch,
+`Library::Containing`), and a block longer than the budget left ends the slice a little early instead of being
+interpreted: 5.9 million instructions interpreted to frame 9,800. Its ARMv6 byte instructions (uqsub8, uhadd8, uadd8,
+usub8, uqadd8, ssub8, sel), a dozen calls each in TinyCC's code, are a few word operations now (`recomp.h`): the
+movie's game code about 40% faster, for Classic too, as both load the library prepare makes. `run --fast-until N`
+skips drawing until frame N, so a late scene is reached in a few minutes.
 
 Not reached yet: the village where the game proper starts, the first battle and the game's save menu. The
 input script is the next thing to grow.

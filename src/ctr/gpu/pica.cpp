@@ -238,7 +238,7 @@ void Pica::FixedAttribute(uint32_t word) {
     float in[16][4] = {};
     const uint64_t map = regs[kVsInMap] | uint64_t(regs[kVsInMap + 1]) << 32;
     for (uint32_t a = 0; a <= (regs[kInputs] & 0xF); ++a) std::memcpy(in[map >> (4 * a) & 0xF], immediate_[a], 16);
-    if (skip_draws) return;
+    if (skip_draws || skipping_) return;
     NoteMissing();
     Vertex vx;
     if (!Shade(in, &vx)) { ++stats.unknown; stats.missing |= kMissingShaderLimit; }
@@ -310,7 +310,7 @@ bool Pica::Shade(const float attrs[16][4], Vertex* v) const {
 void Pica::Draw(bool indexed) {
     ++stats.draws;
     strip_count_ = strip_slot_ = list_count_ = 0;
-    if (skip_draws) return;
+    if (skip_draws || skipping_) return;
     NoteMissing();
     if ((regs[kGeoStage] & 3) == 2) { ++stats.unknown; stats.missing |= kMissingGeometry; return; }  // a geometry shader
     const uint32_t count = regs[kCount], base = (regs[kAttribBase] & 0x1FFFFFFE) << 3;
@@ -850,7 +850,11 @@ void Pica::DisplayTransfer(uint32_t in, uint32_t out, uint32_t in_size, uint32_t
     // 12-14 output format, 24-25 downscale
     const uint32_t iw = in_size & 0xFFFF, ih = in_size >> 16;
     const bool flipv = flags & 1, in_linear = flags >> 1 & 1, out_tiled = in_linear != bool(flags >> 5 & 1);
-    if (skip_draws && !in_linear) return;  // a picture on its way to a screen; texture uploads (linear in) still run
+    if (!in_linear) {  // a picture on its way to a screen; texture uploads (linear in) always run
+        const bool skip = skip_draws || skipping_;
+        skipping_ = skip_picture && skip_picture();
+        if (skip) { stats.skipped += !skip_draws; return; }
+    }
     const Color fi = ScreenFormat(flags >> 8), fo = ScreenFormat(flags >> 12);
     const uint32_t ib = uint32_t(BytesPerPixel(fi)), ob = uint32_t(BytesPerPixel(fo));
     const uint32_t down = flags >> 24 & 3, sx = down ? 2 : 1, sy = down == 2 ? 2 : 1;
