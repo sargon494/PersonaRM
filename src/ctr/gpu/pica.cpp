@@ -341,6 +341,61 @@ void Pica::Draw(bool indexed) {
         for (uint32_t& index : unique) index += regs[kFirst];
     }
     program_.Load(vs);
+
+    // the attribute loaders read straight from memory, each found once for the draw's range of indices (LoadVertex
+    // looks every attribute of every vertex up); LoadVertex itself where a loader's range is not all there
+    struct Source { const uint8_t* p; uint32_t stride, attr, type, n; };
+    Source sources[12 * 12];
+    int nsources = 0;
+    bool direct = !unique.empty();
+    uint32_t lo = ~0u, hi = 0;
+    {
+        for (uint32_t index : unique) { lo = std::min(lo, index); hi = std::max(hi, index); }
+        const uint64_t formats = regs[kAttribFmtLo] | uint64_t(regs[kAttribFmtHi] & 0xFFFF) << 32;
+        const uint32_t fixed = regs[kAttribFmtHi] >> 16 & 0xFFF;
+        static const uint32_t kSize[4] = {1, 1, 2, 4};
+        for (uint32_t l = 0; l < 12 && direct; ++l) {
+            const uint32_t* r = regs + kLoaders + 3 * l;
+            const uint32_t comps = r[2] >> 28, stride = r[2] >> 16 & 0xFF;
+            if (!comps) continue;
+            const uint64_t order = r[1] | uint64_t(r[2] & 0xFFFF) << 32;
+            uint32_t offset = 0;
+            for (uint32_t c = 0; c < comps; ++c) {
+                const uint32_t a = order >> (4 * c) & 0xF;
+                if (a >= 12) { offset = ((offset + 3) & ~3u) + (a - 11) * 4; continue; }  // padding
+                const uint32_t f = formats >> (4 * a) & 0xF, type = f & 3, n = (f >> 2) + 1, size = kSize[type];
+                offset = (offset + size - 1) & ~(size - 1);
+                if (!(fixed >> a & 1)) {
+                    const uint32_t first = base + r[0] + lo * stride + offset;
+                    const uint8_t* p = host_(first, (hi - lo) * stride + n * size);
+                    if (!p) { direct = false; break; }
+                    sources[nsources++] = {p, stride, a, type, n};
+                }
+                offset += n * size;
+            }
+        }
+    }
+    const uint64_t in_map = regs[kVsInMap] | uint64_t(regs[kVsInMap + 1]) << 32;
+    auto load = [&](uint32_t index, float in[16][4]) {
+        if (!direct) { LoadVertex(index, in); return; }
+        float attr[12][4];
+        std::memcpy(attr, fixed_, sizeof attr);
+        for (int k = 0; k < nsources; ++k) {
+            const Source& src = sources[k];
+            const uint8_t* p = src.p + size_t(index - lo) * src.stride;
+            float* v = attr[src.attr];
+            v[0] = 0; v[1] = 0; v[2] = 0; v[3] = 1;
+            for (uint32_t i = 0; i < src.n; ++i) {
+                switch (src.type) {
+                case 0: v[i] = float(int8_t(p[i])); break;
+                case 1: v[i] = float(p[i]); break;
+                case 2: { int16_t h; std::memcpy(&h, p + 2 * i, 2); v[i] = float(h); break; }
+                default: std::memcpy(&v[i], p + 4 * i, 4);
+                }
+            }
+        }
+        for (uint32_t a = 0; a <= (regs[kInputs] & 0xF) && a < 12; ++a) std::memcpy(in[in_map >> (4 * a) & 0xF], attr[a], 16);
+    };
     std::vector<Vertex> shaded(unique.size());
     std::atomic<uint64_t> failed{0};
     // kShaderLanes vertices at a time (ShaderProgram::RunBatch), one by one where they cannot run together
@@ -358,7 +413,7 @@ void Pica::Draw(bool indexed) {
             std::memset(b.r[kShaderOut], 0, sizeof b.r[0] * 16);
             for (int l = 0; l < kShaderLanes; ++l) {  // a short last batch repeats its last vertex
                 float in[16][4] = {};
-                LoadVertex(unique[std::min(k0 + size_t(l), n - 1)], in);
+                load(unique[std::min(k0 + size_t(l), n - 1)], in);
                 for (int q = 0; q < 16; ++q)
                     for (int c = 0; c < 4; ++c) b.r[q][c][l] = in[q][c];
             }
@@ -373,7 +428,7 @@ void Pica::Draw(bool indexed) {
                 }
                 std::memset(r, 0, 0x20 * 16);
                 std::memset(r[kShaderOut], 0, 16 * 16);
-                LoadVertex(unique[k], r);
+                load(unique[k], r);
                 if (!Shade(r, &shaded[k])) ++failed;
             }
         }
