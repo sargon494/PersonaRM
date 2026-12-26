@@ -9,8 +9,10 @@
 //
 // Everything here works on physical addresses through Host, so it runs without the rest of the runtime (tests).
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -86,6 +88,31 @@ enum TexFormat : uint32_t { RGBA8, RGB8, RGB5A1, RGB565, RGBA4, IA8, HILO8, I8, 
 int TexelBits(uint32_t format);
 /// Texel (x, y) of a tiled texture `width` texels wide, rows counted as stored (from the bottom), as 0xAABBGGRR.
 uint32_t DecodeTexel(uint32_t format, const uint8_t* data, uint32_t width, uint32_t x, uint32_t y);
+
+/// Mipmaps (3dbrew "GPU/Internal Registers", GPUREG_TEXUNITi_LOD; sampled as OpenGL does). The levels follow the
+/// first in memory, each half as wide and high; a cube map's faces each have their own. Tiled 8x8, so none is smaller.
+/// The levels a texture of w x h has under LOD register `reg` (max level in bits 16-19), the first included.
+inline int TextureLevels(int w, int h, uint32_t reg) {
+    int n = 1;
+    while (n <= int(reg >> 16 & 0xF) && (w >> n) >= 8 && (h >> n) >= 8) ++n;
+    return n;
+}
+/// Texels before level `level` of a w x h texture (times the bits per texel / 8 its bytes).
+inline size_t TextureLevelOffset(int w, int h, int level) {
+    size_t n = 0;
+    for (int k = 0; k < level; ++k) n += size_t(w >> k) * size_t(h >> k);
+    return n;
+}
+/// The level of detail of a pixel whose footprint is `rho` texels across, with the bias (bits 0-12, fixed 1.4.8):
+/// above 0 the texture is minified.
+inline float TextureLod(float rho, uint32_t reg) {
+    return std::log2(std::max(rho, 1e-6f)) + float(int32_t(reg << 19) >> 19) / 256;
+}
+/// That level of detail clamped between the min (bits 24-27) and max (16-19) levels and the levels there are.
+inline float TextureLevel(float lod, uint32_t reg, int levels) {
+    const float hi = std::min(float(reg >> 16 & 0xF), float(levels - 1)), lo = std::min(float(reg >> 24 & 0xF), hi);
+    return std::clamp(lod, lo, hi);
+}
 
 /// Texture unit 0's types (GPUREG_TEXUNIT0_PARAM bits 28-30); units 1 and 2 are always 2D.
 enum TexType : uint32_t { kTex2D, kTexCube, kTexShadow2D, kTexProjection, kTexShadowCube, kTexDisabled };
@@ -195,6 +222,7 @@ using Host = std::function<uint8_t*(uint32_t paddr, uint32_t size)>;
 /// What the draws touched, for --gpu-stats and the tests.
 struct Stats {
     uint64_t lists = 0, draws = 0, triangles = 0, pixels = 0, fills = 0, transfers = 0, copies = 0, skipped = 0;  // skipped: pictures
+    uint64_t mipmapped = 0;  // draws a texture of which has mip levels or its own min filter (2D)
     uint64_t refused = 0, stale = 0;  // screen swaps refused (TakeSkipped), and let through to a skipped picture's buffer
     uint32_t texture_formats = 0;  // bit per format sampled
     uint32_t unknown = 0;          // draws skipped for something not implemented (geometry shaders)
@@ -215,9 +243,12 @@ struct Vertex { float pos[4], color[4], uv[3][2], uv0w, quat[4], view[3]; };
 /// A texture unit's texture as the rasterizer samples it: upright texels (row 0 first), its parameters, and `id`,
 /// new each time it is decoded anew (a host GPU's cache key).
 /// A texture as sampled: decoded texels, or (gpu set, texels null) a buffer the host GPU drew, sampled there.
+/// `levels` mip levels one after the other (TextureLevelOffset; a cube map's six faces stacked in each), `lod` the unit's
+/// GPUREG_TEXUNITi_LOD.
 struct BoundTexture {
     static constexpr uint64_t kReplaced = 1ull << 63;  // id bit: the texels are an HD pack's replacement
     const uint32_t* texels = nullptr; int w = 0, h = 0; uint32_t params = 0, border = 0; uint64_t id = 0; const void* gpu = nullptr;
+    int levels = 1; uint32_t lod = 0;
 };
 
 /// Draws in place of the software pixel loop (a host GPU, pica_gpu.h). The command lists, vertex shader, clipping and
@@ -315,16 +346,17 @@ private:
     void Triangle(const Vertex& a, const Vertex& b, const Vertex& c);
     void Rasterize(const Vertex* v);
     using Texture = BoundTexture;
-    /// A texel through the unit's filter and wrap modes; face >= 0: of that cube face; shadow_z >= 0: shadow texels
-    /// tested against that depth (24 bits).
-    static uint32_t Sample(const Texture& t, float s, float v, int face = -1, int64_t shadow_z = -1);
+    /// A texel through the unit's filter and wrap modes at level of detail `lod` (TextureLod: above 0 minified, the
+    /// mip levels and min filter); face >= 0: of that cube face; shadow_z >= 0: shadow texels tested against that
+    /// depth (24 bits).
+    static uint32_t Sample(const Texture& t, float s, float v, int face = -1, int64_t shadow_z = -1, float lod = 0);
+    static uint32_t SampleLevel(const Texture& t, int level, bool linear, float s, float v, int face, int64_t shadow_z);
     void FixedAttribute(uint32_t word);
     void Write(uint32_t id, uint32_t value, uint32_t mask);
 
     /// Textures decoded once, kept while their bytes stay the same: compared again in each command list (the CPU
     /// and the other engines write memory only between lists) and after a draw wrote over them.
     struct Decoded { std::vector<uint8_t> raw; std::vector<uint32_t> texels; uint32_t paddr = 0; uint64_t checked = 0, id = 0; const Replacement* hd = nullptr; };
-    uint64_t decodes_ = 0;
     std::unordered_map<uint64_t, Decoded> decoded_;
     uint64_t generation_ = 1;
     struct Pool;
