@@ -173,7 +173,7 @@ a dropdown for the gamepad button; conflicts swap, game keys are refused on thei
 | `skip_fmv` | F3 | Circle (`b`) |
 | `text_speed` | F4 | Cross (`a`) |
 | `toggle_fullscreen` | Alt+Return | none |
-| `quit` (asks to confirm) | Escape | none |
+| `quit` (opens the in-game menu, whose Quit quits) | Escape | none |
 
 - **Keyboard chords**: `"Ctrl+S"` works on keyboards without an F-row. The modifiers must match exactly (a plain
   `F5` does not fire on Shift+F5). While a chord with a modifier is held, its key does not reach the game even when
@@ -200,6 +200,36 @@ the faster pace until they close). A disc with no patch for the option logs
 - **On screen**: every action shows a toast at the bottom (2 s, fading) and on stderr / the window title, drawn before
   the present and never in screenshots or frame dumps. The gameplay tricks also show badges top-right (`video.show_status_icons`),
   and a slot change, save or load shows a `SLOT n` badge for 2 s.
+
+## In-game menu
+
+Esc (the `quit` hotkey) or the hotkey button tapped on its own opens a menu over a still copy of the last picture.
+The game stands still and silent while it is open and gets no input; the key or button that closes it is held back
+from the game until let go. It is drawn after any screenshot read, so it is never in `--screenshot`, `--dump-dir`
+or a save state. Arrows, D-pad or left stick move; Enter, Space or A choose; left / right change a value; Esc,
+Backspace, B, Guide or the right mouse button go back (from the first page: resume). The mouse hovers and clicks rows,
+drags no sliders but clicks on their track, and the wheel scrolls. `MORE` in the footer means rows below.
+
+- **Paused**: Resume, Reset (back to the game's first frame, from a state taken at boot), Fullscreen, the save-state
+  slot with "Saved 3 min ago" / "Empty", Save state, Load state (the same files as F5 / F8), Settings, Back to the
+  launcher (only when the launcher started the game) and Quit.
+- **Settings**: Video (renderer, internal resolution, frame rate, VSync, widescreen, room edges, movies fill, movie
+  quality, window mode), Gameplay (text speed, encounters, battle speed, skip movies, fast loading; for this disc),
+  Sound (volume, mute), Controls and Controller (each pad input: choose it, press a key or button; Esc cancels;
+  Default controls / Default controller), Interface (status icons, pause in the background).
+- **Live**: window mode, everything in Gameplay, Sound and Interface, and the bindings. The rest of Video says
+  "Applies after restart" once it differs from what this run started with.
+- Every change is written at once to this file, only the keys changed and onto the file as it is then (the launcher
+  shows them next time). A value given on the command line shows in the menu and is written only if changed there.
+- "Back to the launcher" exits with 0; Quit exits with 3 when the launcher started the game (`PRM_LAUNCHER` set),
+  so the launcher stays closed, else with 0.
+- QA (hidden window): `PRM_MENU_AT=N[:settings/video]` opens it (and those pages) at frame N, once;
+  `PRM_MENU_NAV=.ddo` feeds one move a frame (`u d l r o b`, `.` none); with `PRM_WINDOW_SHOT=file.bmp` the window
+  is saved once the moves are done, then the run ends.
+
+The menu is shared with the 3DS runtime (`src/ui/ingame_menu.h`, docs/CTR_IO.md): ink black panel, red slanted
+title, condensed caps headings, square corners, no animation; text is SDL's 8x8 font at a whole multiple of the
+window height (x2 at 720p, x3 at 1080p, x6 at 4K).
 
 ## Save states and fast-forward
 
