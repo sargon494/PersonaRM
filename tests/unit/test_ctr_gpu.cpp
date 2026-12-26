@@ -290,7 +290,7 @@ static void TestDraw() {
         p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // skipped, marks
         refused += p.TakeSkipped(kBase + 0x2000);
     }
-    CHECK(refused == 2);
+    CHECK(refused == 2 && p.stats.refused == 3 && p.stats.stale == 1);  // the third let through, to an older picture
     // a transfer into a tiled buffer (bloom's) is part of the picture: it does not decide the next one
     int asked = 0;
     p.skip_picture = [&asked] { return ++asked, false; };

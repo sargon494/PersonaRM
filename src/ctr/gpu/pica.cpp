@@ -932,8 +932,8 @@ bool Pica::TakeSkipped(uint32_t paddr) {
     const auto i = std::find(skipped_.begin(), skipped_.end(), paddr);
     if (i == skipped_.end()) return refused_ = 0, false;
     skipped_.erase(i);
-    if (++refused_ > 2) return refused_ = 0, false;
-    return true;
+    if (++refused_ > 2) return ++stats.stale, refused_ = 0, false;
+    return ++stats.refused, true;
 }
 
 void Pica::TextureCopy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap, uint32_t out_gap) {

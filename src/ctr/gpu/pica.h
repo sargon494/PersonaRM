@@ -145,6 +145,7 @@ using Host = std::function<uint8_t*(uint32_t paddr, uint32_t size)>;
 /// What the draws touched, for --gpu-stats and the tests.
 struct Stats {
     uint64_t lists = 0, draws = 0, triangles = 0, pixels = 0, fills = 0, transfers = 0, copies = 0, skipped = 0;  // skipped: pictures
+    uint64_t refused = 0, stale = 0;  // screen swaps refused (TakeSkipped), and let through to a skipped picture's buffer
     uint32_t texture_formats = 0;  // bit per format sampled
     uint32_t unknown = 0;          // draws skipped for something not implemented (geometry shaders)
     uint32_t missing = 0;          // kMissing... bits: features draws asked for that are not drawn yet

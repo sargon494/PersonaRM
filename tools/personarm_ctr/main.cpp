@@ -427,16 +427,17 @@ static int Run(int argc, char** argv) {
 #endif
     bool quit = false, paused = false, quit_all = false;
 #ifdef PRM_CTR_WINDOW
-    // a window running behind the console's time skips pictures, so the game and its sound keep their speed when
-    // drawing is the slow part; one is drawn at least each 100 ms
-    bool late = false;
-    Uint64 drawn_ns = 0;
-    if (window) rt->Gpu().skip_picture = PerFrame(*rt, [&] {
-        const Uint64 now = SDL_GetTicksNS();
-        if (late && now - drawn_ns < 100000000ull) return true;
-        drawn_ns = now;
-        return false;
+    // the software renderer's window, behind time for 3 frames in a row, skips every other picture so the game and
+    // its sound keep their speed. Never two in a row: the screen would swap to a buffer holding an older picture.
+    // The GPU renderer draws fast enough not to need it: a late frame there only runs late.
+    int late = 0;
+    if (window && !use_gpu) rt->Gpu().skip_picture = PerFrame(*rt, [&, skipped = false]() mutable {
+        return skipped = !skipped && late >= 3;
     });
+    // PRM_CTR_PACING=1: once a second on stderr, where a window's time went
+    const bool pacing = std::getenv("PRM_CTR_PACING");
+    Uint64 t_run = 0, t_draw = 0, t_present = 0, t_delay = 0, t_from = SDL_GetTicksNS(), frames_from = 0, lates = 0;
+    personarm::ctr::gpu::Stats was = rt->Gpu().stats;
 #endif
     if (skip_pictures) rt->Gpu().skip_picture = PerFrame(*rt, [n = 0]() mutable { return ++n % 2 == 0; });
     const auto started = std::chrono::steady_clock::now();
@@ -473,10 +474,12 @@ static int Run(int argc, char** argv) {
 #endif
         if (fast_until) rt->Gpu().skip_draws = long(rt->frames) < fast_until;
         if (fast_until && long(rt->frames) == fast_until) drawn_from = std::chrono::steady_clock::now();
+        const auto ran_from = std::chrono::steady_clock::now();
         if ((frames >= 0 && long(rt->frames) >= frames) || quit || (!paused && !rt->RunFrame())) break;
         sound.Put(rt->audio_out);
+        const auto ran_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - ran_from).count());
         for (auto& d : dumps) {
-            if (long(rt->frames) != d.first) continue;
+            if (long(rt->frames) != d.first || window) continue;  // a window's are what it shows, taken below
             int w = 0, h = 0;
             const std::vector<uint32_t> px = ComposeScreens(screens, rt->Screen(0), rt->Screen(1), &w, &h);
             if (!personarm::PngCodec::EncodeToFile(d.second, w, h, reinterpret_cast<const uint8_t*>(px.data()))) {
@@ -486,6 +489,7 @@ static int Run(int argc, char** argv) {
         }
 #ifdef PRM_CTR_WINDOW
         if (window) {
+            const Uint64 win_from = SDL_GetTicksNS();
             auto relayout = [&] {  // the screens laid out as `layout` says
                 screens = LayoutScreens(layout, settings.top_shape);
                 SDL_SetRenderLogicalPresentation(ren, int(std::ceil(screens.width)), int(screens.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
@@ -525,14 +529,41 @@ static int Run(int argc, char** argv) {
                 case PauseMenu::kQuit: quit = quit_all = true; break;
                 default: break;
             }
+            for (auto& d : dumps) {
+                if (long(rt->frames) != d.first) continue;
+                SDL_Surface* got = SDL_RenderReadPixels(ren, nullptr);
+                SDL_Surface* px = got ? SDL_ConvertSurface(got, SDL_PIXELFORMAT_ABGR8888) : nullptr;
+                if (!px || !personarm::PngCodec::EncodeToFile(d.second, px->w, px->h, static_cast<const uint8_t*>(px->pixels))) {
+                    std::cerr << "cannot write " << d.second << ": " << SDL_GetError() << "\n";
+                    return 1;
+                }
+                SDL_DestroySurface(px);
+                SDL_DestroySurface(got);
+            }
+            const Uint64 drawn_at = SDL_GetTicksNS();
             SDL_RenderPresent(ren);
-            // a frame each 1/59.83 s; behind time, pictures are skipped to catch up (skip_picture), and only after a
-            // stall of a quarter second do the frames go on from now instead
+            // a frame each 1/59.83 s; behind time, the frames run back to back to catch up (the software renderer's
+            // skip pictures too), and only after a stall of a quarter second do they go on from now instead
             const Uint64 frame_ns = kCyclesPerFrame * 1000000000ull / kCpuHz, now = SDL_GetTicksNS();
-            late = due_ns && now > due_ns + frame_ns;  // due_ns: when this frame began; late once the next is due
-            if (!due_ns || now > due_ns + 15 * frame_ns) due_ns = now;
+            // due_ns: when this frame began; late once the next is due
+            late = due_ns && now > due_ns + frame_ns ? late + 1 : 0;
             due_ns += frame_ns;
+            if (due_ns == frame_ns || now > due_ns + 15 * frame_ns) due_ns = now;  // the next frame starts now, without a wait
             if (due_ns > now) SDL_DelayPrecise(due_ns - now);
+            if (pacing) {
+                const Uint64 end = SDL_GetTicksNS();
+                t_run += ran_ns, t_draw += drawn_at - win_from, t_present += now - drawn_at, t_delay += end - now;
+                lates += late > 0;
+                if (end - t_from >= 1000000000ull) {
+                    const auto& s = rt->Gpu().stats;
+                    const double n = std::max(1.0, double(rt->frames - frames_from));  // 0 while paused
+                    std::fprintf(stderr, "pacing: %.0f frames, %llu late, %llu pictures skipped, %llu swaps refused, %llu stale; ms/frame run %.2f draw %.2f present %.2f delay %.2f\n",
+                                 n, static_cast<unsigned long long>(lates), static_cast<unsigned long long>(s.skipped - was.skipped),
+                                 static_cast<unsigned long long>(s.refused - was.refused), static_cast<unsigned long long>(s.stale - was.stale),
+                                 t_run / n / 1e6, t_draw / n / 1e6, t_present / n / 1e6, t_delay / n / 1e6);
+                    t_run = t_draw = t_present = t_delay = lates = 0, t_from = end, frames_from = rt->frames, was = s;
+                }
+            }
         }
 #endif
     }
