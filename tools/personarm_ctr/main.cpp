@@ -533,7 +533,8 @@ static int Run(int argc, char** argv) {
                     static_cast<unsigned long long>(gpu.counters.pipelines), static_cast<unsigned long long>(gpu.counters.draws));
     gpu.Attach(nullptr);
     gpu.Shutdown();  // before the window's renderer, whose device it may use
-    if (window) { SDL_DestroyTexture(tex[0]); SDL_DestroyTexture(tex[1]); SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit(); }
+    // video only: SDL_Quit here would free the sound's stream, which ~AudioOut then frees again (heap corruption)
+    if (window) { SDL_DestroyTexture(tex[0]); SDL_DestroyTexture(tex[1]); SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_QuitSubSystem(SDL_INIT_VIDEO); }
 #endif
     if (t) std::fclose(t);
     std::cout << rt->frames << " frames, " << rt->svcs << " svcs, " << rt->requests << " requests, " << rt->swaps << " pictures, "
