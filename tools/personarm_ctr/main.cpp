@@ -24,6 +24,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -247,6 +248,16 @@ private:
 #endif
 };
 
+// Frame skipping's question, asked once a frame and the answer kept for every picture of that frame (both screens',
+// bloom's copies): asked at each transfer, the one drawn after a skipped run would always be a frame's first, so the
+// same screen would always miss out (the top one, in SMT IV's battles).
+static std::function<bool()> PerFrame(const Runtime& rt, std::function<bool()> ask) {
+    return [&rt, ask = std::move(ask), at = ~uint64_t(0), last = false]() mutable {
+        if (rt.frames != at) at = rt.frames, last = ask();
+        return last;
+    };
+}
+
 static std::string ReadText(const fs::path& p) {
     std::ifstream in(p, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -420,14 +431,14 @@ static int Run(int argc, char** argv) {
     // drawing is the slow part; one is drawn at least each 100 ms
     bool late = false;
     Uint64 drawn_ns = 0;
-    if (window) rt->Gpu().skip_picture = [&] {
+    if (window) rt->Gpu().skip_picture = PerFrame(*rt, [&] {
         const Uint64 now = SDL_GetTicksNS();
         if (late && now - drawn_ns < 100000000ull) return true;
         drawn_ns = now;
         return false;
-    };
+    });
 #endif
-    if (skip_pictures) rt->Gpu().skip_picture = [n = 0]() mutable { return ++n % 2 == 0; };
+    if (skip_pictures) rt->Gpu().skip_picture = PerFrame(*rt, [n = 0]() mutable { return ++n % 2 == 0; });
     const auto started = std::chrono::steady_clock::now();
     auto drawn_from = started;  // --fast-until: when drawing started, for the drawn stretch's time per frame
     for (;;) {

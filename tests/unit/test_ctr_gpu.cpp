@@ -291,6 +291,13 @@ static void TestDraw() {
         refused += p.TakeSkipped(kBase + 0x2000);
     }
     CHECK(refused == 2);
+    // a transfer into a tiled buffer (bloom's) is part of the picture: it does not decide the next one
+    int asked = 0;
+    p.skip_picture = [&asked] { return ++asked, false; };
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // skipped, decides
+    const uint64_t skipped = p.stats.skipped;
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x3000, 8 << 16 | 8, 8 << 16 | 8, 1u << 5);  // tiled out: drawn, asks nothing
+    CHECK(asked == 1 && p.stats.skipped == skipped);
     p.skip_picture = nullptr;
 }
 

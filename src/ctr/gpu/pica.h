@@ -213,7 +213,8 @@ public:
     /// getting to a late scene quickly).
     bool skip_draws = false;
     /// Frame skipping: asked at each picture's transfer to a screen whether the next one is drawn (false) or
-    /// skipped (true): its draws and its transfer, so the screen keeps the last one. A window behind time uses it.
+    /// skipped (true): its draws and its transfers, so the screen keeps the last one. A window behind time uses it.
+    /// Transfers into tiled buffers (bloom's smaller copies) are part of a picture: skipped or not with it.
     std::function<bool()> skip_picture;
     /// True, once, for a screen buffer whose last picture was skipped (it holds an older picture, or none yet): the
     /// screen swapping to it keeps showing the buffer it has. Never more than two swaps in a row: a picture the game
