@@ -634,7 +634,7 @@ Known issues on the way (repro: step or tour command, frame):
   implemented per 20 areas on the software renderer and 1,761-5,310 on the GPU renderer; now 0 on both, in every
   area and in `battle1` / `battle2` (17,672 and 19,578 before on the GPU renderer). The two renderers' frames agree as
   before (largest difference 3.45, `m031_03`); the title and the battle scenes draw the same pictures as before.
-  Mipmaps are still not read (a fifth of the field draws ask for them): distant textures come from their largest level.
+  Mipmaps and the min filter are read since (docs/CTR_GPU.md, "Mipmaps and the min filter").
 
 ## Runtime layout (`src/ctr/`)
 

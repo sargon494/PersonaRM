@@ -45,7 +45,7 @@ window at 60 Hz. The opening and the title menu are much heavier ("Speed" below)
 ## Textures of the opening and the title menu
 
 The opening and the title menu add ETC1 and ETC1A4 textures (up to 512x512, in VRAM and the linear heap), RGB565,
-two texture units, and mipmapped textures sampled at level 0. Their scrambled look (blocky noise, two half-height
+two texture units, and mipmapped textures (read since "Mipmaps and the min filter" below). Their scrambled look (blocky noise, two half-height
 copies side by side) came from one bug: `DecodeTexel` stepped 64 bytes per ETC1 8x8 tile (128 with alpha), twice
 the real size (four 4x4 blocks of 8 bytes, 16 with alpha), so every texture wider than one tile read the wrong
 tiles. Dumping each texture a draw reads as PNG is how it was found (now `--dump-textures`, "Texture packs" below).
@@ -257,8 +257,8 @@ made for the game loads unchanged. `src/ctr/gpu/texture_pack.{h,cpp}`; the only 
   texture, so `Sample` reads the bigger picture with the original's coordinates, wrap modes and filter. Software:
   only level 0. GPU renderer: the replacement is uploaded at full size with every mip level, made on the GPU
   (`SDL_GenerateMipmapsForGPUTexture`, an `Op::kMips` after its upload), and the shader picks the level from the
-  pixel's footprint (`ddx`/`ddy` of the texel coordinates; `GetDimensions` says how many levels a texture has, so the
-  game's own one-level textures sample exactly as before), then filters within it as the software does. `_mip1` and
+  pixel's footprint (`ddx`/`ddy` of the texel coordinates; the state's `texl` marks a replacement, the game's own
+  textures follow its mip registers, "Mipmaps and the min filter" below), then filters within it as the software does. `_mip1` and
   later files are found but not read.
 - **Off the main thread.** The first `Find` of a texture queues its PNG for the pack's worker thread and returns a
   `Pica::Replacement` whose `ready` is false; `Bind` draws the original until the worker has filled `texels`, `w`, `h`
@@ -300,13 +300,47 @@ Texture unit 0's other types (`GPUREG_TEXUNIT0_PARAM` bits 28-30) are drawn by b
 
 Measured on the map tour (159 field areas, the frames drawn): of 357,260 draws, 38,134 sample a shadow texture and
 15,804 are shadow passes; 972 use projected coordinates (drawn before), none a cube map. 72,031 ask for a
-minification filter or mipmaps (below). No draw uses stencil, logic ops, gas, procedural textures or fragment
+minification filter or mipmaps (next section). No draw uses stencil, logic ops, gas, procedural textures or fragment
 lighting's shadow or bump terms.
+
+## Mipmaps and the min filter
+
+Both renderers read a texture's mip levels and its minification filter (3dbrew, `GPUREG_TEXUNITi_PARAM` and
+`GPUREG_TEXUNITi_LOD`; sampled with OpenGL's rules, as Azahar's host renderers set their samplers):
+
+- **Levels.** `GPUREG_TEXUNITi_LOD` (0x84, 0x94, 0x9C): bias in bits 0-12 (signed, 8 fraction bits), max level in
+  16-19, min level in 24-27. The levels follow the first in memory, each half as wide and high, down to 8x8 (the
+  tiles); a cube map's faces each have their own (`TextureLevels`, `TextureLevelOffset`). `Bind` decodes them all,
+  one after the other, the six faces stacked in each, and keeps the level count in the cache key.
+- **Level of detail.** log2 of the pixel's footprint in texels (the longer of how far the coordinates move a pixel
+  right and a pixel up, times the texture's size) plus the bias (`TextureLod`). Above 0 the texture is minified and
+  the min filter (`PARAM` bit 2) applies, else the mag filter (bit 1). The level is that value clamped to the min
+  and max levels (`TextureLevel`); the mip filter (bit 24) takes the nearest level or blends the two around it in
+  1/256ths. The software works the footprint out exactly per pixel (the barycentric weights move by constant steps,
+  the perspective divide by its derivative); the GPU renderer uploads every level and takes `ddx`/`ddy` in its
+  shader, scaled to console pixels (`texl` in the state: log2 of the internal resolution).
+- **HD packs.** A replacement keeps its own levels made on the GPU and its footprint rule (Texture packs above); the
+  software samples a replacement's single level with the mag filter, as before.
+- shortcut: cube maps and projected textures on unit 0 are read at level 0 with the mag filter, shadow textures at
+  level 0 filtered (none of SMT IV's draws uses a cube map; 972 field draws project).
+
+The summary line of `personarm_ctr run` counts the draws that have a texture with mip levels or a min filter of its
+own (`N with mipmaps or a min filter`). Measured (the map tour, both renderers, before → after):
+
+- **Draws.** 43,434 of the field draws in the 159 areas read mip levels or their min filter (0 before: every one
+  sampled its first level with the mag filter). battle1: 18,390. The title menu: 280, drawn at their size, so its
+  frames are pixel-identical to before on both renderers; battle1's battle frames differ in 33 pixels (at most 9).
+- **Renderers agree better.** Software 1x against GPU 3x, mean difference of the top screens at full size: 2.08 →
+  1.93; better in 100 areas, worse in 1 (`m010_05`, flickering particles). The most in the city streets, far
+  away: `m005_06` 5.21 → 4.02, `m006_02` 4.79 → 3.76. (The tour's own measure, on 4x smaller frames, is unchanged:
+  mean 1.29 → 1.30, largest 3.5 both.)
+- **Speed** (GPU 3x, on a busy PC, so noisy): a field area (Load Game, frames 1,500-3,000 drawn) 11.9 →
+  12.4 ms per frame on average over 9 runs each, alternating, the last 7 pairs from -17% to +10%; battle1 90.7 /
+  104.4 → 101.9 / 106.5 fps, median frame 1.10 / 0.77 → 1.09 / 0.74 ms.
 
 ## Not there yet
 
-- Procedural textures, gas, mipmaps, stencil, logic ops other than copy, geometry shaders (a draw that needs one is skipped and counted under "not implemented"), LITP.
-- `Bind` reads the magnification filter for minification too.
+- Procedural textures, gas, stencil, logic ops other than copy, geometry shaders (a draw that needs one is skipped and counted under "not implemented"), LITP.
 - Depth values are not bit exact (24-bit float vertex math is done in host floats), nor are combiner rounding and
   dot3: close enough for the screens, to compare with the console when a scene shows a difference.
 - Vertex arrays and indexed draws are written and unit tested only in the simplest form: the first 3D scene will

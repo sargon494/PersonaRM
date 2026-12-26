@@ -274,8 +274,8 @@ ship or download packs. Written: `personarm_ctr run --textures <dir>` (default `
 `--dump-textures <dir>`, both hashes, docs/CTR_GPU.md "Texture packs".
 
 Shadow passes, shadow textures and cube maps are drawn by both renderers (docs/CTR_GPU.md, "Shadows and cube
-maps"): no command SMT IV sends in the field areas or the first battles is left unimplemented. Left for milestone 3's
-GPU: mipmaps and the minification filter.
+maps"): no command SMT IV sends in the field areas or the first battles is left unimplemented. Mipmaps and the
+minification filter too (docs/CTR_GPU.md, "Mipmaps and the min filter"): distant textures no longer shimmer.
 
 Done when: SMT IV USA plays from the launcher on our runtime, with a first PLAY under a minute and no Rust project in
 the release.

@@ -576,7 +576,7 @@ static int Run(int argc, char** argv) {
         const personarm::ctr::gpu::Stats& g = rt->pica->stats;
         std::cout << "gpu: " << g.lists << " lists, " << g.draws << " array draws, " << g.triangles << " triangles, " << g.pixels << " pixels, "
                   << g.fills << " fills, " << g.transfers << " transfers, " << g.copies << " copies, texture formats 0x" << Hex(g.texture_formats, 0)
-                  << ", " << g.unknown << " not implemented" << (g.skipped ? ", " + std::to_string(g.skipped) + " pictures skipped" : std::string()) << (g.missing ? ", not drawn yet: " + personarm::ctr::gpu::MissingNames(g.missing) : std::string())
+                  << ", " << g.unknown << " not implemented" << (g.mipmapped ? ", " + std::to_string(g.mipmapped) + " with mipmaps or a min filter" : std::string()) << (g.skipped ? ", " + std::to_string(g.skipped) + " pictures skipped" : std::string()) << (g.missing ? ", not drawn yet: " + personarm::ctr::gpu::MissingNames(g.missing) : std::string())
                   << "\n";
     }
     if (pack.loaded || pack.dumped) std::cout << "textures: " << pack.loaded.load() << " replaced, " << pack.dumped << " dumped\n";

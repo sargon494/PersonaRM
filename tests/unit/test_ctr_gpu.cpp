@@ -583,6 +583,93 @@ static void TestTextureTypes() {
     CHECK(out(10, 10) == 0);
 }
 
+// Mipmaps: the levels a texture has, where each one starts, the level of detail and its clamps; then end to end a
+// 32x32 texture of three levels (red, green, blue) drawn smaller and smaller, the mip filter and the min filter.
+static void TestMipmaps() {
+    CHECK(TextureLevels(32, 32, 15u << 16) == 3 && TextureLevels(64, 16, 15u << 16) == 2 && TextureLevels(32, 32, 1u << 16) == 2 &&
+          TextureLevels(32, 32, 0) == 1);
+    CHECK(TextureLevelOffset(32, 32, 0) == 0 && TextureLevelOffset(32, 32, 1) == 1024 && TextureLevelOffset(32, 32, 2) == 1280 &&
+          TextureLevelOffset(64, 16, 1) == 1024);
+    CHECK(TextureLod(2, 0) == 1 && TextureLod(0.25f, 0) == -2 && TextureLod(1, 0x1F00) == -1 && TextureLod(1, 0x080) == 0.5f);
+    CHECK(TextureLevel(5, 15u << 16, 3) == 2 && TextureLevel(-1, 15u << 16, 3) == 0 && TextureLevel(0, 15u << 16 | 1u << 24, 3) == 1 &&
+          TextureLevel(1.5f, 1u << 16, 3) == 1 && TextureLevel(3, 0, 1) == 0);
+
+    std::fill(g_mem.begin(), g_mem.end(), 0);
+    Pica p(HostOf);
+    p.vs.swizzle[0] = kDesc;
+    p.vs.code[0] = Op(0x13, 0x00, 0x00);  // mov o0, v0
+    p.vs.code[1] = Op(0x13, 0x01, 0x01);  // mov o1, v1
+    p.vs.code[2] = Flow(0x22, 0, 0, 0);
+    Write(p, 0x2BB, 0x10);
+    Write(p, 0x242, 1);
+    Write(p, 0x2BD, 3);
+    Write(p, 0x04F, 2);
+    Write(p, 0x050, 0x03020100);          // o0: position
+    Write(p, 0x051, 0x1F1F0D0C);          // o1: texture coordinates 0
+    Write(p, 0x041, ToF24(64));           // viewport 128x64
+    Write(p, 0x043, ToF24(32));
+    Write(p, 0x11E, 128 | 63 << 12 | 1 << 24);
+    Write(p, 0x117, 0);                   // RGBA8, 32 KiB at 0x4000
+    Write(p, 0x11D, (kBase + 0x4000) >> 3);
+    Write(p, 0x113, 0xF);
+    Write(p, 0x107, 0xF00);
+    for (uint32_t st : {0xC0u, 0xC8u, 0xD0u, 0xD8u, 0xF0u, 0xF8u}) Write(p, st, 0x000F000F);
+    Write(p, 0xC0, 0x00030003);           // stage 0: texture 0, replaced
+    Write(p, 0x080, 1);                   // texture unit 0: 32x32 RGBA8 at 0xC000, repeated across
+    Write(p, 0x082, 32 << 16 | 32);
+    Write(p, 0x085, (kBase + 0xC000) >> 3);
+    Write(p, 0x08E, 0);
+    const uint32_t colors[3] = {0xFF0000FF, 0xFF00FF00, 0xFFFF0000};
+    for (int k = 0; k < 3; ++k)
+        for (uint32_t i = 0; i < uint32_t(1024 >> 2 * k); ++i)
+            EncodeColor(Color::RGBA8, colors[k], &g_mem[0xC000 + (TextureLevelOffset(32, 32, k) + i) * 4]);
+    auto quad = [&](float s1) {  // s from 0 to s1 across the 128 pixels: s1 / 4 texels a pixel
+        Write(p, 0x25E, 1 << 8);
+        Write(p, 0x232, 0xF);
+        const float corners[4][3] = {{-1, -1, 0}, {1, -1, s1}, {-1, 1, 0}, {1, 1, s1}};
+        for (const auto& v : corners) {
+            const float pos[4] = {v[0], v[1], 0, 1}, uv[4] = {v[2], 0.5f, 0, 1};
+            for (const float* a : {pos, uv}) {
+                const uint32_t X = ToF24(a[0]), Y = ToF24(a[1]), Z = ToF24(a[2]), W = ToF24(a[3]);
+                Write(p, 0x233, W << 8 | Z >> 16);
+                Write(p, 0x234, (Z & 0xFFFF) << 16 | Y >> 8);
+                Write(p, 0x235, (Y & 0xFF) << 24 | X);
+            }
+        }
+    };
+    auto pixel = [&](uint32_t x, uint32_t y) { return DecodeColor(Color::RGBA8, &g_mem[0x4000 + TiledOffset(x, y, 128, 4)]); };
+    auto draw = [&](uint32_t params, uint32_t lod, float s1) {
+        Write(p, 0x083, params | 2 << 12);
+        Write(p, 0x084, lod);
+        quad(s1);
+        return pixel(40, 20);
+    };
+    const uint32_t all = 15u << 16;
+    CHECK(draw(0, all, 1) == colors[0]);    // magnified: the first level
+    CHECK(draw(0, all, 8) == colors[1]);    // 2 texels a pixel: level 1
+    CHECK(draw(0, all, 16) == colors[2]);   // 4: level 2
+    CHECK(draw(0, all, 64) == colors[2]);   // 16: the last level there is
+    CHECK(draw(0, all | 0x1F00, 8) == colors[0]);  // bias -1
+    CHECK(draw(0, 0, 8) == colors[0]);      // max level 0: no mipmaps
+    CHECK(draw(0, 1u << 16, 16) == colors[1]);     // max level 1
+    CHECK(draw(0, all | 1u << 24, 1) == colors[1]);  // min level 1
+    CHECK(draw(0, all, 8 * 1.32f) == colors[1] && draw(0, all, 8 * 1.52f) == colors[2]);  // nearest level: rounded
+    const uint32_t mid = draw(1u << 24, all, 8 * std::sqrt(2.0f));  // linear between levels 1 and 2, halfway
+    CHECK((mid & 0xFF) == 0 && (mid >> 8 & 0xFF) >= 126 && (mid >> 8 & 0xFF) <= 129 && (mid >> 16 & 0xFF) >= 126 &&
+          (mid >> 16 & 0xFF) <= 129 && mid >> 24 == 0xFF);
+
+    // the min filter: an 8x8 texture of black and white columns, one level, nearest when magnified
+    Write(p, 0x082, 8 << 16 | 8);
+    for (uint32_t y = 0; y < 8; ++y)
+        for (uint32_t x = 0; x < 8; ++x) EncodeColor(Color::RGBA8, x & 1 ? 0xFFFFFFFF : 0xFF000000, &g_mem[0xC000 + TiledOffset(x, y, 8, 4)]);
+    const uint32_t minified = draw(1u << 2, 0, 32);  // 2 texels a pixel, linear: between a black and a white column
+    CHECK((minified & 0xFF) >= 126 && (minified & 0xFF) <= 129);
+    const uint32_t nearest = draw(0, 0, 32);
+    CHECK(nearest == 0xFF000000 || nearest == 0xFFFFFFFF);
+    const uint32_t magnified = draw(1u << 2, 0, 8);  // 0.5 texels a pixel: the mag filter, nearest
+    CHECK(magnified == 0xFF000000 || magnified == 0xFFFFFFFF);
+}
+
 int main() {
     TestFormats();
     TestEtc1();
@@ -591,6 +678,7 @@ int main() {
     TestDraw();
     TestTexturedDraw();
     TestTextureTypes();
+    TestMipmaps();
     TestLighting();
     TestFog();
     TestTextureCacheFull();

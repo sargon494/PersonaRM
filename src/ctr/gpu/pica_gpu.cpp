@@ -46,7 +46,7 @@ struct VOut { float4 pos : SV_Position; float4 col : TEXCOORD0; float4 uv01 : TE
               float3 view : TEXCOORD4; noperspective float2 zi : TEXCOORD5; };
 struct POut { float4 color : SV_Target; float depth : SV_Depth; };
 cbuffer State : register(b0, space3) {
-    uint4 tev[6]; uint4 konst[2]; uint4 misc; uint4 texp[3]; float4 depth; uint4 extra;
+    uint4 tev[6]; uint4 konst[2]; uint4 misc; uint4 texp[3]; uint4 texl[3]; float4 depth; uint4 extra;
     float4 fog[64]; uint4 lcfg; uint4 lookup[8]; float4 lscale[2]; float4 ambient; float4 light[64];
 };
 Texture2D<float4> tex0 : register(t0, space2);
@@ -82,37 +82,14 @@ int ShadowTexel(Texture2D<float4> t, int x, int y, int z) {
     int4 c = int4(t.Load(int3(x, y, 0)) * 255.0 + 0.5);
     return (c.a << 16 | c.b << 8 | c.g) >= z ? c.r : 0;
 }
-// face >= 0: of that cube face (six stacked from +x down); z >= 0: a shadow texture's texels tested against z
-int4 Sample(Texture2D<float4> t, uint4 p, float2 st, int face, int z) {
-    int w = int(p.z), h = int(p.w);
-    if (w == 0) return int4(0, 0, 0, 0);
+// one mip level m, nearest or bilinear (level 0 the w x h texture; face >= 0 that face of the six stacked from +x down)
+int4 SampleLevel(Texture2D<float4> t, uint4 p, float2 st, int face, int m, bool filtered) {
+    int w = max(int(p.z) >> m, 1), h = max(int(p.w) >> m, 1);
     if (face >= 0) h /= 6;
     int row = face >= 0 ? face * h : 0;
-    if (z >= 0) {  // shadow textures: always filtered, as the software
-        uint zs = (p.x >> 12) & 7u, zt = (p.x >> 8) & 7u;
-        float zu = st.x * w - 0.5, zv = st.y * h - 0.5;
-        int zx = int(floor(zu)), zy = int(floor(zv));
-        int zax = int((zu - zx) * 256), zay = int((zv - zy) * 256);
-        int xa = Wrap(zx, w, zs), xb = Wrap(zx + 1, w, zs), ya = Wrap(zy, h, zt), yb = Wrap(zy + 1, h, zt);
-        int sa = ya < 0 ? -1 : ya + row, sb = yb < 0 ? -1 : yb + row;
-        int top = ShadowTexel(t, xa, sa, z) * (256 - zax) + ShadowTexel(t, xb, sa, z) * zax;
-        int bottom = ShadowTexel(t, xa, sb, z) * (256 - zax) + ShadowTexel(t, xb, sb, z) * zax;
-        return int4(1, 1, 1, 1) * ((top * (256 - zay) + bottom * zay + 32768) >> 16);
-    }
-    // an HD pack's replacement has mipmaps (made on the GPU): the level the pixel's footprint asks for, so a big
-    // picture drawn small does not shimmer. The game's own textures have one level and keep the software's sampling.
-    uint tw, th, levels;
-    t.GetDimensions(0, tw, th, levels);
-    int m = 0;
-    if (levels > 1u) {
-        float2 dx = ddx(st * float2(w, h)), dy = ddy(st * float2(w, h));
-        m = int(clamp(floor(0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1.0))), 0.0, float(levels - 1u)));
-        w = max(w >> m, 1);
-        h = max(h >> m, 1);
-    }
     uint ws = (p.x >> 12) & 7u, wt = (p.x >> 8) & 7u;
     float u = st.x * w, v = st.y * h;
-    if (((p.x >> 1) & 1u) == 0u) {
+    if (!filtered) {
         int ny = Wrap(int(floor(v)), h, wt);
         return Texel(t, Wrap(int(floor(u)), w, ws), ny < 0 ? -1 : ny + row, p.y, m);
     }
@@ -125,6 +102,48 @@ int4 Sample(Texture2D<float4> t, uint4 p, float2 st, int face, int z) {
     int4 top = Texel(t, xa, ya, p.y, m) * (256 - ax) + Texel(t, xb, ya, p.y, m) * ax;
     int4 bottom = Texel(t, xa, yb, p.y, m) * (256 - ax) + Texel(t, xb, yb, p.y, m) * ax;
     return (top * (256 - ay) + bottom * ay + 32768) >> 16;
+}
+// face >= 0: of that cube face (six stacked from +x down); z >= 0: a shadow texture's texels tested against z.
+// l: texl (LOD register, levels, log2 of console pixels to ours, an HD pack's own mips); lod_on: 2D, as the software
+int4 Sample(Texture2D<float4> t, uint4 p, uint4 l, float2 st, int face, int z, bool lod_on) {
+    int w = int(p.z), h = int(p.w);
+    if (w == 0) return int4(0, 0, 0, 0);
+    // the footprint, before any branch on the pixel (derivatives)
+    float2 dx = ddx(st * float2(w, h)), dy = ddy(st * float2(w, h));
+    float rho2 = max(dot(dx, dx), dot(dy, dy));
+    if (z >= 0) {  // shadow textures: always filtered, as the software
+        if (face >= 0) h /= 6;
+        int row = face >= 0 ? face * h : 0;
+        uint zs = (p.x >> 12) & 7u, zt = (p.x >> 8) & 7u;
+        float zu = st.x * w - 0.5, zv = st.y * h - 0.5;
+        int zx = int(floor(zu)), zy = int(floor(zv));
+        int zax = int((zu - zx) * 256), zay = int((zv - zy) * 256);
+        int xa = Wrap(zx, w, zs), xb = Wrap(zx + 1, w, zs), ya = Wrap(zy, h, zt), yb = Wrap(zy + 1, h, zt);
+        int sa = ya < 0 ? -1 : ya + row, sb = yb < 0 ? -1 : yb + row;
+        int top = ShadowTexel(t, xa, sa, z) * (256 - zax) + ShadowTexel(t, xb, sa, z) * zax;
+        int bottom = ShadowTexel(t, xa, sb, z) * (256 - zax) + ShadowTexel(t, xb, sb, z) * zax;
+        return int4(1, 1, 1, 1) * ((top * (256 - zay) + bottom * zay + 32768) >> 16);
+    }
+    bool mag = ((p.x >> 1) & 1u) != 0u;
+    if (l.w != 0u) {
+        // an HD pack's replacement has mipmaps (made on the GPU): the level the pixel's footprint asks for, so a big
+        // picture drawn small does not shimmer, with the game's mag filter
+        uint tw, th, levels;
+        t.GetDimensions(0, tw, th, levels);
+        int m = int(clamp(floor(0.5 * log2(max(rho2, 1.0))), 0.0, float(levels - 1u)));
+        return SampleLevel(t, p, st, face, m, mag);
+    }
+    // the game's own levels (Pica::Sample): log2 of the footprint in console pixels plus the bias; above 0 minified
+    uint levels = l.y, r = l.x;
+    if (!lod_on || (levels < 2u && mag == (((p.x >> 2) & 1u) != 0u))) return SampleLevel(t, p, st, face, 0, mag);
+    float lod = 0.5 * log2(max(rho2, 1e-12)) + asfloat(l.z) + float(int(r << 19) >> 19) / 256.0;
+    bool filtered = lod > 0 ? ((p.x >> 2) & 1u) != 0u : mag;
+    float hi = min(float((r >> 16) & 15u), float(levels) - 1), lv = clamp(lod, min(float((r >> 24) & 15u), hi), hi);
+    if (((p.x >> 24) & 1u) == 0u) return SampleLevel(t, p, st, face, int(lv + 0.5), filtered);
+    int k = int(lv), a = int((lv - k) * 256);
+    int4 c0 = SampleLevel(t, p, st, face, k, filtered);
+    if (a == 0) return c0;
+    return (c0 * (256 - a) + SampleLevel(t, p, st, face, k + 1, filtered) * a + 128) >> 8;
 }
 
 float3 Rotate(float4 q, float3 v) { float3 inner = cross(q.xyz, v); return v + 2 * cross(q.xyz, inner + v * q.w); }
@@ -259,10 +278,10 @@ POut main(VOut i) {
             st = uv / zref * 0.5 + 0.5;
         }
         if (type == 2u || type == 4u) z = max(0, int(min(zref, 1.0) * 16777215.0) - int((extra.y >> 1) & 0x7FFFFFu) * 2);
-        if (type != 5u) t0 = Sample(tex0, texp[0], st, face, z);
+        if (type != 5u) t0 = Sample(tex0, texp[0], texl[0], st, face, z, type == 0u);
     }
-    if (cfg & 2u) t1 = Sample(tex1, texp[1], i.uv01.zw, -1, -1);
-    if (cfg & 4u) t2 = Sample(tex2, texp[2], (cfg >> 13) & 1u ? i.uv01.zw : i.uv2.xy, -1, -1);
+    if (cfg & 2u) t1 = Sample(tex1, texp[1], texl[1], i.uv01.zw, -1, -1, true);
+    if (cfg & 4u) t2 = Sample(tex2, texp[2], texl[2], (cfg >> 13) & 1u ? i.uv01.zw : i.uv2.xy, -1, -1, true);
 
     int4 frag0 = primary, frag1 = int4(0, 0, 0, 255);
     if (extra.z != 0u) {
@@ -436,7 +455,7 @@ bool CombinersReadLighting(const uint32_t* regs) {
     return false;
 }
 
-void ReadFragState(const uint32_t* regs, const float fog[128][2], const BoundTexture tex[3], const Lighting* lit, FragState* s) {
+void ReadFragState(const uint32_t* regs, const float fog[128][2], const BoundTexture tex[3], const Lighting* lit, FragState* s, uint32_t scale) {
     *s = FragState();
     for (int i = 0; i < 6; ++i) {
         const uint32_t* r = regs + kTevStage[i];
@@ -447,6 +466,10 @@ void ReadFragState(const uint32_t* regs, const float fog[128][2], const BoundTex
     for (int u = 0; u < 3; ++u) {
         if (!(regs[kTexConfig] >> u & 1) || (!tex[u].texels && !tex[u].gpu)) continue;
         s->tex[u][0] = tex[u].params, s->tex[u][1] = tex[u].border, s->tex[u][2] = uint32_t(tex[u].w), s->tex[u][3] = uint32_t(tex[u].h);
+        // a texture the GPU drew is sized at the internal resolution already, the game's at the console's
+        const float lod_offset = tex[u].gpu ? 0.0f : std::log2(float(scale));
+        s->texl[u][0] = tex[u].lod, s->texl[u][1] = uint32_t(tex[u].levels), s->texl[u][3] = (tex[u].id & BoundTexture::kReplaced) ? 1 : 0;
+        std::memcpy(&s->texl[u][2], &lod_offset, 4);
     }
     const uint32_t dcm = regs[kDepthColorMask];
     const bool depth = (dcm & 1) || ((dcm >> 12 & 1) && (regs[kDepthWrite] & 3));
@@ -847,29 +870,33 @@ SDL_GPUTexture* PicaGpu::Texture(const BoundTexture& t) {
     Cached& c = textures_[t.id];
     c.used = flush_id_;
     if (c.tex) return c.tex;
-    // an HD replacement (Pica::Bind) gets every mip level, made on the GPU after the upload
+    // the game's own mip levels are uploaded as they are; an HD replacement (Pica::Bind) gets every mip level, made on
+    // the GPU after the upload
     const bool hd = t.id & BoundTexture::kReplaced;
-    uint32_t levels = 1;
+    uint32_t levels = uint32_t(t.levels);
     while (hd && (uint32_t(std::max(t.w, t.h)) >> levels)) ++levels;
     SDL_GPUTextureCreateInfo ti{};
     ti.type = SDL_GPU_TEXTURETYPE_2D;
     ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (levels > 1 ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0);
+    ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (hd ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0);
     ti.width = uint32_t(t.w), ti.height = uint32_t(t.h), ti.layer_count_or_depth = 1, ti.num_levels = levels;
     c.tex = SDL_CreateGPUTexture(dev_, &ti);
     if (!c.tex) return dummy_;
     c.bytes = uint64_t(t.w) * uint64_t(t.h) * (levels > 1 ? 16 : 12) / 3;  // the mips add a third
     texture_bytes_ += c.bytes;
     ++counters.textures;
-    const uint32_t pitch = Align(uint32_t(t.w), 64);
-    Op up;
-    up.kind = Op::kUpload;
-    up.dst = c.tex;
-    up.first = Stage(t.texels, uint32_t(t.w) * 4, uint32_t(t.h), pitch * 4);
-    up.count = pitch;
-    up.w = uint32_t(t.w), up.h = uint32_t(t.h);
-    ops_.push_back(up);
-    if (levels > 1) {
+    for (int k = 0; k < t.levels; ++k) {
+        const uint32_t w = uint32_t(t.w) >> k, h = uint32_t(t.h) >> k, pitch = Align(w, 64);
+        Op up;
+        up.kind = Op::kUpload;
+        up.dst = c.tex;
+        up.state = uint32_t(k);
+        up.first = Stage(t.texels + TextureLevelOffset(t.w, t.h, k), w * 4, h, pitch * 4);
+        up.count = pitch;
+        up.w = w, up.h = h;
+        ops_.push_back(up);
+    }
+    if (hd) {
         Op mips;
         mips.kind = Op::kMips;
         mips.dst = c.tex;
@@ -922,7 +949,7 @@ void PicaGpu::NewState(Pica& p) {
     Lighting lighting;
     const bool lit = CombinersReadLighting(regs) && lighting.Read(regs);
     FragState st;
-    ReadFragState(regs, p.fog_table(), tex, lit ? &lighting : nullptr, &st);
+    ReadFragState(regs, p.fog_table(), tex, lit ? &lighting : nullptr, &st, scale_);
 
     const Color format = BufferFormat(regs[kColorFormat] >> 16);
     const uint32_t color_addr = (regs[kColorAddr] & 0x0FFFFFFF) << 3, depth_addr = (regs[kDepthAddr] & 0x0FFFFFFF) << 3;
@@ -1260,7 +1287,7 @@ void PicaGpu::Flush(bool wait) {
             case Op::kUpload: {
                 copy();
                 const SDL_GPUTextureTransferInfo src{up_, soff + op.first, op.count, op.h};
-                const SDL_GPUTextureRegion dst{op.dst, 0, 0, 0, 0, 0, op.w, op.h, 1};
+                const SDL_GPUTextureRegion dst{op.dst, op.state, 0, 0, 0, 0, op.w, op.h, 1};
                 SDL_UploadToGPUTexture(cp, &src, &dst, false);
                 break;
             }
