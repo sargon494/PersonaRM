@@ -5,10 +5,15 @@
 //   personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]   (the game's code as a library, src/ctr/prepare.h)
 //   personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]
 //                     [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]
-//                     [--textures <dir>] [--mute] [--dump-audio <wav>] [--fixed-clock]   (src/ctr/runtime; the window and sound need PRM_WITH_SDL3)
+//                     [--textures <dir>] [--mute] [--dump-audio <wav>] [--fixed-clock] [--renderer gpu|software] [--resolution N]
+//                     (src/ctr/runtime; the window, sound and GPU renderer need PRM_WITH_SDL3)
+//   --renderer: draw on the host GPU (default, settings.toml's native_renderer; software when no GPU device can be
+//   made) or in software; --resolution: the GPU's internal resolution, 1-8 times the console's (settings.toml's
+//   resolution, else 3). Frame dumps are at the console's resolution either way.
 //   --textures: HD texture packs, <dir>/<TITLEID>/ (default <data>/load/textures); --dump-textures writes each texture
 //   the game draws there in the same form (docs/CTR_GPU.md, "Texture packs").
 //   --fixed-clock: the console's clock starts at 2026-01-01 instead of now, so two runs draw the same frames.
+//   --skip-pictures: every other picture is skipped, as a window behind time does (testing frame skipping headless).
 //   The summary's "time:" line gives frames per second and the host time in the game's code and in the GPU.
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
@@ -29,6 +34,7 @@
 #include <SDL3/SDL.h>
 
 #include "pause_menu.h"
+#include "ctr/gpu/pica_gpu.h"
 #endif
 
 #include "ctr/cartridge.h"
@@ -252,11 +258,12 @@ static std::string ReadText(const fs::path& p) {
 // cheats (the enhancements among them) from <data>/cheats/<TITLEID>.txt, the files the launcher writes for Classic
 // too (src/ctr/settings.h). Frame dumps are the window's picture at the console's resolution.
 static int Run(int argc, char** argv) {
-    std::string native, trace, script_path, save_dir, data, wav, texture_dir, pack_dir;
+    std::string native, trace, script_path, save_dir, data, wav, texture_dir, pack_dir, renderer;
+    int resolution = 0;  // the GPU's internal resolution, 0: settings.toml's
     long frames = -1;  // headless 600, a window until it is closed
     int scale = 0;     // window size, times the screens' layout (settings.toml's, else 2)
     long fast_until = 0;  // draws skipped before this frame
-    bool window = false, mute = false, fixed_clock = false;
+    bool window = false, hidden = false, mute = false, fixed_clock = false, skip_pictures = false;
     std::vector<std::pair<long, std::string>> dumps;  // (frame, png)
     std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
     static const char* const kButtons[12] = {"A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L", "X", "Y"};
@@ -269,6 +276,7 @@ static int Run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
         else if (!std::strcmp(argv[i], "--mute")) mute = true;
         else if (!std::strcmp(argv[i], "--fixed-clock")) fixed_clock = true;
+        else if (!std::strcmp(argv[i], "--skip-pictures")) skip_pictures = true;
         else if (!std::strcmp(argv[i], "--dump-audio") && i + 1 < argc) wav = argv[++i];
         else if (!std::strcmp(argv[i], "--dump-frame") && i + 2 < argc) { dumps.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
         else if (!std::strcmp(argv[i], "--press") && i + 2 < argc) {
@@ -278,10 +286,13 @@ static int Run(int argc, char** argv) {
             i += 2;
         }
         else if (!std::strcmp(argv[i], "--window")) window = true;
+        else if (!std::strcmp(argv[i], "--hidden")) window = hidden = true;  // a window never shown: tests and measurements
         else if (!std::strcmp(argv[i], "--scale") && i + 1 < argc) scale = std::clamp(std::atoi(argv[++i]), 1, 8);
         else if (!std::strcmp(argv[i], "--fast-until") && i + 1 < argc) fast_until = std::atol(argv[++i]);
         else if (!std::strcmp(argv[i], "--dump-textures") && i + 1 < argc) texture_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--textures") && i + 1 < argc) pack_dir = argv[++i];
+        else if (!std::strcmp(argv[i], "--renderer") && i + 1 < argc && (!std::strcmp(argv[i + 1], "gpu") || !std::strcmp(argv[i + 1], "software"))) renderer = argv[++i];
+        else if (!std::strcmp(argv[i], "--resolution") && i + 1 < argc) resolution = std::clamp(std::atoi(argv[++i]), 1, 8);
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
     if (native.empty()) { std::cerr << "run needs --native <library>, which prepare makes\n"; return 2; }
@@ -300,12 +311,15 @@ static int Run(int argc, char** argv) {
     // the player's settings, from the file the launcher writes for both engines
     const CtrSettings settings = data.empty() ? CtrSettings() : ParseSettings(ReadText(fs::u8path(data) / ".." / "zakuro" / "settings.toml"));
     if (!scale) scale = settings.scale ? settings.scale : 2;
+    if (renderer.empty()) renderer = settings.renderer;
+    if (!resolution) resolution = settings.resolution;
     mute = mute || settings.mute;
     std::string layout = settings.layout;
     ScreenLayout screens = LayoutScreens(layout, settings.top_shape);
     std::printf("screens: %s, top %s (%.0fx%.0f)\n", layout.c_str(), settings.top_shape.c_str(), std::ceil(screens.width), screens.height);
 #ifndef PRM_CTR_WINDOW
     (void)scale;
+    (void)hidden;
     if (window) { std::cerr << "--window needs a build with PRM_WITH_SDL3=ON\n"; return 2; }
 #else
     SDL_Window* win = nullptr;
@@ -313,8 +327,15 @@ static int Run(int argc, char** argv) {
     SDL_Texture* tex[2] = {};  // the top screen, the bottom one, each drawn into its place of the layout
     Uint64 due_ns = 0;  // when the next frame is shown
     if (window) {
-        if (!SDL_Init(SDL_INIT_VIDEO) ||
-            !SDL_CreateWindowAndRenderer("PersonaRM", int(std::ceil(screens.width)) * scale, int(screens.height) * scale, SDL_WINDOW_RESIZABLE, &win, &ren)) {
+        const int ww = int(std::ceil(screens.width)) * scale, wh = int(screens.height) * scale;
+        // the GPU renderer draws on the window renderer's device, so its pictures are shown without a copy back
+        const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : 0);
+        if (SDL_Init(SDL_INIT_VIDEO) && renderer == "gpu" && (win = SDL_CreateWindow("PersonaRM", ww, wh, flags)) &&
+            !(ren = SDL_CreateGPURenderer(nullptr, win)))
+            ren = SDL_CreateRenderer(win, nullptr);
+        if (win && !ren) SDL_DestroyWindow(win), win = nullptr;
+        if (ren) SDL_SetRenderVSync(ren, 0);  // the GPU renderer's swapchain waits for vsync by default; the loop paces itself
+        if (!win && !SDL_CreateWindowAndRenderer("PersonaRM", ww, wh, flags, &win, &ren)) {
             std::cerr << "cannot open a window: " << SDL_GetError() << "\n";
             return 1;
         }
@@ -366,6 +387,21 @@ static int Run(int argc, char** argv) {
         }
         if (!cheats.empty()) std::printf("cheats: %zu, %d of them on\n", cheats.size(), on);
     }
+#ifdef PRM_CTR_WINDOW
+    personarm::ctr::gpu::PicaGpu gpu;  // --renderer gpu
+    bool use_gpu = renderer == "gpu";
+    if (use_gpu) {
+        std::string why;
+        if (!window && !SDL_InitSubSystem(SDL_INIT_VIDEO)) why = SDL_GetError();
+        else if (gpu.Init(uint32_t(resolution), &why, ren ? SDL_GetGPURendererDevice(ren) : nullptr)) gpu.Attach(&rt->Gpu());
+        else use_gpu = false;
+        if (use_gpu) std::printf("renderer: gpu (%s), %ux\n", gpu.Driver(), gpu.Scale());
+        else std::fprintf(stderr, "renderer: software (no GPU renderer: %s)\n", why.c_str());
+    }
+#else
+    if (renderer == "gpu") std::fprintf(stderr, "renderer: software (a build without SDL3)\n");
+    (void)resolution;
+#endif
     AudioOut sound;
     if (!sound.Open(wav, mute, settings.volume)) { std::cerr << "cannot write " << wav << "\n"; return 1; }
 #ifdef PRM_CTR_SDL
@@ -379,7 +415,21 @@ static int Run(int argc, char** argv) {
                    data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id == kSmt4TitleId, &cheats, &rt->mem);
 #endif
     bool quit = false, paused = false, quit_all = false;
+#ifdef PRM_CTR_WINDOW
+    // a window running behind the console's time skips pictures, so the game and its sound keep their speed when
+    // drawing is the slow part; one is drawn at least each 100 ms
+    bool late = false;
+    Uint64 drawn_ns = 0;
+    if (window) rt->Gpu().skip_picture = [&] {
+        const Uint64 now = SDL_GetTicksNS();
+        if (late && now - drawn_ns < 100000000ull) return true;
+        drawn_ns = now;
+        return false;
+    };
+#endif
+    if (skip_pictures) rt->Gpu().skip_picture = [n = 0]() mutable { return ++n % 2 == 0; };
     const auto started = std::chrono::steady_clock::now();
+    auto drawn_from = started;  // --fast-until: when drawing started, for the drawn stretch's time per frame
     for (;;) {
         rt->hid_input = ScriptedAt(script, rt->frames);
         for (auto& p : presses)
@@ -411,6 +461,7 @@ static int Run(int argc, char** argv) {
         }
 #endif
         if (fast_until) rt->Gpu().skip_draws = long(rt->frames) < fast_until;
+        if (fast_until && long(rt->frames) == fast_until) drawn_from = std::chrono::steady_clock::now();
         if ((frames >= 0 && long(rt->frames) >= frames) || quit || (!paused && !rt->RunFrame())) break;
         sound.Put(rt->audio_out);
         for (auto& d : dumps) {
@@ -443,10 +494,19 @@ static int Run(int argc, char** argv) {
             const Rect* place[2] = {&screens.top, &screens.bottom};
             for (int i = 0; i < 2; ++i) {
                 if (place[i]->w <= 0) continue;
-                const std::vector<uint32_t> px = rt->Screen(i);
-                SDL_UpdateTexture(tex[i], nullptr, px.data(), (i ? 320 : 400) * 4);
+                SDL_Texture* shown = nullptr;
+                uint32_t address = 0, stride = 0;
+                personarm::ctr::gpu::Color format{};
+                if (use_gpu && rt->ScreenBuffer(i, &address, &format, &stride) &&
+                    (shown = gpu.ScreenTexture(i, address, format, stride, i ? 320 : 400, ren)))
+                    SDL_SetTextureScaleMode(shown, SDL_SCALEMODE_LINEAR);  // at the internal resolution, smoothed to the window
+                if (!shown) {  // in memory: the software renderer's, or a picture the CPU made
+                    const std::vector<uint32_t> px = rt->Screen(i);
+                    SDL_UpdateTexture(tex[i], nullptr, px.data(), (i ? 320 : 400) * 4);
+                    shown = tex[i];
+                }
                 const SDL_FRect r{place[i]->x, place[i]->y, place[i]->w, place[i]->h};
-                SDL_RenderTexture(ren, tex[i], nullptr, &r);
+                SDL_RenderTexture(ren, shown, nullptr, &r);
             }
             switch (menu.Draw(layout, scale)) {
                 case PauseMenu::kLayout: relayout(); break;
@@ -455,15 +515,24 @@ static int Run(int argc, char** argv) {
                 default: break;
             }
             SDL_RenderPresent(ren);
-            // a frame each 1/59.83 s; after a stall the frames go on from now rather than hurry to catch up
+            // a frame each 1/59.83 s; behind time, pictures are skipped to catch up (skip_picture), and only after a
+            // stall of a quarter second do the frames go on from now instead
             const Uint64 frame_ns = kCyclesPerFrame * 1000000000ull / kCpuHz, now = SDL_GetTicksNS();
-            if (!due_ns || now > due_ns + 4 * frame_ns) due_ns = now;
+            late = due_ns && now > due_ns + frame_ns;  // due_ns: when this frame began; late once the next is due
+            if (!due_ns || now > due_ns + 15 * frame_ns) due_ns = now;
             due_ns += frame_ns;
             if (due_ns > now) SDL_DelayPrecise(due_ns - now);
         }
 #endif
     }
 #ifdef PRM_CTR_WINDOW
+    if (use_gpu)
+        std::printf("gpu renderer: %llu submissions, %llu readbacks, %llu uploads, %llu textures, %llu pipelines, %llu draw calls\n",
+                    static_cast<unsigned long long>(gpu.counters.flushes), static_cast<unsigned long long>(gpu.counters.readbacks),
+                    static_cast<unsigned long long>(gpu.counters.uploads), static_cast<unsigned long long>(gpu.counters.textures),
+                    static_cast<unsigned long long>(gpu.counters.pipelines), static_cast<unsigned long long>(gpu.counters.draws));
+    gpu.Attach(nullptr);
+    gpu.Shutdown();  // before the window's renderer, whose device it may use
     if (window) { SDL_DestroyTexture(tex[0]); SDL_DestroyTexture(tex[1]); SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit(); }
 #endif
     if (t) std::fclose(t);
@@ -477,12 +546,15 @@ static int Run(int argc, char** argv) {
         const double cpu = double(rt->cpu_ns) / 1e9, gpu = double(rt->gpu_ns) / 1e9;
         std::printf("time: %.1f s, %.1f frames per second; game code %.1f s, gpu %.1f s, other %.1f s\n", s, double(rt->frames) / s, cpu, gpu,
                     s - cpu - gpu);
+        if (fast_until && long(rt->frames) > fast_until)
+            std::printf("drawn: frames %ld-%llu, %.2f ms per frame\n", fast_until, static_cast<unsigned long long>(rt->frames),
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - drawn_from).count() / double(long(rt->frames) - fast_until));
     }
     if (rt->pica) {
         const personarm::ctr::gpu::Stats& g = rt->pica->stats;
         std::cout << "gpu: " << g.lists << " lists, " << g.draws << " array draws, " << g.triangles << " triangles, " << g.pixels << " pixels, "
                   << g.fills << " fills, " << g.transfers << " transfers, " << g.copies << " copies, texture formats 0x" << Hex(g.texture_formats, 0)
-                  << ", " << g.unknown << " not implemented" << (g.missing ? ", not drawn yet: " + personarm::ctr::gpu::MissingNames(g.missing) : std::string())
+                  << ", " << g.unknown << " not implemented" << (g.skipped ? ", " + std::to_string(g.skipped) + " pictures skipped" : std::string()) << (g.missing ? ", not drawn yet: " + personarm::ctr::gpu::MissingNames(g.missing) : std::string())
                   << "\n";
     }
     if (pack.loaded || pack.dumped) std::cout << "textures: " << pack.loaded << " replaced, " << pack.dumped << " dumped\n";
@@ -503,7 +575,8 @@ int main(int argc, char** argv) {
                      "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
                      "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]\n"
                      "                         [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]\n"
-                     "                         [--textures <dir>] [--fast-until N] [--mute] [--dump-audio <wav>] [--fixed-clock]\n";
+                     "                         [--textures <dir>] [--fast-until N] [--mute] [--dump-audio <wav>] [--fixed-clock] [--skip-pictures]\n"
+                     "                         [--renderer gpu|software] [--resolution N]\n";
         return 2;
     }
     const std::string cmd = argv[1];

@@ -423,8 +423,9 @@ options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr
   `scale` (when `--scale` is not given), `volume` (0-1, the speakers' gain) and `mute`. The window and `--dump-frame`
   use the layout (a dump is the window's picture at the console's size, 427x240 for top only at 16:9). In the window,
   F11 or Alt+Enter toggles fullscreen, F9 moves to the next layout and F10 swaps top only / bottom only, until the run
-  ends. `resolution` is read and not used: the rasterizer draws at the console's resolution (internal resolution
-  needs changes in its core, docs/CTR_GPU.md).
+  ends. `resolution` (1-8, default 3) is the internal resolution the GPU renderer draws at (`--resolution`), and
+  `native_renderer` (`gpu`, the default, or `software`) picks the renderer (`--renderer`; Classic's own `renderer`
+  key is left to it), docs/CTR_GPU.md.
 - **`<data>/cheats/<TITLEID>.txt`** (Citra's format): the cheats that are on run once a frame before the frame, as
   Classic runs them. The launcher's enhancements are such cheats: each writes its control byte (`0x004EFF00`-`05`),
   which the overrides prepare compiled in (`games/smt4/overrides`) read, so Widescreen 16:9 / 21:9, Hero and Demon
@@ -467,9 +468,16 @@ What stopped it on the way, and the fix:
   end event signalled (`runtime/y2r.cpp`, adapted from Zakuro). Rotation is not done.
 - **Lighting, fog and projected textures** in burning Tokyo (docs/CTR_GPU.md).
 
-Speed: the walkable 3D scenes draw at about 15-25 frames a second headless on the owner's PC (a busy one), the
-movie decoder runs in the interpreter (129 million instructions by frame 13,000; the hints file of the section above
-recompiles it at the next PLAY). `run --fast-until N` skips drawing until frame N, so a late scene is reached in a few minutes.
+Speed: the walkable 3D scenes draw at about 15-25 frames a second headless on the owner's PC (docs/CTR_GPU.md, "Where
+it stands"); a window skips pictures to keep the game's speed. The movie decoder (frames 7,000-9,800) ran 126 million
+instructions in the interpreter, not for missing entries but because its blocks are hundreds of instructions long:
+generated code stopped short of one for the budget, and the interpreter ran up to the next entry. Now a budget stop
+goes on in its own function (generated functions take any of their blocks as r15 through their dispatch,
+`Library::Containing`), and a block longer than the budget left ends the slice a little early instead of being
+interpreted: 5.9 million instructions interpreted to frame 9,800. Its ARMv6 byte instructions (uqsub8, uhadd8, uadd8,
+usub8, uqadd8, ssub8, sel), a dozen calls each in TinyCC's code, are a few word operations now (`recomp.h`): the
+movie's game code about 40% faster, for Classic too, as both load the library prepare makes. `run --fast-until N`
+skips drawing until frame N, so a late scene is reached in a few minutes.
 
 Not reached yet: the castle (B on the talk menu opens the kingdom map; Mikado Castle is its last entry), the first
 battle and the game's save menu. The input script is the next thing to grow.

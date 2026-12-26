@@ -431,7 +431,17 @@ static void TestCompile() {
         "    ctx->r[5] = mem_read32(ctx, 0x1FFE) + 2 * (mem_read_span(ctx, 0x1FF0, 32) == 0) + 4 * (mem_write_span(ctx, 0x5000, 4) == 0)\n"
         "              + 8 * (mem_write_span(ctx, 0x1FF0, 16) == (uint8_t *)ctx->write_pages[1] + 0xFF0);\n"
         "    ctx->vfp[1] = vfp_to_s(ctx, sqrtf(vfp_from_s(ctx->vfp[0])));\n    VFP_SET_D(ctx->vfp[2], ctx->vfp[3], sqrt(2.0));\n"
-        "    volatile uint8_t big[8192];\n    big[100] = 7;\n    Context copy = *ctx;\n    ctx->r[4] = big[100] + copy.r[2];\n}\n");
+        "    volatile uint8_t big[8192];\n    big[100] = 7;\n    Context copy = *ctx;\n    ctx->r[4] = big[100] + copy.r[2];\n}\n"
+        // the byte operations' fast forms against the lane by lane ones, results and GE flags
+        "RECOMP_EXPORT uint32_t media_check(void) {\n    Context c;\n    uint32_t bad = 0, x = 12345;\n"
+        "    static const int ops[6][2] = {{5, 4}, {6, 4}, {7, 4}, {5, 7}, {6, 7}, {1, 7}};\n"
+        "    for (int i = 0; i < 40000; i++) {\n        x = x * 1103515245u + 12345u; uint32_t a = x;\n"
+        "        x = x * 1103515245u + 12345u; uint32_t b = x;\n"
+        "        if (i % 4 == 1) a &= 0xF0F0F0F0u; else if (i % 4 == 2) b = ~a; else if (i % 4 == 3) b = a ^ 0x80808080u;\n"
+        "        for (int k = 0; k < 6; k++) {\n            c.ge = 0; uint32_t f = media_parallel(&c, ops[k][0], ops[k][1], a, b); uint8_t g = c.ge;\n"
+        "            c.ge = 0; uint32_t r = media_parallel_lanes(&c, ops[k][0], ops[k][1], a, b);\n            bad += f != r || g != c.ge;\n        }\n"
+        "        c.ge = (uint8_t)(x & 15); uint32_t s = media_select(&c, a, b), e = 0;\n"
+        "        for (int j = 0; j < 4; j++) e |= ((c.ge >> j) & 1 ? a : b) & (0xFFu << (8 * j));\n        bad += s != e;\n    }\n    return bad;\n}\n");
     put("entries.c",
         "#include \"recomp.h\"\n#include \"functions.h\"\n"
         "RECOMP_EXPORT const uint32_t recomp_abi = RECOMP_ABI;\nRECOMP_EXPORT const uint32_t recomp_entry_count = 1;\n"
@@ -468,6 +478,8 @@ static void TestCompile() {
     CHECK(h != nullptr);
     const auto* abi = static_cast<const uint32_t*>(sym("recomp_abi"));
     const auto* entries = static_cast<const Entry*>(sym("recomp_entries"));
+    const auto media_check = reinterpret_cast<uint32_t (*)()>(sym("media_check"));
+    CHECK(media_check && media_check() == 0);
     CHECK(abi && *abi == 4 && entries && entries[0].address == 0x00100000u);
     if (entries) {
         static uint8_t page[4096];

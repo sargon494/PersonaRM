@@ -25,6 +25,9 @@ static void TestSettings() {
     CHECK(s.layout == "top_only" && s.top_shape == "wide16x9" && s.resolution == 3 && s.scale == 3 && s.volume == 0.25f && s.mute);
     const CtrSettings bad = ParseSettings("scale = lots\nvolume = 7\nresolution = 99\n");
     CHECK(bad.scale == 0 && bad.volume == 1.0f && bad.resolution == 8);
+    // the renderer: Native's own key (Classic's "renderer" names its Vulkan or OpenGL), gpu unless it says software
+    CHECK(d.renderer == "gpu" && ParseSettings("renderer = \"OpenGl\"\n").renderer == "gpu");
+    CHECK(ParseSettings("native_renderer = \"software\"\n").renderer == "software" && ParseSettings("native_renderer = \"x\"\n").renderer == "gpu");
 }
 
 static void TestControls() {

@@ -174,6 +174,16 @@ static void TestKernel() {
     rt2->CreateThread("main", 0x100000, kStackTop, 0, 0x30);
     for (int i = 0; i < 3 && rt2->RunFrame();) ++i;
     CHECK(rt2->stop.find("branch to unmapped 0x00100004") == 0);
+
+    // a block inside a function is found through the function: the nearest entry below, in the same instruction set
+    Library lib;
+    static const Entry around[] = {{0x100000, B0}, {0x100101, B1}, {0x100200, B2}};
+    lib.entries = around;
+    lib.count = 3;
+    CHECK(lib.Containing(0x100040) == B0 && lib.Containing(0x100180) == B0 && lib.Containing(0x100141) == B1);
+    CHECK(lib.Containing(0x100300) == B2 && lib.Containing(0x120000) == nullptr && lib.Containing(0x0FFFFC) == nullptr);
+    lib.no_resume.insert(0x100040);
+    CHECK(lib.Containing(0x100040) == nullptr);
 }
 
 // -- hid:USER and fs:USER, driven through their IPC requests on a thread of their own --------------------------------

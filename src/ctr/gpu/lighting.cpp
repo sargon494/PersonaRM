@@ -30,6 +30,8 @@ V3 Rotate(const float q[4], const V3& v) {
     const V3 turn = Cross(axis, {inner[0] + v[0] * q[3], inner[1] + v[1] * q[3], inner[2] + v[2] * q[3]});
     return {v[0] + 2 * turn[0], v[1] + 2 * turn[1], v[2] + 2 * turn[2]};
 }
+// floor of a value already clamped to a table's index range: std::floor is a library call without SSE4.1
+float Floor(float x) { const float t = float(int(x)); return t > x ? t - 1 : t; }
 // a light color: three 10-bit fields where 255 stands for one
 V3 LightColor(uint32_t v) { return {float(v >> 20 & 0x3FF) / 255, float(v >> 10 & 0x3FF) / 255, float(v & 0x3FF) / 255}; }
 // a spotlight direction component, signed 1.11 fixed point
@@ -68,6 +70,7 @@ void LightTables::Write(uint32_t* regs, uint32_t value) {
         entries[table][entry][1] = value >> 23 & 1 ? -step : step;
     }
     regs[kTableIndex] = (index & ~0xFFu) | ((entry + 1) & 0xFF);
+    ++version;
 }
 
 bool Lighting::Read(const uint32_t* regs) {
@@ -118,14 +121,30 @@ bool Lighting::Read(const uint32_t* regs) {
     }
     needs_half = geometric || half_input;
     needs_view = needs_half || view_input;
+    // per light: only those with a spotlight read its table, so a spotlight's half vector is not everyone's
+    auto half_of = [&](const Lookup& l) { return l.on && (l.input == 0 || l.input == 1 || (l.input == 5 && config == 8)); };
+    bool shared = false;
+    for (const Lookup* l : {&d0, &d1, &fresnel, &reflect[0], &reflect[1], &reflect[2]}) shared |= half_of(*l);
+    for (int i = 0; i < count; ++i)
+        lights[i].half = shared || lights[i].geometric0 || lights[i].geometric1 || (lights[i].spotlight && half_of(spotlight));
     return true;
 }
 
-void Lighting::Shade(const LightTables& t, const float quat_in[4], const float view_in[3], const float tex[4][4], float primary[4],
-                     float secondary[4]) const {
+void Lighting::Normal(const float quat_in[4], float normal[3]) {
     float q[4] = {0, 0, 0, 1};
     const float len = std::sqrt(quat_in[0] * quat_in[0] + quat_in[1] * quat_in[1] + quat_in[2] * quat_in[2] + quat_in[3] * quat_in[3]);
     if (len > 0) for (int i = 0; i < 4; ++i) q[i] = quat_in[i] / len;
+    const V3 n = Rotate(q, {0, 0, 1});
+    for (int i = 0; i < 3; ++i) normal[i] = n[i];
+}
+
+void Lighting::Shade(const LightTables& t, const float quat_in[4], const float view_in[3], const float tex[4][4], float primary[4],
+                     float secondary[4], const float* fixed_normal) const {
+    float q[4] = {0, 0, 0, 1};
+    if (!fixed_normal) {
+        const float len = std::sqrt(quat_in[0] * quat_in[0] + quat_in[1] * quat_in[1] + quat_in[2] * quat_in[2] + quat_in[3] * quat_in[3]);
+        if (len > 0) for (int i = 0; i < 4; ++i) q[i] = quat_in[i] / len;
+    }
     const V3 view = {view_in[0], view_in[1], view_in[2]};
     float sh[4] = {1, 1, 1, 1};
     if (shadow) for (int i = 0; i < 4; ++i) sh[i] = shadow_invert ? 1 - tex[shadow_unit][i] : tex[shadow_unit][i];
@@ -136,20 +155,22 @@ void Lighting::Shade(const LightTables& t, const float quat_in[4], const float v
     } else if (bump == 2) {
         for (int i = 0; i < 3; ++i) surface_tangent[i] = tex[bump_unit][i] * 2 - 1;
     }
-    const V3 normal = Rotate(q, surface_normal);
+    const V3 normal = fixed_normal ? V3{fixed_normal[0], fixed_normal[1], fixed_normal[2]} : Rotate(q, surface_normal);
     const V3 tangent = config == 8 ? Rotate(q, surface_tangent) : surface_tangent;  // only the last configuration reads it
     const V3 norm_view = needs_view ? Normalized(view) : V3{};
     float diffuse_sum[4] = {0, 0, 0, 1}, specular_sum[4] = {0, 0, 0, 1};
     for (int slot = 0; slot < count; ++slot) {
         const Light& l = lights[slot];
-        const V3 lv = l.directional ? l.direction : Normalized({l.position[0] + view[0], l.position[1] + view[1], l.position[2] + view[2]});
+        // the light's way from the surface; its length is also the distance the attenuation reads
+        const V3 to = {l.position[0] + view[0], l.position[1] + view[1], l.position[2] + view[2]};
+        const float far = l.directional && !l.distance ? 0.0f : std::sqrt(Dot(to, to));
+        const V3 lv = l.directional ? l.direction : V3{to[0] / far, to[1] / far, to[2] / far};
         V3 half{}, half_unit{};
-        if (needs_half) { half = {norm_view[0] + lv[0], norm_view[1] + lv[1], norm_view[2] + lv[2]}; half_unit = Normalized(half); }
+        if (l.half) { half = {norm_view[0] + lv[0], norm_view[1] + lv[1], norm_view[2] + lv[2]}; half_unit = Normalized(half); }
         float distance = 1;
         if (l.distance) {
-            const V3 off = {-view[0] - l.position[0], -view[1] - l.position[1], -view[2] - l.position[2]};
-            const float place = std::clamp(l.scale * std::sqrt(Dot(off, off)) + l.bias, 0.0f, 1.0f);
-            const float entry = std::clamp(std::floor(place * 256), 0.0f, 255.0f);
+            const float place = std::clamp(l.scale * far + l.bias, 0.0f, 1.0f);
+            const float entry = Floor(std::min(place * 256, 255.0f));
             distance = t.Lookup(kDistance + l.number, uint8_t(entry), place * 256 - entry);
         }
         auto value = [&](const Lookup& k, int table) {
@@ -172,11 +193,11 @@ void Lighting::Shade(const LightTables& t, const float quat_in[4], const float v
             float delta;
             if (k.absolute) {
                 r = l.two_sided ? std::fabs(r) : std::max(r, 0.0f);
-                const float e = std::clamp(std::floor(r * 256), 0.0f, 255.0f);
+                const float e = Floor(std::clamp(r * 256, 0.0f, 255.0f));
                 entry = uint8_t(e);
                 delta = r * 256 - e;
             } else {  // the signed index wraps into the upper half of the table
-                const float e = std::clamp(std::floor(r * 128), -128.0f, 127.0f);
+                const float e = Floor(std::clamp(r * 128, -128.0f, 127.0f));
                 entry = uint8_t(int8_t(e));
                 delta = r * 128 - e;
             }

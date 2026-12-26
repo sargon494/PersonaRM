@@ -223,7 +223,7 @@ static inline uint32_t media_lane(uint32_t a, uint32_t b, int width, int sub, in
     else if (saturating) value = is_signed ? saturate_signed(wide, width, &unused) : saturate_unsigned(wide, width, &unused);
     return (uint32_t)value & mask;
 }
-static inline uint32_t media_parallel(Context *ctx, int op1, int op2, uint32_t a, uint32_t b) {
+static inline uint32_t media_parallel_lanes(Context *ctx, int op1, int op2, uint32_t a, uint32_t b) {
     int is_signed = !(op1 & 4), saturating = (op1 & 3) == 2, halving = (op1 & 3) == 3;
     uint32_t result = 0;
     int ge = 0, g;
@@ -243,10 +243,34 @@ static inline uint32_t media_parallel(Context *ctx, int op1, int op2, uint32_t a
     if (!saturating && !halving) ctx->ge = ge;
     return result;
 }
+/* the byte operations a movie decoder lives on, on all four bytes at once (TinyCC inlines nothing, and the lane
+   by lane version above costs a dozen calls): unsigned add and subtract setting GE, their saturating and halving
+   forms, and the signed subtract; the rest goes lane by lane */
+#define MEDIA_H 0x80808080u
+#define MEDIA_L 0x7F7F7F7Fu
+static inline uint32_t media_ge_bits(uint32_t x) { return (x >> 7 & 1) | (x >> 14 & 2) | (x >> 21 & 4) | (x >> 28 & 8); }
+static inline uint32_t media_parallel(Context *ctx, int op1, int op2, uint32_t a, uint32_t b) {
+    if (op2 == 4 && (op1 == 5 || op1 == 6)) {  /* uadd8, uqadd8 */
+        uint32_t sum = ((a & MEDIA_L) + (b & MEDIA_L)) ^ ((a ^ b) & MEDIA_H);
+        uint32_t carry = ((a & b) | ((a | b) & ~sum)) & MEDIA_H;
+        if (op1 == 6) return sum | ((carry >> 7) * 0xFFu);
+        ctx->ge = (uint8_t)media_ge_bits(carry);
+        return sum;
+    }
+    if (op2 == 7 && (op1 == 5 || op1 == 6 || op1 == 1)) {  /* usub8, uqsub8, ssub8 */
+        uint32_t diff = ((a | MEDIA_H) - (b & MEDIA_L)) ^ ((a ^ ~b) & MEDIA_H);
+        uint32_t borrow = ((~a & b) | (~(a ^ b) & diff)) & MEDIA_H;
+        if (op1 == 6) return diff & ~((borrow >> 7) * 0xFFu);
+        if (op1 == 5) ctx->ge = (uint8_t)(media_ge_bits(~borrow & MEDIA_H));
+        else ctx->ge = (uint8_t)(media_ge_bits(~(diff ^ ((a ^ b) & (a ^ diff))) & MEDIA_H));  /* the sign, overflow undone */
+        return diff;
+    }
+    if (op2 == 4 && op1 == 7) return (a & b) + (((a ^ b) >> 1) & MEDIA_L);  /* uhadd8 */
+    return media_parallel_lanes(ctx, op1, op2, a, b);
+}
 static inline uint32_t media_select(Context *ctx, uint32_t a, uint32_t b) {
-    uint32_t out = 0;
-    for (int i = 0; i < 4; i++) out |= ((ctx->ge >> i) & 1 ? a : b) & (0xFFu << (8 * i));
-    return out;
+    uint32_t ge = ctx->ge, mask = (ge & 1) * 0xFFu | (ge >> 1 & 1) * 0xFF00u | (ge >> 2 & 1) * 0xFF0000u | (ge >> 3 & 1) * 0xFF000000u;
+    return (a & mask) | (b & ~mask);
 }
 static inline uint32_t add_halves(uint32_t a, uint32_t b) { return ((a + b) & 0xFFFF) | (((a >> 16) + (b >> 16)) << 16); }
 static inline uint32_t media_usad8(uint32_t a, uint32_t b) {

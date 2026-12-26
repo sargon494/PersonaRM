@@ -103,6 +103,7 @@ float PicaFloat(uint32_t bits, uint32_t mantissa, uint32_t exponent);
 /// Fragment lighting's lookup tables (lighting.cpp): 24 of 256 entries, each a value and the step to the next.
 struct LightTables {
     float entries[24][256][2] = {};
+    uint64_t version = 0;  // counts the writes, for a host GPU's copy
     /// A write to the table data registers (0x1C8-0x1CF): into the entry the index register names, which moves on.
     void Write(uint32_t* regs, uint32_t value);
     float Lookup(int table, uint8_t entry, float delta) const { return entries[table][entry][0] + entries[table][entry][1] * delta; }
@@ -114,6 +115,7 @@ struct Lighting {
     struct Light {
         std::array<float, 3> specular0{}, specular1{}, diffuse{}, ambient{}, position{}, direction{}, spot{};
         bool directional = false, two_sided = false, geometric0 = false, geometric1 = false, distance = false, spotlight = false, shadowed = false;
+        bool half = false;  // something of this light's reads the half vector
         float bias = 0, scale = 0;
         int number = 0;
     };
@@ -129,7 +131,12 @@ struct Lighting {
     bool Read(const uint32_t* regs);
     /// The primary (diffuse) and secondary (specular) fragment colors, 0..1, of a pixel whose surface quaternion and
     /// view vector the vertices interpolated; tex is what texture units 0-3 sampled there (0..1).
-    void Shade(const LightTables& t, const float quat[4], const float view[3], const float tex[4][4], float primary[4], float secondary[4]) const;
+    /// `normal`, when given, is the surface normal Normal() made from the quaternion (no bump map): the same for
+    /// every pixel of a triangle whose corners share their quaternion, so worked out once.
+    void Shade(const LightTables& t, const float quat[4], const float view[3], const float tex[4][4], float primary[4], float secondary[4],
+               const float* normal = nullptr) const;
+    /// The surface normal (0, 0, 1) turned by the quaternion, normalised first, as Shade works it out without a bump map.
+    static void Normal(const float quat[4], float normal[3]);
 };
 
 /// Reaches guest memory: the host bytes of [paddr, paddr + size), or null when they are not all in one memory.
@@ -137,7 +144,7 @@ using Host = std::function<uint8_t*(uint32_t paddr, uint32_t size)>;
 
 /// What the draws touched, for --gpu-stats and the tests.
 struct Stats {
-    uint64_t lists = 0, draws = 0, triangles = 0, pixels = 0, fills = 0, transfers = 0, copies = 0;
+    uint64_t lists = 0, draws = 0, triangles = 0, pixels = 0, fills = 0, transfers = 0, copies = 0, skipped = 0;  // skipped: pictures
     uint32_t texture_formats = 0;  // bit per format sampled
     uint32_t unknown = 0;          // draws skipped for something not implemented (geometry shaders)
     uint32_t missing = 0;          // kMissing... bits: features draws asked for that are not drawn yet
@@ -149,6 +156,39 @@ enum : uint32_t {
 };
 /// "lighting fog ..." for the bits set, "" for none.
 std::string MissingNames(uint32_t bits);
+
+class Pica;
+/// One vertex as the vertex shader leaves it: clip position, color, three texture coordinate sets, the w of set 0
+/// (projected textures), and the surface quaternion and view vector fragment lighting reads.
+struct Vertex { float pos[4], color[4], uv[3][2], uv0w, quat[4], view[3]; };
+/// A texture unit's texture as the rasterizer samples it: upright texels (row 0 first), its parameters, and `id`,
+/// new each time it is decoded anew (a host GPU's cache key).
+/// A texture as sampled: decoded texels, or (gpu set, texels null) a buffer the host GPU drew, sampled there.
+struct BoundTexture { const uint32_t* texels = nullptr; int w = 0, h = 0; uint32_t params = 0, border = 0; uint64_t id = 0; const void* gpu = nullptr; };
+
+/// Draws in place of the software pixel loop (a host GPU, pica_gpu.h). The command lists, vertex shader, clipping and
+/// culling stay in Pica, which hands each triangle on; the backend keeps its own copies of color and depth buffers
+/// and writes them back to guest memory when something on the CPU side reads them (Sync).
+class Backend {
+public:
+    virtual ~Backend() = default;
+    /// A triangle the rasterizer would fill: its corners as shaded, and on the window (x and y in pixels with y up
+    /// from the bottom of the buffer as Pica sets them, z/w, 1/w). Pica::state_dirty says the registers changed.
+    virtual void Triangle(Pica& p, const Vertex* v, const float win[3][4]) = 0;
+    /// Before the CPU side reads or partly writes [addr, addr + size): copies newer than memory are written back.
+    /// True when memory changed.
+    virtual bool Sync(uint32_t addr, uint32_t size) = 0;
+    /// After [addr, addr + size) was written outside the backend: its copies of those bytes are out of date.
+    virtual void Written(uint32_t addr, uint32_t size) = 0;
+    /// The GSP engines. Fill runs before the memory is filled (a copy the fill covers is cleared in place).
+    /// Transfer returns true when it did the whole display transfer itself, keeping the result on the GPU.
+    virtual void Fill(Pica& p, uint32_t start, uint32_t end, uint32_t value, uint32_t control) = 0;
+    virtual bool Transfer(Pica& p, uint32_t in, uint32_t out, uint32_t in_size, uint32_t out_size, uint32_t flags) = 0;
+    /// A texture copy done whole on the GPU (true), else Pica copies in memory.
+    virtual bool Copy(Pica& p, uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap, uint32_t out_gap) = 0;
+    /// A texture the GPU drew and memory does not have yet: sampled there (true, t->gpu set), not read back.
+    virtual bool DrawnTexture(uint32_t addr, uint32_t format, BoundTexture* t) = 0;
+};
 
 class Pica {
 public:
@@ -172,6 +212,12 @@ public:
     /// Draws are counted but not drawn, nor pictures transferred to the screens (personarm_ctr run --fast-until:
     /// getting to a late scene quickly).
     bool skip_draws = false;
+    /// Frame skipping: asked at each picture's transfer to a screen whether the next one is drawn (false) or
+    /// skipped (true): its draws and its transfer, so the screen keeps the last one. A window behind time uses it.
+    std::function<bool()> skip_picture;
+    /// True, once, for a screen buffer whose last picture was skipped (it holds an older picture, or none yet): the
+    /// screen swapping to it keeps showing the buffer it has.
+    bool TakeSkipped(uint32_t paddr);
     /// Debugging: called for each texture a draw binds (physical address, size, format, its bytes).
     std::function<void(uint32_t paddr, int w, int h, uint32_t format, const uint8_t* data)> on_texture;
     /// A texture drawn in place of one the game binds (an HD pack, texture_pack.h): its own size, rows as `texels`.
@@ -180,8 +226,24 @@ public:
     /// texels; returns the texture to sample instead, kept alive by the caller, or null.
     std::function<const Replacement*(uint32_t format, int w, int h, const uint8_t* data, const uint32_t* texels)> replace_texture;
 
+    /// Draws on a host GPU instead of in software when set (owned by the caller).
+    Backend* backend = nullptr;
+    /// A register the pixel stage reads was written since the backend last looked (it clears this).
+    bool state_dirty = true;
+    /// A texture unit's texture, decoded (cached) from guest memory; for the backend.
+    BoundTexture Bind(int unit);
+    /// Writes back what the backend holds newer than memory over [addr, addr + size), before the CPU reads it.
+    void SyncMemory(uint32_t addr, uint32_t size);
+    void Invalidate(uint32_t addr, uint32_t size);  // decoded textures over these bytes are compared again
+
+    /// Memory [addr, addr + size) was written outside the GPU's engines (DMA): copies of it are out of date.
+    void Wrote(uint32_t addr, uint32_t size) { if (backend) backend->Written(addr, size); Invalidate(addr, size); }
+    /// Guest memory, as the GPU reaches it.
+    uint8_t* Memory(uint32_t paddr, uint32_t size) const { return host_(paddr, size); }
+    const LightTables& light_tables() const { return light_tables_; }
+    const float (&fog_table() const)[128][2] { return fog_table_; }
+
 private:
-    struct Vertex { float pos[4], color[4], uv[3][2], uv0w, quat[4], view[3]; };
     void Draw(bool indexed);
     void NoteMissing();  // the features this draw asks for that are not drawn, into stats.missing
     void LoadVertex(uint32_t index, float in[16][4]) const;
@@ -189,18 +251,20 @@ private:
     void Assemble(const Vertex& v);
     void Triangle(const Vertex& a, const Vertex& b, const Vertex& c);
     void Rasterize(const Vertex* v);
-    struct Texture { const uint32_t* texels = nullptr; int w = 0, h = 0; uint32_t params = 0, border = 0; };
-    Texture Bind(int unit);  // a texture unit's texture, read once per triangle
+    using Texture = BoundTexture;
     static uint32_t Sample(const Texture& t, float s, float v);
     void FixedAttribute(uint32_t word);
     void Write(uint32_t id, uint32_t value, uint32_t mask);
 
     /// Textures decoded once, kept while their bytes stay the same: compared again in each command list (the CPU
     /// and the other engines write memory only between lists) and after a draw wrote over them.
-    struct Decoded { std::vector<uint8_t> raw; std::vector<uint32_t> texels; uint32_t paddr = 0; uint64_t checked = 0; const Replacement* hd = nullptr; };
+    struct Decoded { std::vector<uint8_t> raw; std::vector<uint32_t> texels; uint32_t paddr = 0; uint64_t checked = 0, id = 0; const Replacement* hd = nullptr; };
+    uint64_t decodes_ = 0;
     std::unordered_map<uint64_t, Decoded> decoded_;
     uint64_t generation_ = 1;
     struct Pool;
+    bool skipping_ = false;  // the picture being drawn is skipped (skip_picture)
+    std::vector<uint32_t> skipped_;  // where skipped pictures would have gone, until a screen swaps to them
     std::unique_ptr<Pool> pool_;  // made at the first big triangle
 
     Host host_;

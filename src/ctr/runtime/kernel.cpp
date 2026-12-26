@@ -68,6 +68,19 @@ Code Library::Lookup(uint32_t address) {
     return slot.second;
 }
 
+Code Library::Containing(uint32_t address) {
+    if (no_resume.count(address)) return nullptr;
+    const Entry* e = std::upper_bound(entries, entries + count, address, [](uint32_t a, const Entry& x) { return a < x.address; });
+    // shortcut: a function larger than 64 KiB, or one with the other set's functions in between, is not found; it
+    // runs in the interpreter as before
+    for (int back = 0; back < 8 && e != entries; ++back) {
+        --e;
+        if (address - e->address >= 0x10000) break;
+        if ((e->address & 1) == (address & 1)) return e->code;
+    }
+    return nullptr;
+}
+
 Runtime::Runtime() {
     host_ = {HostRead<uint8_t>, HostRead<uint16_t>, HostRead<uint32_t>, HostWrite<uint8_t>, HostWrite<uint16_t>,
              HostWrite<uint32_t>, Interpret, Lookup};
@@ -411,6 +424,9 @@ void Runtime::Step(uint64_t deadline) {
 
 void Runtime::RunCode(uint64_t deadline) {
     Context& ctx = Current()->ctx;
+    // where generated code stopped for its budget or the interpreter branched, r15 may be one of a function's
+    // blocks: the function goes on from there (Library::Containing)
+    bool resume = ctx.exit == EXIT_BUDGET;
     ctx.exit = EXIT_NONE;
     uint64_t limit = std::min({next_frame_, next_audio_, deadline});
     const uint64_t event = NextEvent();
@@ -421,13 +437,20 @@ void Runtime::RunCode(uint64_t deadline) {
     if (OthersRunnable()) limit = std::min(limit, next_preempt_);
     const uint64_t budget = std::max<uint64_t>(limit - std::min(limit, cycles), 1);
     ctx.budget = int32_t(std::min<uint64_t>(budget, 0x7FFFFFFF));
-    // recompiled code where the library has an entry, else the interpreter one instruction at a time until r15
-    // reaches one; and, as Zakuro, the interpreter too when the budget left is short of a whole block
+    // recompiled code where the library has an entry, or one of its functions' blocks; else the interpreter one
+    // instruction at a time until r15 reaches one. A block longer than the budget left waits for the next slice
+    // rather than run in the interpreter as on Zakuro (a movie decoder's blocks are hundreds of instructions
+    // long, and the interpreter is about 20 times slower).
+    constexpr int32_t kOverrun = 65536;
+    int32_t overrun = 0;
     bool declined = false;
     bool jumped = false;  // the last step went somewhere on purpose: code returned or jumped, or a call was interpreted
     std::string err;
     while (ctx.budget > 0 && stop.empty() && ctx.r[15] != kThreadExit) {
-        Code code = declined ? nullptr : library.Lookup(ctx.r[15] | ctx.thumb);
+        const uint32_t at = ctx.r[15] | ctx.thumb;
+        Code code = declined ? nullptr : library.Lookup(at);
+        const bool inside = !code && !declined && resume;
+        if (inside) code = library.Containing(at);
         declined = false;
         ctx.exit = EXIT_NONE;
         if (code) {
@@ -435,10 +458,24 @@ void Runtime::RunCode(uint64_t deadline) {
             ctx.depth = 0;
             code(&ctx);
             if (ctx.exit == EXIT_SVC) break;
+            const bool stuck = ctx.budget == before && (ctx.r[15] | ctx.thumb) == at;
+            if (inside && ctx.exit == EXIT_UNWIND && stuck) {  // not one of its blocks after all
+                library.no_resume.insert(at);
+                declined = true;
+                continue;
+            }
+            if (ctx.exit == EXIT_BUDGET && stuck) {
+                // its block is longer than the budget left: the slice ends here, a little early, and the block
+                // runs whole in the next one; one longer than a whole slice runs over it
+                if (ctx.budget < int32_t(budget)) { ctx.budget = 0; break; }
+                if (!overrun) { overrun = kOverrun; ctx.budget += kOverrun; continue; }
+            }
             declined = ctx.exit == EXIT_BUDGET && ctx.budget == before;
             jumped = ctx.exit != EXIT_BUDGET;
+            resume = ctx.exit == EXIT_BUDGET;
             continue;
         }
+        resume = false;
         // a place the library has no entry for, reached through a function pointer, a jump table or a return: a
         // hint for the next preparation (prepare.h). Not where a budget stop left off, which is mid-block.
         if (jumped) missed.insert(ctx.r[15] | ctx.thumb);
@@ -448,8 +485,9 @@ void Runtime::RunCode(uint64_t deadline) {
         if (!InterpretOne(&ctx, &err)) { Stop(err); break; }
         if (ctx.exit == EXIT_SVC) break;
         jumped = ctx.r[14] == link && ctx.r[15] != next;  // bl / blx
+        resume = ctx.r[15] != next;
     }
-    cycles += budget - uint64_t(std::max<int32_t>(ctx.budget, 0));
+    cycles += budget + uint64_t(overrun) - uint64_t(std::max<int32_t>(ctx.budget, 0));
     if (event != kNever && cycles >= event) reschedule = true;
 }
 

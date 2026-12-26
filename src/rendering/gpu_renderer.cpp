@@ -1,4 +1,5 @@
 #include "rendering/gpu_renderer.h"
+#include "rendering/gpu_device.h"
 #include "rendering/vram_texture_hook.h"
 
 #include <SDL3/SDL.h>
@@ -9,14 +10,7 @@
 #include <cstring>
 #include <iterator>
 
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <d3dcompiler.h>
-#elif defined(PRM_GPU_SPIRV)
+#if !defined(_WIN32) && defined(PRM_GPU_SPIRV)
 #include "gpu_spirv.h"
 #endif
 
@@ -165,78 +159,31 @@ float4 main(VOut i) : SV_Target {
 }
 )";
 
-#ifdef _WIN32
-constexpr SDL_GPUShaderFormat kShaderFormat = SDL_GPU_SHADERFORMAT_DXBC;
-#else
-constexpr SDL_GPUShaderFormat kShaderFormat = SDL_GPU_SHADERFORMAT_SPIRV;
-#endif
-
+// The renderer's shaders through the common module (rendering/gpu_device.h): HLSL on Windows, the build's SPIR-V elsewhere.
 SDL_GPUShader* CompileShader(SDL_GPUDevice* dev, const char* src, bool vertex, uint32_t samplers, std::string* err) {
-#ifdef _WIN32
-    static pD3DCompile compile = [] {
-        HMODULE m = LoadLibraryA("d3dcompiler_47.dll");
-        return m ? reinterpret_cast<pD3DCompile>(reinterpret_cast<void*>(GetProcAddress(m, "D3DCompile"))) : nullptr;
-    }();
-    if (!compile) { *err = "d3dcompiler_47.dll not found"; return nullptr; }
-    ID3DBlob *code = nullptr, *log = nullptr;
-    if (FAILED(compile(src, std::strlen(src), nullptr, nullptr, nullptr, "main", vertex ? "vs_5_1" : "ps_5_1",
-                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &log))) {
-        *err = log ? std::string(static_cast<const char*>(log->GetBufferPointer()), log->GetBufferSize()) : "D3DCompile failed";
-        if (log) log->Release();
-        return nullptr;
-    }
-    if (log) log->Release();
-    SDL_GPUShaderCreateInfo info{};
-    info.code_size = code->GetBufferSize();
-    info.code = static_cast<const Uint8*>(code->GetBufferPointer());
-    info.entrypoint = "main";
-    info.format = SDL_GPU_SHADERFORMAT_DXBC;
-    info.stage = vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT;
-    info.num_samplers = samplers;
-    SDL_GPUShader* sh = SDL_CreateGPUShader(dev, &info);
-    code->Release();
-    if (!sh) *err = SDL_GetError();
-    return sh;
-#elif defined(PRM_GPU_SPIRV)
-    // The same HLSL, compiled to SPIR-V at build time (cmake/gpu_spirv.cmake) for Vulkan.
-    SDL_GPUShaderCreateInfo info{};
+#if !defined(_WIN32) && defined(PRM_GPU_SPIRV)
     const uint32_t* code = src == kShaderVs ? kShaderVs_spv : src == kShaderPs ? kShaderPs_spv : kShaderDisplay_spv;
-    info.code_size = src == kShaderVs ? sizeof kShaderVs_spv : src == kShaderPs ? sizeof kShaderPs_spv : sizeof kShaderDisplay_spv;
-    info.code = reinterpret_cast<const Uint8*>(code);
-    info.entrypoint = "main";
-    info.format = SDL_GPU_SHADERFORMAT_SPIRV;
-    info.stage = vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT;
-    info.num_samplers = samplers;
-    SDL_GPUShader* sh = SDL_CreateGPUShader(dev, &info);
-    if (!sh) *err = SDL_GetError();
-    return sh;
+    const size_t size = src == kShaderVs ? sizeof kShaderVs_spv : src == kShaderPs ? sizeof kShaderPs_spv : sizeof kShaderDisplay_spv;
 #else
-    // shortcut: no glslangValidator at build time = no SPIR-V; Metal needs MSL (docs/GPU_RENDERER.md)
-    (void)dev, (void)src, (void)vertex, (void)samplers;
-    *err = "no shader compiler on this platform";
-    return nullptr;
+    const uint32_t* code = nullptr;
+    const size_t size = 0;
 #endif
+    return gpu_device::Compile(dev, src, code, size, vertex, samplers, 0, err);
 }
 
 int32_t SignExtend11(uint32_t v) { return static_cast<int32_t>((v & 0x7FF) << 21) >> 21; }
 uint32_t AlignUp(uint32_t v, uint32_t a) { return (v + a - 1) / a * a; }
 
-SDL_GPUTexture* MakeTexture(SDL_GPUDevice* dev, SDL_GPUTextureFormat f, uint32_t usage, uint32_t w, uint32_t h) {
-    SDL_GPUTextureCreateInfo ti{};
-    ti.type = SDL_GPU_TEXTURETYPE_2D;
-    ti.format = f;
-    ti.usage = usage;
-    ti.width = w, ti.height = h, ti.layer_count_or_depth = 1, ti.num_levels = 1;
-    return SDL_CreateGPUTexture(dev, &ti);
-}
+using gpu_device::MakeTexture;
 
 } // namespace
 
 bool GpuRenderer::Init(Ps1Gpu& gpu, uint32_t scale, std::string* err, SDL_GPUDevice* device) {
     m_s = std::clamp<uint32_t>(scale, 1, 9);  // 9 x 240 = 2160 lines (4K)
-    m_shared = device && (SDL_GetGPUShaderFormats(device) & kShaderFormat);
-    m_dev = m_shared ? device : SDL_CreateGPUDevice(kShaderFormat, false, nullptr);
-    if (!m_dev) { *err = std::string("SDL_CreateGPUDevice: ") + SDL_GetError(); return false; }
+    bool own = true;
+    m_dev = gpu_device::Open(device, &own, err);
+    m_shared = !own;
+    if (!m_dev) return false;
     SDL_GPUShader* vs = CompileShader(m_dev, kShaderVs, true, 0, err);
     SDL_GPUShader* ps = vs ? CompileShader(m_dev, kShaderPs, false, 3, err) : nullptr;
     SDL_GPUShader* pd = ps ? CompileShader(m_dev, kShaderDisplay, false, 1, err) : nullptr;
@@ -787,21 +734,9 @@ bool GpuRenderer::Present(const GpuDisplayArea& d, bool show, std::vector<uint32
     }
     const uint32_t vbytes = uint32_t(m_vtx.size() * sizeof(Vtx)), soff = AlignUp(vbytes, 512);
     const uint32_t total = soff + uint32_t(m_staging.size() * 2), down = rgba ? ow * oh * 4 : 0;
-    auto grow_tb = [&](SDL_GPUTransferBuffer*& b, uint32_t& size, uint32_t need, SDL_GPUTransferBufferUsage u) {
-        if (b && size >= need) return;
-        if (b) SDL_ReleaseGPUTransferBuffer(m_dev, b);
-        size = std::max(need, size * 2);
-        const SDL_GPUTransferBufferCreateInfo ci{u, size, 0};
-        b = SDL_CreateGPUTransferBuffer(m_dev, &ci);
-    };
-    if (total) grow_tb(m_up, m_up_size, total, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD);
-    if (rgba) grow_tb(m_down, m_down_size, down, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
-    if (vbytes && (!m_vbuf || m_vbuf_size < vbytes)) {
-        if (m_vbuf) SDL_ReleaseGPUBuffer(m_dev, m_vbuf);
-        m_vbuf_size = std::max(vbytes, m_vbuf_size * 2);
-        const SDL_GPUBufferCreateInfo ci{SDL_GPU_BUFFERUSAGE_VERTEX, m_vbuf_size, 0};
-        m_vbuf = SDL_CreateGPUBuffer(m_dev, &ci);
-    }
+    if (total) gpu_device::GrowTransfer(m_dev, m_up, m_up_size, total, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD);
+    if (rgba) gpu_device::GrowTransfer(m_dev, m_down, m_down_size, down, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
+    if (vbytes) gpu_device::GrowBuffer(m_dev, m_vbuf, m_vbuf_size, vbytes, SDL_GPU_BUFFERUSAGE_VERTEX);
     if ((total && !m_up) || (rgba && !m_down) || (vbytes && !m_vbuf)) return false;
     if (total) {
         auto* map = static_cast<uint8_t*>(SDL_MapGPUTransferBuffer(m_dev, m_up, true));

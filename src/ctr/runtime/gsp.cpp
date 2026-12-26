@@ -55,6 +55,7 @@ bool Runtime::GspRequest(uint32_t cmd) {
     }
     case 0x0005: {  // SetBufferSwap(screen, active, left, right, stride, format, ...)
         const uint32_t screen = get(1) & 1, active = get(2) & 1, base = kLcdBase[screen];
+        if (pica && pica->TakeSkipped(pa(get(3)))) { reply(); return true; }  // a skipped picture: the screen keeps its own
         lcd_write(base + (active ? kFbBLeft : kFbALeft), pa(get(3)));
         lcd_write(base + (active ? kFbBRight : kFbARight), pa(get(4)));
         lcd_write(base + kFbStride, get(5));
@@ -134,8 +135,11 @@ void Runtime::GspRunQueue() {
         Trace("gx command 0x%02X: [%08X, %08X, %08X, %08X, %08X]", id, d[0], d[1], d[2], d[3], d[4]);
         if (id == 0x00) {  // RequestDma(source, destination, size)
             std::vector<uint8_t> bytes(std::min(d[2], 0x1000000u));
-            mem.Read(d[0], bytes.data(), uint32_t(bytes.size()));
-            mem.Write(d[1], bytes.data(), uint32_t(bytes.size()), true);
+            const uint32_t n = uint32_t(bytes.size());
+            if (pica) pica->SyncMemory(mem.PhysicalOf(d[0]), n), pica->SyncMemory(mem.PhysicalOf(d[1]), n);
+            mem.Read(d[0], bytes.data(), n);
+            mem.Write(d[1], bytes.data(), n, true);
+            if (pica) pica->Wrote(mem.PhysicalOf(d[1]), n);
             GspInterrupt(kDma);
         } else if (id == 0x01) {  // ProcessCommandList(address, size)
             Gpu().RunList(mem.PhysicalOf(d[0] & ~7u), d[1] & ~3u);
@@ -170,12 +174,13 @@ void Runtime::GspRefresh() {
             const uint32_t record = gsp_address + 0x200 + s * 0x40, head = mem.Read32(record);
             if (!((head >> 8) & 0xFF)) continue;
             const uint32_t index = head & 0xFF, entry = record + 4 + index * 0x1C, base = kLcdBase[s];
+            mem.Write32(record, index);
+            if (pica && pica->TakeSkipped(mem.PhysicalOf(mem.Read32(entry + 4)))) continue;  // a skipped picture: the screen keeps its own
             lcd[(base + (index & 1 ? kFbBLeft : kFbALeft)) / 4] = mem.PhysicalOf(mem.Read32(entry + 4));
             lcd[(base + (index & 1 ? kFbBRight : kFbARight)) / 4] = mem.PhysicalOf(mem.Read32(entry + 8));
             lcd[(base + kFbStride) / 4] = mem.Read32(entry + 0xC);
             lcd[(base + kFbFormat) / 4] = mem.Read32(entry + 0x10);
             lcd[(base + kFbSelect) / 4] = index & 1;
-            mem.Write32(record, index);
             ++swaps;
         }
     }
@@ -185,14 +190,24 @@ void Runtime::GspRefresh() {
     GspInterrupt(kPdc1);
 }
 
-std::vector<uint32_t> Runtime::Screen(int screen) {
-    const uint32_t width = screen ? 320 : 400, height = 240, base = kLcdBase[screen & 1];
-    std::vector<uint32_t> out(width * height, 0xFF000000);
+bool Runtime::ScreenBuffer(int screen, uint32_t* address, gpu::Color* format, uint32_t* stride) const {
+    const uint32_t base = kLcdBase[screen & 1];
     auto reg = [&](uint32_t r) { return lcd[(base + r) / 4]; };
-    const uint32_t address = reg(kFbSelect) & 1 ? reg(kFbBLeft) : reg(kFbALeft);
-    const gpu::Color format = gpu::ScreenFormat(reg(kFbFormat));
-    const uint32_t bpp = uint32_t(gpu::BytesPerPixel(format)), stride = reg(kFbStride) ? reg(kFbStride) : height * bpp;
-    const uint8_t* p = lcd_black || !address ? nullptr : mem.HostOf(address);
+    *address = reg(kFbSelect) & 1 ? reg(kFbBLeft) : reg(kFbALeft);
+    *format = gpu::ScreenFormat(reg(kFbFormat));
+    *stride = reg(kFbStride) ? reg(kFbStride) : 240 * uint32_t(gpu::BytesPerPixel(*format));
+    return !lcd_black && *address;
+}
+
+std::vector<uint32_t> Runtime::Screen(int screen) {
+    const uint32_t width = screen ? 320 : 400, height = 240;
+    std::vector<uint32_t> out(width * height, 0xFF000000);
+    uint32_t address = 0, stride = 0;
+    gpu::Color format{};
+    if (!ScreenBuffer(screen, &address, &format, &stride)) return out;
+    const uint32_t bpp = uint32_t(gpu::BytesPerPixel(format));
+    if (pica) pica->SyncMemory(address, stride * width);  // a picture the host GPU holds
+    const uint8_t* p = mem.HostOf(address);
     if (!p || !mem.HostOf(address + stride * width - 1)) return out;
     // stored a column at a time, each from the bottom of the screen up
     for (uint32_t x = 0; x < width; ++x)

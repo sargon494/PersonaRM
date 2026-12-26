@@ -92,6 +92,92 @@ frame and the Load screen at 13 ms. With `--window` the first 900 frames run at 
 `--window` paces the frames itself at the console's 59.83 Hz (SDL_DelayPrecise) instead of the display's vsync,
 which would run the game too fast on a display faster than 60 Hz.
 
+**Where it stands in the story scenes** (owner's PC, a 400-frame stretch of each, headless, all threads):
+
+| scene | GPU per frame | pixels per frame |
+|---|---|---|
+| title menu (frames 1300-1700) | about 22 ms (45 ms per picture, 30 pictures a second) | 0.6 million, mostly lit sprites |
+| the opening dream (3000-3400) | about 72 ms | 1.4 million (clouds, 15x overdraw) |
+| burning Tokyo (10400-10800) | about 59 ms | |
+| the capital (29000-29400) | about 60 ms | |
+
+The pixel loop costs about 150-200 ns per pixel on one thread (bilinear sampling, the generic combiners and blending,
+per-pixel fragment lighting for the lit sprites) and scales about 4.7x on the 6 cores. 60 frames a second in these
+scenes needs 4-5x more, which software alone will not give: hence the host GPU renderer below.
+
+Since then: fragment lighting is worked out only for draws whose combiners read it (the title menu leaves it on for
+draws that never do), a flat triangle's normal once, and a spotlight's half vector only for the lights that have one
+(title menu GPU time about halved, same pictures).
+
+**Frame skipping.** A window running behind the console's time skips pictures: their draws and their transfer to
+the screen (`Pica::skip_picture`, asked at each picture's transfer), drawing one at least each 100 ms. The game and its
+sound keep their speed, which a software GPU at 15-25 pictures a second could not (the sound broke up as the game ran
+slower than real time); only a stall of a quarter second gives up catching up. The summary line counts the pictures
+skipped. Headless runs and frame dumps never skip. The title, 1,500 frames with an offscreen window: 59.8 frames a
+second (was 21.5), 1,757 pictures skipped; the offscreen driver's own drawing costs about 15 ms a frame, more than a
+real window's, so a real window skips fewer. The screens are double-buffered, so the buffer a skipped picture was
+meant for holds an older picture (or none yet): the screen refuses the swap to it (`Pica::TakeSkipped`) and keeps the
+one it shows. `--skip-pictures` skips every other picture headless, to test this with frame dumps.
+
+## On the host GPU (`--renderer gpu`, the default)
+
+`src/ctr/gpu/pica_gpu.{h,cpp}` (`PicaGpu`, a `gpu::Backend`) draws what the software rasterizer would, on the host GPU
+through SDL_gpu (D3D12 on Windows with HLSL compiled at run time by d3dcompiler_47, Vulkan elsewhere with SPIR-V made
+from the same HLSL at build time by glslangValidator, `cmake/gpu_spirv.cmake`). Device creation, shader compiling and
+staging buffers are shared with Persona 2's GPU renderer (`src/rendering/gpu_device.{h,cpp}`). `personarm_ctr run`
+picks it with `--renderer gpu|software` or settings.toml's `native_renderer` (gpu by default) and falls back to
+software, with a line on stderr, when no device can be made; `--resolution N` (settings.toml's `resolution`, the
+launcher's Internal resolution, 3 by default) is the internal resolution, 1-8 times the console's.
+
+**What stays on the CPU:** command lists, vertex loading and the vertex shader, primitive assembly, clipping, culling
+and the sixteenth-pixel snap (all in `Pica`, which hands each triangle on in window coordinates), and texture decoding
+(`Pica::Bind`'s decoded textures, uploaded once per decode, ETC1 and every other format included). **On the GPU:**
+rasterizing, perspective-correct interpolation, the three texture units (nearest and bilinear with the software's
+weights, the four wrap modes and border color, projected unit 0), the six combiner stages with the lagging buffer,
+fragment lighting (the lookup tables as a 256x24 texture), fog, the alpha test, depth test and write (the software's
+quantized depth through SV_Depth), blending (constant color included) and the write mask.
+
+**One fragment shader for every state.** The combiner, texture, lighting and fog registers go in a constant buffer
+(`FragState`, hashed, one copy per distinct state in a submission); pipelines are made per fixed-function state
+(blend equations and factors, write mask, depth function and write, the target's format: `PipelineKey`), a handful
+per scene (4-8), so nothing compiles mid-game after the first frames. Choosing inputs by selects rather than an array
+indexed at run time made the shader six times faster.
+
+**Buffers stay on the GPU.** Each color and depth buffer the game draws into is a GPU texture at the internal
+resolution (`Surface`: address, size, format), in the buffer's own bit depth where the GPU has it (RGB565, RGB5A1,
+RGBA4), so rounding and banding match the console's; unblended draws round down in the shader as the console does.
+Memory fills of a whole buffer clear it on the GPU; display transfers to a screen, texture copies and shrinking
+transfers (SMT IV's bloom) are GPU copies; a buffer sampled as a texture is sampled there (render to texture). Guest
+memory gets a buffer's bytes only when the CPU side reads them (`Backend::Sync`: frame dumps, a DMA, a partial fill,
+a texture copy the GPU does not do), and a buffer the CPU wrote is copied up before its next use. The window shows
+the screens' GPU textures directly (`ScreenTexture`, on the window renderer's device), at the internal resolution.
+
+**Correctness.** The same frames drawn both ways at 1x (`--fixed-clock`, the same input script, `--dump-frame`),
+compared pixel by pixel: title mean difference 0.2/255 (max 17), opening dream 1.5-2.7, burning Tokyo 2.0 (max 49,
+the fires' blending), the capital 0.2. What differs is rounding: blending into the 16-bit buffers rounds to nearest
+on the GPU and truncates in software (a few levels after many layers of clouds). `unit_test_ctr_gpu_renderer` draws
+test_ctr_gpu-style scenes both ways and compares the bytes, checks render to texture, two buffers sharing an address
+(SMT IV's screens) with no readback, and the present path against `Runtime::Screen`; it skips its GPU part where no
+device can be made.
+
+**Speed** (owner's PC: i5-12400F, RTX 4070 Super; a 400-frame stretch, headless with `--fast-until`, ms per frame
+including the game's code; the PC was in use, so a few ms either way):
+
+| scene | software | GPU 1x | GPU 3x |
+|---|---|---|---|
+| title menu (frames 1300-1700) | 43 | 4.8 | 5.3 |
+| the opening dream (3000-3400) | 66 | 4.8 | 7.1 |
+| burning Tokyo (10400-10800) | 59 | 9-12 | 12.5 |
+| the capital (29000-29400) | 11 | 2.7 | 2.5 |
+
+A real window at 3x keeps 59.8 frames a second through the opening (3,400 frames, 52 pictures skipped while loading;
+software skipped 970 in the same stretch). In burning Tokyo most of what is left is the CPU's vertex shader.
+
+Shortcuts, each marked in the code: the CPU reading or writing a buffer's bytes directly (not through GSP) is not
+seen; depth buffers are never read back; a buffer drawn over in another shape keeps its own old picture there; a
+texture copy's buffer is only as tall as the copy; a draw using the constant color both as a blend factor and as
+constant alpha gets one of them; display transfers with cropping and texture uploads go through memory.
+
 ## Texture packs
 
 HD texture packs in the format 3DS players already use (Citra's custom textures, as Azahar keeps them), so a pack
@@ -138,16 +224,6 @@ Fragment lighting (`gpu/lighting.cpp`: up to eight lights, the 24 lookup tables,
 attenuation, Fresnel; shadows and bump maps not yet), fog (the 128-entry table by depth) and projected textures on
 unit 0 are drawn; they came with burning Tokyo, the first lit scene. The summary line of `personarm_ctr run` names
 what a run asked for that is not drawn yet (`not drawn yet: ...`), so a new scene says what it needs.
-
-## Later, designed for but not written
-
-- **Internal resolution.** Everything is drawn at the console's resolution into guest memory, which the CPU can read
-  back. A scaled renderer keeps a host-side copy of each color buffer at N times the size, keyed by its address and
-  format (Zakuro's `scaled_screen` model): draws go to the copy, display transfers copy between copies, and memory
-  is written back only when the game reads a buffer (a texture from a render target, a CPU read). The rasterizer's
-  window coordinates are already floats with the viewport applied in one place (`Pica::Rasterize`), which is where
-  the scale goes; an OpenGL or Vulkan backend would replace that function and the transfer engine behind the same
-  `Pica` interface.
 
 ## Sources and licences
 

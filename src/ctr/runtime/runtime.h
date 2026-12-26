@@ -51,6 +51,11 @@ struct Library {
     const Entry* entries = nullptr;
     std::vector<std::pair<uint32_t, Code>> cache = std::vector<std::pair<uint32_t, Code>>(65536, {~0u, nullptr});
     Code Lookup(uint32_t address);
+    /// The function whose code holds `address` (the nearest entry at or below it, in the same instruction set):
+    /// generated code that stopped for its budget goes on from a block of its function when called with r15 there.
+    /// Null when none is near, or the address proved not to be one of its blocks (`no_resume`).
+    Code Containing(uint32_t address);
+    std::set<uint32_t> no_resume;
 };
 /// Opens a library prepare made and checks its ABI. False with a message.
 bool OpenLibrary(const std::string& path, Library* lib, std::string* err);
@@ -185,6 +190,8 @@ public:
     gpu::Pica& Gpu();
     /// What a screen (0 top 400x240, 1 bottom 320x240) shows, upright, 0xAABBGGRR per pixel, row by row.
     std::vector<uint32_t> Screen(int screen);
+    /// Where that picture is: its framebuffer's physical address, format and bytes per column. False: none (black).
+    bool ScreenBuffer(int screen, uint32_t* address, gpu::Color* format, uint32_t* stride) const;
 
     /// Stops the run with a message; the first stop wins.
     void Stop(const std::string& why);

@@ -262,6 +262,27 @@ static void TestDraw() {
     // a fill with a 24-bit pattern
     p.MemoryFill(kBase + 0x3000, kBase + 0x3009, 0x00332211, 0x100);
     CHECK(g_mem[0x3000] == 0x11 && g_mem[0x3003] == 0x11 && g_mem[0x3008] == 0x33 && g_mem[0x3009] == 0);
+
+    // frame skipping: decided at a picture's transfer, the next picture's draws and transfer are skipped
+    p.skip_picture = [] { return true; };
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // drawn, decides
+    const uint64_t drawn = p.stats.pixels;
+    vertex(0, -1, 0xFF00);
+    vertex(1, -1, 0xFF00);
+    vertex(0, 1, 0xFF00);
+    vertex(1, 1, 0xFF00);
+    std::fill(g_mem.begin() + 0x2000, g_mem.begin() + 0x2000 + 8 * 8 * 3, uint8_t(0x55));
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);
+    CHECK(p.stats.pixels == drawn && pixel(4, 0) == 0 && p.stats.skipped == 1 && g_mem[0x2000] == 0x55);
+    // the screen buffer the skipped picture was meant for holds an older one: a swap to it is refused, once
+    CHECK(p.TakeSkipped(kBase + 0x2000) && !p.TakeSkipped(kBase + 0x2000) && !p.TakeSkipped(kBase + 0x1000));
+    // a picture drawn to a buffer clears its mark
+    p.skip_picture = [] { return true; };
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // skipped, marks
+    p.skip_picture = [] { return false; };
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // skipped (decided before)
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // drawn
+    CHECK(p.stats.skipped == 3 && !p.TakeSkipped(kBase + 0x2000));
 }
 
 // A textured quad big enough to be drawn on several threads: every pixel once, the texture mirrored across, and the
@@ -352,6 +373,11 @@ static void TestLighting() {
     const float back[4] = {1, 0, 0, 0};      // half a turn about x: the normal faces away
     l.Shade(t, back, view, tex, primary, secondary);
     CHECK(std::fabs(primary[0] - 0.2f) < 1e-6f && primary[1] == 0.0f);
+    // the normal worked out once for a triangle gives what the quaternion gives per pixel
+    float normal[3], again[4], again2[4];
+    Lighting::Normal(back, normal);
+    l.Shade(t, back, view, tex, again, again2, normal);
+    CHECK(again[0] == primary[0] && again[1] == primary[1] && again2[0] == secondary[0]);
 }
 
 // Fog: a table of factor 0 turns a red quad into the fog's color.

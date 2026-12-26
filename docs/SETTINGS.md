@@ -282,3 +282,13 @@ do not count. It also records the presses of a `--input-script` given at the sam
 Replay with `personarm --boot <disc.cue> --input-script session.txt --max-frames N` (N is in the header).
 Replay is exact only from the same starting state: same disc, same memory card contents, no mods.
 Recordings can contain your saves' effects: do not commit them.
+
+## Shin Megami Tensei IV (Native engine)
+
+SMT IV's settings live in the title's `settings.toml` (the launcher's game page writes it; both engines read it), not
+in this file. Native's renderer keys, also on `personarm_ctr run`'s command line:
+
+| Key | Values | Default | Notes |
+|-----|--------|---------|-------|
+| `native_renderer` | `gpu`, `software` | `gpu` | same as `--renderer`. `gpu` draws the 3DS GPU's work on the host GPU (SDL_gpu; D3D12 on Windows, Vulkan elsewhere); where no device can be made the software renderer runs, with a line on stderr. Classic's own `renderer` key is not read. See [CTR_GPU.md](CTR_GPU.md) |
+| `resolution` | 1..8 | 3 | same as `--resolution`; the launcher's Internal resolution. Times the console's resolution the GPU renderer draws at; the software renderer draws at 1x. Frame dumps are at the console's resolution either way |

@@ -29,7 +29,8 @@ struct CtrSettings {
     std::string layout = "stacked";    // stacked, side_by_side, large_top, top_only, bottom_only
     std::string top_shape = "console";  // console (5:3), wide16x9, wide21x9
     int scale = 0;                       // window size, times the console's; 0 = not set
-    int resolution = 3;                  // read but not used: the rasterizer draws at the console's resolution
+    int resolution = 3;                  // internal resolution, times the console's (the GPU renderer; software draws at 1x)
+    std::string renderer = "gpu";        // native_renderer: gpu (the host GPU, software when there is none) or software
     float volume = 1.0f;                 // 0 to 1
     bool mute = false;
     std::map<std::string, std::string> keys, pad;  // input name -> key code / button; the defaults unless the file says
