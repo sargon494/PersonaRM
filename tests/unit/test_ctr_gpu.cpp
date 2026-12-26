@@ -274,6 +274,15 @@ static void TestDraw() {
     std::fill(g_mem.begin() + 0x2000, g_mem.begin() + 0x2000 + 8 * 8 * 3, uint8_t(0x55));
     p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);
     CHECK(p.stats.pixels == drawn && pixel(4, 0) == 0 && p.stats.skipped == 1 && g_mem[0x2000] == 0x55);
+    // the screen buffer the skipped picture was meant for holds an older one: a swap to it is refused, once
+    CHECK(p.TakeSkipped(kBase + 0x2000) && !p.TakeSkipped(kBase + 0x2000) && !p.TakeSkipped(kBase + 0x1000));
+    // a picture drawn to a buffer clears its mark
+    p.skip_picture = [] { return true; };
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // skipped, marks
+    p.skip_picture = [] { return false; };
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // skipped (decided before)
+    p.DisplayTransfer(kBase + 0x1000, kBase + 0x2000, 8 << 16 | 8, 8 << 16 | 8, 1 | 1u << 12);  // drawn
+    CHECK(p.stats.skipped == 3 && !p.TakeSkipped(kBase + 0x2000));
 }
 
 // A textured quad big enough to be drawn on several threads: every pixel once, the texture mirrored across, and the

@@ -55,6 +55,7 @@ bool Runtime::GspRequest(uint32_t cmd) {
     }
     case 0x0005: {  // SetBufferSwap(screen, active, left, right, stride, format, ...)
         const uint32_t screen = get(1) & 1, active = get(2) & 1, base = kLcdBase[screen];
+        if (pica && pica->TakeSkipped(pa(get(3)))) { reply(); return true; }  // a skipped picture: the screen keeps its own
         lcd_write(base + (active ? kFbBLeft : kFbALeft), pa(get(3)));
         lcd_write(base + (active ? kFbBRight : kFbARight), pa(get(4)));
         lcd_write(base + kFbStride, get(5));
@@ -170,12 +171,13 @@ void Runtime::GspRefresh() {
             const uint32_t record = gsp_address + 0x200 + s * 0x40, head = mem.Read32(record);
             if (!((head >> 8) & 0xFF)) continue;
             const uint32_t index = head & 0xFF, entry = record + 4 + index * 0x1C, base = kLcdBase[s];
+            mem.Write32(record, index);
+            if (pica && pica->TakeSkipped(mem.PhysicalOf(mem.Read32(entry + 4)))) continue;  // a skipped picture: the screen keeps its own
             lcd[(base + (index & 1 ? kFbBLeft : kFbALeft)) / 4] = mem.PhysicalOf(mem.Read32(entry + 4));
             lcd[(base + (index & 1 ? kFbBRight : kFbARight)) / 4] = mem.PhysicalOf(mem.Read32(entry + 8));
             lcd[(base + kFbStride) / 4] = mem.Read32(entry + 0xC);
             lcd[(base + kFbFormat) / 4] = mem.Read32(entry + 0x10);
             lcd[(base + kFbSelect) / 4] = index & 1;
-            mem.Write32(record, index);
             ++swaps;
         }
     }

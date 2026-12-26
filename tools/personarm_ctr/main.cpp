@@ -9,6 +9,7 @@
 //   --textures: HD texture packs, <dir>/<TITLEID>/ (default <data>/load/textures); --dump-textures writes each texture
 //   the game draws there in the same form (docs/CTR_GPU.md, "Texture packs").
 //   --fixed-clock: the console's clock starts at 2026-01-01 instead of now, so two runs draw the same frames.
+//   --skip-pictures: every other picture is skipped, as a window behind time does (testing frame skipping headless).
 //   The summary's "time:" line gives frames per second and the host time in the game's code and in the GPU.
 // Exit 0 = ok, 1 = read/check error, 2 = usage.
 #include <algorithm>
@@ -256,7 +257,7 @@ static int Run(int argc, char** argv) {
     long frames = -1;  // headless 600, a window until it is closed
     int scale = 0;     // window size, times the screens' layout (settings.toml's, else 2)
     long fast_until = 0;  // draws skipped before this frame
-    bool window = false, mute = false, fixed_clock = false;
+    bool window = false, mute = false, fixed_clock = false, skip_pictures = false;
     std::vector<std::pair<long, std::string>> dumps;  // (frame, png)
     std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
     static const char* const kButtons[12] = {"A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L", "X", "Y"};
@@ -269,6 +270,7 @@ static int Run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
         else if (!std::strcmp(argv[i], "--mute")) mute = true;
         else if (!std::strcmp(argv[i], "--fixed-clock")) fixed_clock = true;
+        else if (!std::strcmp(argv[i], "--skip-pictures")) skip_pictures = true;
         else if (!std::strcmp(argv[i], "--dump-audio") && i + 1 < argc) wav = argv[++i];
         else if (!std::strcmp(argv[i], "--dump-frame") && i + 2 < argc) { dumps.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
         else if (!std::strcmp(argv[i], "--press") && i + 2 < argc) {
@@ -391,6 +393,7 @@ static int Run(int argc, char** argv) {
         return false;
     };
 #endif
+    if (skip_pictures) rt->Gpu().skip_picture = [n = 0]() mutable { return ++n % 2 == 0; };
     const auto started = std::chrono::steady_clock::now();
     for (;;) {
         rt->hid_input = ScriptedAt(script, rt->frames);
@@ -470,7 +473,7 @@ static int Run(int argc, char** argv) {
             // a frame each 1/59.83 s; behind time, pictures are skipped to catch up (skip_picture), and only after a
             // stall of a quarter second do the frames go on from now instead
             const Uint64 frame_ns = kCyclesPerFrame * 1000000000ull / kCpuHz, now = SDL_GetTicksNS();
-            late = due_ns && now > due_ns;
+            late = due_ns && now > due_ns + frame_ns;  // due_ns: when this frame began; late once the next is due
             if (!due_ns || now > due_ns + 15 * frame_ns) due_ns = now;
             due_ns += frame_ns;
             if (due_ns > now) SDL_DelayPrecise(due_ns - now);
@@ -517,7 +520,7 @@ int main(int argc, char** argv) {
                      "       personarm_ctr prepare <image> --out <dir> [--low-priority] [--keep-c]\n"
                      "       personarm_ctr run <image> --native <library> [--frames N] [--trace <file>] [--input-script <file>]\n"
                      "                         [--save-dir <dir> | --data <dir>] [--window] [--dump-frame N <png>]... [--press <button> <frame>]... [--dump-textures <dir>]\n"
-                     "                         [--textures <dir>] [--fast-until N] [--mute] [--dump-audio <wav>] [--fixed-clock]\n";
+                     "                         [--textures <dir>] [--fast-until N] [--mute] [--dump-audio <wav>] [--fixed-clock] [--skip-pictures]\n";
         return 2;
     }
     const std::string cmd = argv[1];
