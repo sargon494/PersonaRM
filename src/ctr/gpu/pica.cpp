@@ -879,8 +879,13 @@ void Pica::DisplayTransfer(uint32_t in, uint32_t out, uint32_t in_size, uint32_t
     if (!in_linear) {  // a picture on its way to a screen; texture uploads (linear in) always run
         const bool skip = skip_draws || skipping_;
         skipping_ = skip_picture && skip_picture();
-        if (skip) { stats.skipped += !skip_draws; return; }
+        if (skip) {
+            stats.skipped += !skip_draws;
+            if (!skip_draws && std::find(skipped_.begin(), skipped_.end(), out) == skipped_.end()) skipped_.push_back(out);
+            return;
+        }
     }
+    skipped_.erase(std::remove(skipped_.begin(), skipped_.end(), out), skipped_.end());
     if (backend && backend->Transfer(*this, in, out, in_size, out_size, flags)) { ++stats.transfers; return; }
     const Color fi = ScreenFormat(flags >> 8), fo = ScreenFormat(flags >> 12);
     const uint32_t ib = uint32_t(BytesPerPixel(fi)), ob = uint32_t(BytesPerPixel(fo));
@@ -921,6 +926,13 @@ void Pica::DisplayTransfer(uint32_t in, uint32_t out, uint32_t in_size, uint32_t
         if (!pool_) pool_ = std::make_unique<Pool>();
         pool_->Run(rows);
     }
+}
+
+bool Pica::TakeSkipped(uint32_t paddr) {
+    const auto i = std::find(skipped_.begin(), skipped_.end(), paddr);
+    if (i == skipped_.end()) return false;
+    skipped_.erase(i);
+    return true;
 }
 
 void Pica::TextureCopy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap, uint32_t out_gap) {

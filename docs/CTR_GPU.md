@@ -115,7 +115,9 @@ sound keep their speed, which a software GPU at 15-25 pictures a second could no
 slower than real time); only a stall of a quarter second gives up catching up. The summary line counts the pictures
 skipped. Headless runs and frame dumps never skip. The title, 1,500 frames with an offscreen window: 59.8 frames a
 second (was 21.5), 1,757 pictures skipped; the offscreen driver's own drawing costs about 15 ms a frame, more than a
-real window's, so a real window skips fewer.
+real window's, so a real window skips fewer. The screens are double-buffered, so the buffer a skipped picture was
+meant for holds an older picture (or none yet): the screen refuses the swap to it (`Pica::TakeSkipped`) and keeps the
+one it shows. `--skip-pictures` skips every other picture headless, to test this with frame dumps.
 
 ## On the host GPU (`--renderer gpu`, the default)
 
