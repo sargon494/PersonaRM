@@ -30,7 +30,7 @@ struct FragState {
     uint32_t misc[4] = {};       // 0x0E0 (buffer updates, fog), 0x0FD buffer color, 0x104 alpha test, 0x080 texture config
     uint32_t tex[3][4] = {};     // per unit: parameters, border color, width, height (0 when nothing is bound)
     float depth[4] = {};         // scale, offset, 1 for a w-buffer, the depth buffer's largest value (0: none)
-    uint32_t extra[4] = {};      // fog color, unit 0 projected, fragment lighting read, output rounded down to (Color, +1)
+    uint32_t extra[4] = {};      // fog color, unit 0 shadow texture register, fragment lighting read, output rounded down to (Color, +1)
     float fog[128][2] = {};      // the fog table: factor, step to the next
     uint32_t light_config[4] = {};  // configuration, lights, bump (mode | unit << 4 | rebuild << 8), shadow bits
     uint32_t lookup[8][4] = {};  // d0, d1, fresnel, reflect red, green, blue, spotlight: on, input, absolute; [7] fresnel/clamp bits

@@ -1,7 +1,9 @@
 // Pixel and texel formats of the PICA200 and its tiled layout (3dbrew.org, "GPU/Textures"; ETC1 as Khronos
-// specifies it, stored as a little-endian 64-bit word).
+// specifies it, stored as a little-endian 64-bit word). Cube faces and shadow textures as Azahar draws them
+// (src/video_core/renderer_software, GPLv3 or later, THIRD_PARTY_NOTICES.md).
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "ctr/gpu/pica.h"
@@ -106,6 +108,32 @@ uint32_t DecodeTexel(uint32_t format, const uint8_t* data, uint32_t width, uint3
     case A4: return Rgba(0, 0, 0, E4(nibble));
     }
     return 0;
+}
+
+int CubeFace(float u, float v, float w, float* s, float* t, float* major) {
+    const float au = std::fabs(u), av = std::fabs(v), aw = std::fabs(w);
+    int face;
+    float x, y, m;
+    if (au > av && au > aw) { face = u > 0 ? 0 : 1; m = au; x = u > 0 ? -w : w; y = -v; }
+    else if (av > aw) { face = v > 0 ? 2 : 3; m = av; x = u; y = v > 0 ? w : -w; }
+    else { face = w > 0 ? 4 : 5; m = aw; x = w > 0 ? u : -u; y = -v; }
+    if (m == 0) m = 1;  // no direction: the middle of face 4
+    *s = x / m * 0.5f + 0.5f;
+    *t = y / m * 0.5f + 0.5f;
+    *major = m;
+    return face;
+}
+
+void ShadowWrite(uint8_t* p, uint32_t depth, uint32_t density, uint32_t reg) {
+    const uint32_t ref_z = uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2], ref_s = p[3];
+    if (depth >= ref_z) return;
+    if (density == 0) {
+        p[0] = uint8_t(depth >> 16), p[1] = uint8_t(depth >> 8), p[2] = uint8_t(depth);
+        return;
+    }
+    const float constant = PicaFloat(reg & 0xFFFF, 10, 5), linear = PicaFloat(reg >> 16, 10, 5);
+    const float s = std::clamp(float(density) / (constant + linear * (float(depth) / float(ref_z))), 0.0f, 255.0f);
+    if (uint32_t(s) < ref_s) p[3] = uint8_t(s);
 }
 
 } // namespace personarm::ctr::gpu
