@@ -634,8 +634,9 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
         int32_t x[4], y[4];
         for (int i = 0; i < n; ++i) x[i] = v[i].x, y[i] = v[i].y;
         if (Squeeze(xyw, x, y, n, f.textured, f.semi, (m_texpage & 0x1FF) | uint32_t(f.clut) << 16) != Widescreen2D::kNone) {
-            for (int i = 0; i < n; ++i) v[i].x = x[i];
-            if (m_listener) m_listener->OnSqueeze(x, n);
+            float ex[4];
+            for (int i = 0; i < n; ++i) ex[i] = SqueezedExact(v[i].x), v[i].x = x[i];
+            if (m_listener) m_listener->OnSqueeze(x, n, m_sq_hud ? nullptr : ex);
             precise = false;
             f.hud = m_sq_hud;
         }
@@ -710,6 +711,7 @@ int32_t Ps1Gpu::Squeeze(const uint32_t* xy, int32_t* x, const int32_t* y, int n,
     if (m_ws2d && m_ws2d->Scene()) {
         const int32_t cx = m_ws2d->Squeeze2D(xy, x, y, n, m_drawing.x1, m_drawing.x2, textured, semi, tex);
         if (cx == Widescreen2D::kNone) return cx;
+        m_sq_cx = cx;
         m_sq_num = m_ws2d->Num(), m_sq_den = m_ws2d->Den(), m_sq_hud = !textured || m_ws2d->KeptWidth();
         if (m_cmd_log && !m_cmd_log->empty()) {  // before the primitive's packet, the log's last entry
             const uint32_t rec[4] = {3, 0x00AB0000u, (uint32_t(cx - x0) & 0xFFFF) | uint32_t(m_ws2d->KeptWidth()) << 16,
@@ -722,6 +724,7 @@ int32_t Ps1Gpu::Squeeze(const uint32_t* xy, int32_t* x, const int32_t* y, int n,
     m_rsq_ready = false;
     m_sq_num = m_rsq_num, m_sq_den = m_rsq_den, m_sq_hud = !textured || m_rsq_keep;
     const int32_t cx = x0 + m_rsq_off;
+    m_sq_cx = cx;
     Widescreen2D::SqueezeX(x, n, cx, m_sq_num, m_sq_den, m_rsq_keep);
     return cx;
 }
@@ -876,9 +879,10 @@ void Ps1Gpu::DrawRectangle(uint8_t cmd) {
     {
         int32_t x[2] = {o.x, o.x + w}, y[2] = {o.y, o.y + h};
         if (Squeeze(nullptr, x, y, 2, f.textured, f.semi, (m_texpage & 0x1FF) | uint32_t(f.clut) << 16) != Widescreen2D::kNone) {
+            const float ex[2] = {SqueezedExact(o.x), SqueezedExact(o.x + w)};
             o.x = x[0], dw = std::max(1, x[1] - x[0]), f.hud = m_sq_hud;
             const int32_t xs[2] = {o.x, o.x + dw};
-            if (m_listener) m_listener->OnSqueeze(xs, 2);
+            if (m_listener) m_listener->OnSqueeze(xs, 2, m_sq_hud ? nullptr : ex);
         }
     }
     // E1h bits 12/13: textured rectangle X/Y flip. unverified: flipped texcoords simply decrement from u0/v0.
