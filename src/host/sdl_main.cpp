@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "achievements/achievements.h"
 #include "core/save_manager.h"
 #include "engine/engine.h"
 #include "engine/file_mods.h"
@@ -524,6 +525,24 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "[gameplay] battle_speed=%d: no battle flag known for disc %s, ignored\n", battle_speed,
                      engine.DiscSerial().empty() ? "(unrecognized)" : engine.DiscSerial().c_str());
     else if (battle_speed > 1) std::printf("[gameplay] battle_speed=%d\n", battle_speed);
+    // Achievements (docs/ACHIEVEMENTS.md): <save folder>/achievements-<game>.json. Only a player's run unlocks them: a
+    // --hidden one (tests, tools) does not, unless PRM_ACHIEVEMENTS is set.
+    const std::string& serial = engine.DiscSerial();
+    const std::string ach_game = serial == "SLPS-02785" || serial == "SLUS-01158" ? "p2ep" : serial == "SLPS-02100" ? "p2is" : "";
+    const ach::Mode ach_mode = ach::ParseMode(eff.achievements);
+    ach::Tracker achievements;
+    ach::Toaster toaster;
+    ach::P2Detector ach_detector;
+    std::vector<uint8_t> card_seen;  // memory card 1's save blocks as last seen: a change is the game saving
+    if (!ach_game.empty() && ach_mode != ach::Mode::kOff && scene_mode_addr && (!hidden || std::getenv("PRM_ACHIEVEMENTS"))) {
+        std::vector<ach::Def> defs;
+        std::string err;
+        std::error_code ec;
+        const char* base = SDL_GetBasePath();
+        if (ach::LoadDefs(ach_game, {fs::u8path(base ? base : ""), fs::current_path(ec)}, &defs, &err))
+            achievements.Open(ach_game, std::move(defs), fs::u8path(state_dir) / ("achievements-" + ach_game + ".json"));
+        else std::fprintf(stderr, "[achievements] off: %s\n", err.c_str());
+    }
 
     // Hotkeys (input.hotkeys / input.gamepad_hotkeys): every host action, "Ctrl+S"-style chords on the keyboard,
     // hotkey button + another on a gamepad. F1-F4 cycle a gameplay option live and write it to settings.json.
@@ -816,6 +835,26 @@ int main(int argc, char** argv) {
         ForceTextWindows(text_force, [&](uint32_t a, int n) { return engine.Read(a, uint32_t(n)); },
                          [&](uint32_t a, uint32_t v, int n) { engine.Write(a, v, uint32_t(n)); });
         run_ns += SDL_GetTicksNS() - run_t0;
+        if (achievements.Active()) {
+            bool saved = false;
+            if (!card_path[0].empty()) {
+                // blocks 1-15 only: the game also writes a frame of block 0 (the directory's) at boot
+                const std::vector<uint8_t>& d = cards[0].Data();
+                const size_t from = 64 * MemoryCard::kFrameSize;
+                saved = !card_seen.empty() && !std::equal(d.begin() + from, d.end(), card_seen.begin());
+                if (saved || card_seen.empty()) card_seen.assign(d.begin() + from, d.end());
+            }
+            const int64_t now_s = int64_t(std::time(nullptr));
+            const uint32_t mode = engine.Read(scene_mode_addr, 4);
+            static uint32_t seen = ~0u;  // PRM_ACHIEVEMENTS=trace: what the detectors read, when it changes
+            if (!std::strcmp(std::getenv("PRM_ACHIEVEMENTS") ? std::getenv("PRM_ACHIEVEMENTS") : "", "trace") && (mode != seen || saved))
+                seen = mode, std::printf("[achievements] frame %llu: scene mode 0x%X%s\n", (unsigned long long)engine.GetFrameCount(), mode, saved ? ", card saved" : "");
+            ach_detector.Step(achievements, mode, saved, now_s);
+            achievements.Play(1.0 / 60, now_s);
+            if (!achievements.toasts.empty()) std::printf("[achievements] at frame %llu\n", (unsigned long long)engine.GetFrameCount());
+            for (; !achievements.toasts.empty(); achievements.toasts.pop_front())
+                if (ach_mode == ach::Mode::kOn) toaster.Push(achievements.toasts.front());
+        }
 
         engine.TakeAudio(pcm);
         audio_samples += pcm.size();
@@ -1126,6 +1165,7 @@ int main(int argc, char** argv) {
                     }
                     SDL_SetRenderScale(renderer, 1.f, 1.f);
                 }
+                if (toaster.Busy()) ui::Render(renderer, toaster.Frame(SDL_GetTicks(), float(win_w), float(win_h)));  // achievement pop-up
                 if (window_shot && (window_shot_frame ? frame >= window_shot_frame : ta > 0.9f) && !window_shot_done)  // hidden QA hook, after the overlay
                     if (SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr)) {
                         window_shot_done = SDL_SaveBMP(shot, window_shot), SDL_DestroySurface(shot);
@@ -1154,6 +1194,7 @@ int main(int argc, char** argv) {
     }
 
     write_recording(engine.GetFrameCount());
+    achievements.Save();  // the play time since the last minute
     if (interp_frames)
         std::printf("[interp] %llu synthesized pictures, %.3f ms each\n", (unsigned long long)interp_frames,
                     double(interp_ns) / 1e6 / double(interp_frames));

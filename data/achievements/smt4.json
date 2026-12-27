@@ -1,0 +1,9 @@
+{
+  "game": "smt4",
+  "achievements": [
+    {"id": "first_victory", "title": "Baptism of Fire", "description": "Win a battle and earn experience.", "hidden": false, "icon": "battle"},
+    {"id": "first_spend", "title": "Money Talks", "description": "Pay Macca for the first time, to a shop or a demon.", "hidden": false, "icon": "macca"},
+    {"id": "play_1h", "title": "Settling In", "description": "Play for one hour.", "hidden": false, "icon": "clock"},
+    {"id": "play_10h", "title": "Devoted", "description": "Play for ten hours.", "hidden": false, "icon": "clock"}
+  ]
+}

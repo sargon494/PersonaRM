@@ -12,6 +12,10 @@ LICENSE
 PersonaRM
 README.md
 THIRD_PARTY_NOTICES.md
+data/achievements/p2ep.json
+data/achievements/p2is.json
+data/achievements/smt4.json
+data/achievements/smt4a.json
 docs/LAUNCHER.md
 docs/NATIVE_CODE.md
 docs/SETTINGS.md

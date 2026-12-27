@@ -3,10 +3,12 @@
 #undef NDEBUG
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 
+#include "achievements/achievements.h"
 #include "host/ingame_pages.h"
 #include "loader/png_codec.h"
 #include "menu_pages.h"
@@ -49,7 +51,36 @@ static void Shot(const char* name, int w, int h, ui::Menu& m, Build build, const
     SDL_DestroySurface(s);
 }
 
+// The achievement pop-up (src/achievements) drawn by the same commands, offscreen: the card bottom-right, its red
+// accent and the gold trophy where the layout puts them.
+static void ToastShot(int w, int h) {
+    SDL_Surface* s = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_ABGR8888);
+    SDL_Renderer* r = SDL_CreateSoftwareRenderer(s);
+    CHECK(s && r);
+    Backdrop(r, w, h);
+    ach::Toaster t;
+    t.Push("Into the Fray");
+    t.Frame(0, float(w), float(h));
+    ui::Render(r, t.Frame(1000, float(w), float(h)));  // fully in
+    SDL_RenderPresent(r);
+    const int u = std::max(1, h / 540), x = w - 8 * u - 240 * u, y = h - 8 * u - 40 * u;
+    auto px = [&](int ax, int ay) { return static_cast<const uint8_t*>(s->pixels) + size_t(ay) * s->pitch + size_t(ax) * 4; };
+    const uint8_t* accent = px(x + u / 2, y + 20 * u);
+    CHECK(accent[0] == 0xd7 && accent[1] == 0x17 && accent[2] == 0x2a);
+    const uint8_t* cup = px(x + 22 * u, y + 15 * u);
+    CHECK(cup[0] == 0xe8 && cup[1] == 0xb8 && cup[2] == 0x4a);
+    if (const char* dir = std::getenv("PRM_MENU_SHOTS")) {
+        const std::string path = std::string(dir) + "/achievement_toast_" + std::to_string(h) + "p.png";
+        CHECK(PngCodec::EncodeToFile(path, uint32_t(w), uint32_t(h), static_cast<const uint8_t*>(s->pixels)));
+        std::printf("wrote %s\n", path.c_str());
+    }
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(s);
+}
+
 int main() {
+    ToastShot(1920, 1080);
+    ToastShot(1280, 720);
     host::P2Menu p;
     p.title = "Persona 2 (SLUS-01158)", p.how = "Running its recompiled code", p.serial = "SLUS-01158", p.from_launcher = true;
     p.edit = p.started = host::DefaultSettings();
