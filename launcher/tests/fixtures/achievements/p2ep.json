@@ -1,0 +1,7 @@
+{"game":"p2ep","achievements":[
+  {"id":"first_step","title":"First Step","description":"Leave the starting room."},
+  {"id":"second_step","title":"Second Step","description":"Walk a little further."},
+  {"id":"long_road","title":"Long Road","description":"Keep going for a long while.","icon":"road"},
+  {"id":"secret_door","title":"Secret Door","description":"Open a door nobody mentioned.","hidden":true},
+  {"id":"far_shore","title":"Far Shore","description":"Reach the other side."}
+]}
