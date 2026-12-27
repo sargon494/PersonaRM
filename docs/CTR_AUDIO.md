@@ -48,7 +48,11 @@ ours are compared with; structure layouts from 3dbrew.org ("DSP Memory Region").
 - **Output.** `Runtime::audio_out` (stereo, 32,728 Hz, at most a second kept). `personarm_ctr run` writes it to a WAV
   with `--dump-audio` and, built with SDL3 and without `--mute`, queues it on an SDL audio stream, which resamples to
   the device's rate (the same SDL setup as the PS1 host's); the run is then paced by the sound, a tenth of a second
-  ahead at most. `--mute` opens no audio device. Test runs always pass `--mute`.
+  ahead at most. A window also keeps the console's frame clock; whenever the stream holds less than 50 ms it runs
+  frames without waiting until it holds that again, so a late frame eats into that lead instead of playing a gap (paced
+  by the clock alone the stream held under one frame, and IV: Apocalypse's opening movie, whose decoder takes 12-20 ms
+  of a 16.7 ms frame, sounded distorted in a window while its `--dump-audio` was clean). A run slower than the console
+  for long still plays gaps. `--mute` opens no audio device. Test runs always pass `--mute`.
 
 Not done (each a `shortcut:` or a stop in the code): the AAC decoder on pipe 3 stops the run with a message (SMT IV
 does not use it to the title); the firmware's polyphase interpolation plays as linear; the compressor, DSP status

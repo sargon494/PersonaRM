@@ -520,6 +520,10 @@ static int Run(int argc, char** argv) {
             late = due_ns && now > due_ns + frame_ns ? late + 1 : 0;
             due_ns += frame_ns;
             if (due_ns == frame_ns || now > due_ns + 15 * frame_ns) due_ns = now;  // the next frame starts now, without a wait
+            // the sound about to run dry after late frames: no wait until it is three frames ahead again. Paced by the clock
+            // alone it stayed under a frame ahead, and each late frame (the opening movie's decoder takes most of one)
+            // played a gap, heard as distorted sound; --dump-audio has none
+            if (!paused && sound.Short(0.05)) due_ns = now;
             if (due_ns > now) SDL_DelayPrecise(due_ns - now);
             if (pacing) {
                 const Uint64 end = SDL_GetTicksNS();

@@ -40,12 +40,23 @@ public:
     void Put(std::vector<int16_t>& pcm) {
         if (wav_ && !pcm.empty()) { std::fwrite(pcm.data(), 2, pcm.size(), wav_); bytes_ += uint32_t(pcm.size() * 2); }
 #ifdef PRM_HAVE_SDL3
-        if (stream_ && !pcm.empty()) {
+        fed_ = !pcm.empty();
+        if (stream_ && fed_) {
             SDL_PutAudioStreamData(stream_, pcm.data(), int(pcm.size() * 2));
             for (int i = 0; i < 1000 && SDL_GetAudioStreamQueued(stream_) > int(audio::kSampleRate) * 4 / 10; ++i) SDL_Delay(1);
         }
 #endif
         pcm.clear();
+    }
+    // the speakers have less than `seconds` of the game's sound left to play; false muted, or when the last frame
+    // brought none (the DSP not started, the pause menu)
+    bool Short(double seconds) const {
+#ifdef PRM_HAVE_SDL3
+        return stream_ && fed_ && SDL_GetAudioStreamQueued(stream_) < int(seconds * audio::kSampleRate) * 4;
+#else
+        (void)seconds;
+        return false;
+#endif
     }
     void Gain(float g) {  // the pause menu: 0 while it is open, its Volume after
 #ifdef PRM_HAVE_SDL3
@@ -75,6 +86,7 @@ private:
     float gain_ = 1.0f;
 #ifdef PRM_HAVE_SDL3
     SDL_AudioStream* stream_ = nullptr;
+    bool fed_ = false;
 #endif
 };
 
