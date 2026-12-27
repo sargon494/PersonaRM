@@ -3,7 +3,6 @@
   "achievements": [
     {"id": "journey_begins", "title": "The Story Begins", "description": "Begin your story in Sumaru City.", "hidden": false, "icon": "field"},
     {"id": "first_battle", "title": "Into the Fray", "description": "Face your first battle.", "hidden": false, "icon": "battle"},
-    {"id": "first_victory", "title": "Spoils of War", "description": "Win a battle and come away with experience.", "hidden": false, "icon": "battle"},
     {"id": "first_save", "title": "Memories Kept", "description": "Save your game to a memory card.", "hidden": false, "icon": "save"},
     {"id": "level_10", "title": "Finding Your Feet", "description": "Raise the lead character to level 10.", "hidden": false, "icon": "level"},
     {"id": "level_25", "title": "Seasoned", "description": "Raise the lead character to level 25.", "hidden": false, "icon": "level"},

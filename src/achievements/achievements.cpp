@@ -184,7 +184,8 @@ void P2Detector::Step(Tracker& t, const P2State& s, int64_t now_s) {
     }
     if (s.level <= 99) Thresholds(t, s.level, {{10, "level_10"}, {25, "level_25"}, {50, "level_50"}, {75, "level_75"}, {99, "level_99"}}, now_s);
     if (s.money <= 99999999u) Thresholds(t, s.money, {{50000, "yen_50k"}, {1000000, "yen_1m"}, {10000000, "yen_10m"}}, now_s);
-    if (s.area == 296) t.Unlock("velvet_room", now_s);  // Innocent Sin's Velvet Room (docs/INNOCENT_SIN.md)
+    // Innocent Sin's Velvet Room: one area per door: 379 (the first visit, from the Hirasaka shops), 296 (the later one in docs/INNOCENT_SIN.md)
+    if (s.area == 379 || s.area == 296) t.Unlock("velvet_room", now_s);
 }
 
 void Smt4Detector::Step(Tracker& t, const ReadMem& read, int64_t now_s) {

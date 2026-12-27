@@ -113,7 +113,7 @@ static void TestDetectors(const fs::path& dir) {
     CHECK(t.Unlocked("first_battle") && t.Unlocked("first_save") && !t.Unlocked("first_victory"));
     s.scene_mode = 1, s.card_written = false;
     p2.Step(t, s, 1);  // back in the field, the result screen not over yet
-    s.exp = 42, s.level = 10, s.money = 50000, s.area = 296;
+    s.exp = 42, s.level = 10, s.money = 50000, s.area = 379;
     p2.Step(t, s, 1);
     CHECK(t.Unlocked("first_victory") && t.Unlocked("level_10") && !t.Unlocked("level_25") && t.Unlocked("yen_50k") && !t.Unlocked("yen_1m"));
     CHECK(t.Unlocked("velvet_room"));

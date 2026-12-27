@@ -98,9 +98,9 @@ scripts of `docs/examples` end with 5,000 yen and the protagonist at level 1 (EP
 |---|---|---|
 | `journey_begins` | The Story Begins | the scene mode is 1 (the town field: the story's first scene runs there) |
 | `first_battle` | Into the Fray | the scene mode is a battle (`& 0xFF == 2`, 0x1002) |
-| `first_victory` | Spoils of War | the protagonist's EXP grows after a battle scene (a save loaded changes it with no battle before) |
+| `first_victory` (IS) | Spoils of War | the protagonist's EXP grows after a battle scene (a save loaded changes it with no battle before). Left out of EP until a won battle is run there |
 | `first_save` | Memories Kept | the game writes a save block (blocks 1-15) of the card in slot 1; the frame of block 0 it writes at boot does not count |
-| `velvet_room` (IS) | A Room Between Worlds | the area is 296, the Velvet Room (docs/INNOCENT_SIN.md) |
+| `velvet_room` (IS) | A Room Between Worlds | the area is 379 (the first visit, from the Hirasaka shops) or 296 (the later visit in docs/INNOCENT_SIN.md): each Velvet Room door has its own area |
 | `level_10` .. `level_99` | Finding Your Feet, Seasoned, Veteran of the Other Side, Beyond the Ordinary, Nothing Left to Learn | the protagonist's level reaches 10 / 25 / 50 / 75 / 99 |
 | `yen_50k` / `yen_1m` / `yen_10m` | Rainy Day Fund / Sumaru Millionaire / Deep Pockets | money reaches 50,000 / 1,000,000 / 10,000,000 yen |
 | `play_1h` / `play_10h` | Settling In / Devoted | `play_seconds` reaches 3,600 / 36,000 (emulated frames / 60) |
@@ -132,7 +132,8 @@ the Centaur's bit is the only new one. The field object for Tokyo is docs/SMT4_M
 | `iv_legacy` | Echoes of Another Hero | the game's own save data holds `sdds4game0.sav` with the "DDS4GAME" header and a IV hero's name at 0x80: the file the title menu's IV save import writes |
 | `play_1h` / `play_10h` | Settling In / Devoted | as above |
 
-Its save block in memory is not mapped yet, so battles, money and levels are left out for now.
+Its save block in memory is not mapped yet, so battles, money and levels are left out for now. A new game does not
+write `sdds4game0.sav` (checked to the title's Load menu, f4 500).
 
 ## Checked
 
@@ -150,10 +151,13 @@ Headless, muted, on copies in a scratch folder (`PRM_ACHIEVEMENTS=trace`):
 | SMT IV (USA) | the owner's later save (level 6, three demons, 580 Macca) loaded with the tour's `load.txt` | `level_5` and `first_ally` at f921, when the save is in memory; nothing else |
 | SMT IV (USA) | the same, the field object poked to map 41 at f1 550 (`PRM_CTR_POKE`, the map tour's warp) | `tokyo` at f1 551; the frame at f1 990 shows Tokyo's burnt-out streets |
 | SMT IV (USA) | the same, with the level (99), Macca (1,000,000), the 24 stock ids and 104 demon-met bits poked at f1 560-1 580 | every level, Macca, stock and met achievement on the frame after its poke: the detectors read the right words; no scripted play reaches those values |
+| IS (translated image) | `is_tr_story_to_prison.txt` + `is_tr_prison_to_school_dungeon.txt` with the boot harness to f167 500 (state), loaded as slot 0 | `velvet_room` on its first frame (area 379, Igor on screen) |
+| IS (translated image) | the same scripts to f185 000 (state), then `personarm_sdl` playing the rest of the dungeon script | `first_battle` f185 654 (the first random battle), `first_victory` f188 914 (EXP 0 to 3; 270 yen won at f188 824) |
+| IS (translated image), EP (JP disc 1) | those states with the protagonist's level byte poked to 99 and money to 10,000,000 (`personarm --poke-at`) | every level and money achievement on the first frame: the detector reads both discs' words; no scripted play reaches those values |
+| IV: Apocalypse (USA) | new save folder with the owner's IV save copied beside it; title menu, Import SMTIV Save, A through the prompts | `iv_legacy` f5 280, when the game writes `sdds4game0.sav` (256 bytes, the IV hero's name at 0x80) |
 
-Not checked in a run yet (work in progress): Persona 2's `first_victory`, `velvet_room`, levels and money (the
-detector is unit-tested and the addresses were read in RAM dumps, but no run has crossed them yet), and IV:
-Apocalypse's `iv_legacy` (the owner's imported file matches the check; the import has not been replayed headless).
+Eternal Punishment's `first_victory` is left out: no scripted battle there is won yet (the warp battles are lost),
+so its EXP word was never seen growing.
 
 The pop-up's look is checked offscreen by `unit_test_ingame_menu_render` (`PRM_MENU_SHOTS=<dir>` writes it as a PNG).
 
