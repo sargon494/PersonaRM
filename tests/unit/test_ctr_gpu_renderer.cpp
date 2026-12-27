@@ -184,6 +184,27 @@ static void TestDraws(PicaGpu& gpu) {
             Quad(p, kFull, uv);
         }, 2) <= 2);
     }
+    // a 32x32 texture of three levels drawn 2.6 texels a pixel: nearest level, then linear between levels, min filter
+    // linear, mag filter nearest
+    for (uint32_t mip : {0u, 1u << 24}) {
+        CHECK(Compare(gpu, color, 64 * 32 * 4, [&](Pica& p) {
+            Setup(p, 64, 32, color, 0x1F1F0D0C);
+            for (int k = 0; k < 3; ++k)
+                for (uint32_t y = 0; y < uint32_t(32 >> k); ++y)
+                    for (uint32_t x = 0; x < uint32_t(32 >> k); ++x)
+                        EncodeColor(Color::RGBA8, 0xFF000000 | (x * 7 + uint32_t(k) * 40) | (y * 7) << 8 | uint32_t(k) * 100 << 16,
+                                    p.Memory(kBase + 0x30000 + uint32_t(TextureLevelOffset(32, 32, k)) * 4 + TiledOffset(x, y, 32 >> k, 4), 4));
+            W(p, 0x0C0, 0x00030003);
+            W(p, 0x080, 1);
+            W(p, 0x082, 32 << 16 | 32);
+            W(p, 0x083, 2u << 12 | 2u << 8 | 4u | mip);
+            W(p, 0x084, 15u << 16);
+            W(p, 0x085, (kBase + 0x30000) >> 3);
+            W(p, 0x08E, 0);
+            const float uv[4][4] = {{0, 0, 0, 1}, {5.2f, 0, 0, 1}, {0, 2.6f, 0, 1}, {5.2f, 2.6f, 0, 1}};
+            Quad(p, kFull, uv);
+        }, 2) <= 2);
+    }
     // alpha blending over a filled buffer, then fog
     CHECK(Compare(gpu, color, 64 * 32 * 4, [&](Pica& p) {
         Setup(p, 64, 32, color, 0x0B0A0908);
@@ -205,6 +226,36 @@ static void TestDraws(PicaGpu& gpu) {
         const float col[4][4] = {{1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1}};
         Quad(p, corners, col);
     }, 3) <= 3);
+}
+
+// A movie picture (y2r:u's, Pica::MoviePicture) enlarged: smooth is the software's bilinear, sharp (Catmull-Rom)
+// keeps a gradient within a step or two of it; off leaves the game's own nearest sampling.
+static void TestMovie(PicaGpu& gpu) {
+    const uint32_t color = kBase + 0x10000, tex = kBase + 0x30000;
+    // the GPU's draw asks for nearest (as SMT IV does), the software's for `sw_filter`
+    auto run = [&](uint32_t sw_filter, int tolerance) {
+        return Compare(gpu, color, 64 * 32 * 4, [&](Pica& p) {
+            Setup(p, 64, 32, color, 0x1F1F0D0C);
+            for (uint32_t y = 0; y < 8; ++y)
+                for (uint32_t x = 0; x < 8; ++x) EncodeColor(Color::RGBA8, 0xFF000000 | x * 30 | (y * 30) << 8, p.Memory(tex + TiledOffset(x, y, 8, 4), 4));
+            p.MoviePicture(tex, 0, 8, 8);
+            W(p, 0x0C0, 0x00030003);
+            W(p, 0x080, 1);
+            W(p, 0x082, 8 << 16 | 8);
+            W(p, 0x083, p.backend ? 0 : sw_filter);  // clamped to the edge
+            W(p, 0x085, tex >> 3);
+            W(p, 0x08E, 0);
+            const float uv[4][4] = {{0, 0, 0, 1}, {1, 0, 0, 1}, {0, 1, 0, 1}, {1, 1, 0, 1}};
+            Quad(p, kFull, uv);
+        }, tolerance);
+    };
+    gpu.movie_filter = 1;
+    CHECK(run(2, 2) <= 2);
+    gpu.movie_filter = 2;
+    CHECK(run(2, 12) <= 12);  // a gradient is kept inside; the edges clamp
+    gpu.movie_filter = 0;
+    CHECK(run(0, 2) <= 2);
+    gpu.movie_filter = 2;
 }
 
 // A band of whole rows filled over a drawn buffer (SMT IV under a movie): filled on the GPU in its place, and memory's
@@ -338,6 +389,7 @@ int main() {
         SDL_Quit();
         return 0;
     }
+    TestMovie(gpu);
     TestDraws(gpu);
     TestBandFill(gpu);
     TestDrawnTexture(gpu);

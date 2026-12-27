@@ -20,6 +20,7 @@ constexpr uint32_t kConfigVaddr = 0x1FF80000, kSharedPageVaddr = 0x1FF81000;
 constexpr uint32_t kTlsVaddr = 0x1FF82000, kTlsSize = 0x200, kIpcOffset = 0x80, kStaticBuffersOffset = 0x180;
 constexpr uint32_t kHeapVaddr = 0x08000000, kSharedMemoryVaddr = 0x10000000, kStackTop = 0x10000000;
 constexpr uint32_t kLinearVaddr = 0x14000000, kLinearSize = 0x08000000;  // kernels before 2.44
+constexpr uint32_t kNewLinearVaddr = 0x30000000;                          // 2.44 on (SMT IV: Apocalypse)
 constexpr uint32_t kAppBytes = 64u << 20;                                 // memory mode 0
 
 enum class Region { Application, System, Base };

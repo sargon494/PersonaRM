@@ -122,6 +122,32 @@ static void B5(Context* c) { Svc(c, 0x7E, 0x100018); }
 static void T0(Context* c) { c->r[0] = 1000; c->r[1] = 0; Svc(c, 0x0A, 0x200004); }
 static void T1(Context* c) { c->r[15] = kThreadExit; c->exit = EXIT_UNWIND; c->budget -= 1; }
 
+// 0x300000: a linear heap block (ControlMemory, op 3 | linear), then GetProcessInfo(type 20), then a stop
+static void L0(Context* c) { c->r[0] = 0x10003; c->r[1] = c->r[2] = 0; c->r[3] = 0x1000; Svc(c, 0x01, 0x300004); }
+static void L1(Context* c) { c->r[9] = c->r[1]; c->r[1] = 0xFFFF8001u; c->r[2] = 20; Svc(c, 0x2B, 0x300008); }
+static void L2(Context* c) { c->r[10] = c->r[1]; c->r[11] = c->r[2]; Svc(c, 0x7E, 0x30000C); }
+
+// kernels from 2.44 on (SMT IV: Apocalypse) put the linear heap at 0x30000000, and the game asks where it is
+static void TestLinearHeap() {
+    static const Entry entries[] = {{0x300000, L0}, {0x300004, L1}, {0x300008, L2}};
+    for (uint32_t base : {kLinearVaddr, kNewLinearVaddr}) {
+        auto rt = std::make_unique<Runtime>();
+        g_rt = rt.get();
+        rt->library.entries = entries;
+        rt->library.count = 3;
+        rt->linear_base = base;
+        uint32_t pa = 0;
+        CHECK(rt->mem.Allocate(Region::Application, 0x1000, true, &pa));
+        rt->mem.Map(kStackTop - 0x1000, pa, 0x1000, true);
+        rt->CreateThread("main", 0x300000, kStackTop, 0, 0x30);
+        for (int i = 0; i < 3 && rt->RunFrame();) ++i;
+        const Thread& t = *rt->threads[0];
+        CHECK(rt->stop == "svc 0x7E is not implemented");
+        CHECK(t.ctx.r[9] - base < kLinearSize && rt->mem.PhysicalOf(t.ctx.r[9]) == kFcramPaddr + (t.ctx.r[9] - base));
+        CHECK(t.ctx.r[10] == uint32_t(kFcramPaddr - base) && t.ctx.r[11] == 0);
+    }
+}
+
 static void TestKernel() {
     static const Entry entries[] = {{0x100000, B0}, {0x100004, B1}, {0x100008, B2}, {0x10000C, B3},
                                     {0x100010, B4}, {0x100014, B5}, {0x200000, T0}, {0x200004, T1}};
@@ -375,6 +401,7 @@ int main() {
     TestIpc();
     TestRomFs();
     TestKernel();
+    TestLinearHeap();
     TestInputScript();
     TestHid();
     TestSaveArchive();

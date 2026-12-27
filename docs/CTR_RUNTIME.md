@@ -581,6 +581,59 @@ game: Back to the launcher (exit 0), Quit with `PRM_LAUNCHER=1` (3), Quit withou
 (0), hidden window, GPU renderer, sound on through SDL's dummy driver. All four pass on a Debug build (the debug CRT,
 whose reports a debug `personarm_ctr` sends to stderr instead of a dialog); with the double free of PR 186 put back,
 all four crash.
+
+## Movies at full speed
+
+**Where a movie's time went.** Timers around each part of a frame (headless, `--fixed-clock --mute`, GPU renderer,
+the movie after the name, frames 7,200-9,000, owner's PC): 21 ms of game code, 3 ms of GPU, 1.5 ms of y2r, 0.1 ms
+in the interpreter (3,000 instructions a frame, budget tails: not worth hints) and about nothing in gsp, dsp and fs.
+The game code is two threads that run 4.2 of the frame's 4.5 million cycles:
+
+- the main thread (priority 48), 0.9 million instructions a frame: the pixel work (`uhadd8`, `uqsub8`, `sel` and the
+  rest, a third of its time in `media_parallel` alone) and the y2r calls;
+- the movie player's thread (priority 49, the lowest), 3.3 million: its loop at `0x0034FDA4` waits on a light event
+  the player leaves signalled, so it calls the player's update (`0x003513DC`) back to back and takes every cycle the
+  others leave, as on the console. Much of that is polling, but there is no svc in the loop to skip from: capped at
+  2 million cycles a frame it already shows one picture late, so only faster code makes it cheaper.
+
+A sampling profile put no single place above 12% of that thread: TinyCC's code is slow everywhere, 5.4 ns a guest
+instruction. Each named variable lives in memory, so the recompiler's one-instruction blocks were a chain of stores
+and loads each waiting on the one before.
+
+**What changed.**
+
+- `prepare` simplifies the generated C before compiling it (`SimplifyGeneratedC`, prepare.cpp): in a block made only
+  of `uint32_t` temporaries, plain assignments and guest stores, a temporary used once (or a register or constant)
+  goes into the statement that uses it, so `{ uint32_t b = 0x10u; uint32_t a = reg0_; uint32_t r = a + b; reg0_ = r; }`
+  becomes `reg0_ = ((uint32_t)(reg0_ + 0x10u));`. A temporary is not moved past an assignment to what it reads, and
+  one with side effects (a guest load) only into the next statement with nothing else with side effects in
+  between, so the order of loads, stores and faults stays as written. Any other block is left as it is.
+- A load or store whose address has no side effects uses `mem_read32_p` and the rest (recomp.h), which read the
+  address again where they need it instead of keeping it in a variable.
+- `media_parallel` and `media_select` are macros: the generated code names the operation with constants, so the
+  word form is picked while compiling instead of a call that tests them.
+- y2r reads its planes straight into place (no `push_back` per byte) and converts row by row.
+
+The library is 183 MB instead of 209, compiles in the same 28 s, and the cache key changes once (`simplified 2`).
+`unit_test_ctr` checks the rewrite's output and compiles blocks of each kind with libtcc and runs them.
+
+**Measured** (owner's PC with another agent's game runs going, so a few ms either way; each scene from a save state
+at its start, ms per frame over the scene with `time:`, before = v0.4.1's runtime and library):
+
+| scene | frames | GPU renderer before / after | game code | software before / after | game code |
+|---|---|---|---|---|---|
+| title logos | 950-1,600 | 9.5 / 13.2 (GPU-bound, noise) | 2.2 -> 1.4 | 27.2 / 24.9 | 1.7 -> 1.2 |
+| the movie after the name | 6,950-9,050 | 28.5 / **17.3** | 23.2 -> 12.6 | 19.4 / **12.6** | 15.8 -> 9.4 |
+| the opening | 19,400-24,550 | 24.2 / **14.8** | 19.0 -> 11.1 | 21.7 / **15.6** | 17.6 -> 11.6 |
+
+On a quieter run of the same build the opening took 12.1 ms a frame (GPU) and the movie after the name 13.9: both
+movies now run at 60 frames a second with room for the window. In every pair the sound is the same bytes and the
+dumped frames are identical; the story tour reaches every goal on both renderers (GPU 3x: newgame 100 fps,
+battle1 126, battle2 156, reload 216; software: 36, 28, 28, 51).
+
+Not done: skipping the player thread's polling (above); a better compiler for the hot functions, as none is
+installed on a player's PC; rotation in y2r, still not asked for.
+
 ## The story tour and known issues on the way
 
 `tools/smt4_tour/smt4_tour.py` plays the steps of `tools/smt4_tour/steps.json` headless and muted with
@@ -598,18 +651,45 @@ crashes and hangs. The scripts are button timelines (`tools/smt4_tour/scripts/`)
 fps is not the real speed and a screen that keeps an old picture (the field menu's top screen shows the field
 behind its tiles) shows black there.
 
+A probe without a box reads the guest's memory at its frame (`PRM_CTR_DUMPMEM`) instead of a colour: the field's
+state (0x15 walking, none in a battle: the field object at `0x447E28` is gone), map and sub (+0x2C / +0x30), and the
+player's position within a radius (x, z of the camera's target at `0x49F170` / `0x49F178`; the camera itself is at
+`0x49F164` / `0x49F16C`; found by diffing dumps taken while walking).
+
+**Walking scripts** come from `tools/smt4_tour/nav.py`: from a state in the field it walks toward points in closed
+loop, 40 frames a round (load the state, hold the circle pad, save a state, read memory), along the shortest path on
+the area's floor taken from its collision file (`map/mNNN/aNNN_SS.col`, from `personarm_ctr extract --romfs`:
+vertices, normals, quads and triangles; floors face up, walls are the vertical polygons over 80 units tall, kept two
+cells of 25 units away). The pad is camera-relative, so each round turns the wanted direction by the camera's.
+Events (Hope's calls) get A every 20 frames, battles Talk with `--talk`. Every input is written with its frame, and
+since `--fixed-clock` runs repeat, the lines played from the same start walk the same way: the steps below were made
+so, and their memory probes pass from the game save as they did in the closed loop. About 6 s a round.
+
 | step | from | what it does | goal frames | GPU 3x fps | software fps |
 |---|---|---|---|---|---|
 | newgame | empty save | New Game to the capital (docs above) | 30,000 | 97 | 30 |
 | battle1 | owner's save | Load Game; the tutorial battle won (~4,000); the field menu: Skill, Item, Stock, Equip, Status, Quest, Burroughs; Save over slot 1 (~6,300) | 6,450 | 61 | 29 |
 | battle2 | battle1's save | Load Game; a battle at ~2,250; Talk to the Centaur, which joins (~4,350); battle won (~5,400); Healing Water from the Item menu, Stock, Save (~8,600) | 8,700 | 102 | 25 |
 | reload | battle2's save | Load Game: the field with the Centaur in the party (~1,500) | 1,600 | 132 | 43 |
+| naraku | battle2's save | Load Game; walk Naraku's 1st stratum north and round the upper ring (memory: at (980, -1073) at 1,901); Hope calls (~2,020): the zone west is beyond the training area; A through it, the game walks Flynn back to (240, -1350) (~2,430) | 2,700 | 131-162 | 36 |
+| talk | battle2's save | Load Game; walk north and east; a Gryphon strikes first (~1,942); Talk and A through its questions and its demand for an item; it leaves a gift instead of joining (a demon above the hero's level does not join); the field again at (1282, -823) (~4,230) | 4,300 | 57-108 | 23 |
 
-Every step reaches its goals on both renderers. No unimplemented service call and no `stopped:` line on the way.
-The battles and menus run all in generated code (0 instructions interpreted); the movie of New Game interprets
-9.9 million. Not reached by script yet: the rest of the Naraku training (walking a 3D maze by timeline is the
-next thing), a shop, the overworld and the first boss. The map tour (docs/SMT4_MAP_TOUR.md) loads every field
-area, overworld included, without playing there.
+Every step reaches its goals on both renderers (the GPU renderer at 3x; the ranges are runs on the owner's PC while
+it was in use). No unimplemented service call and no `stopped:` line on the way. The battles, menus, walks and
+Hope's call run all in generated code (0 instructions interpreted); the movie of New Game interprets 9.9 million.
+
+**Not reached yet, and why.** The story asks for Training Exercise II before the rest of Naraku (the quest menu:
+recruit three demons; the party has the Centaur only), and the demons met on the 1st stratum so far (a Gryphon) are
+above Flynn's level 2, so Talk ends with a gift, not a recruit. Until the party is levelled or a lower demon is met,
+the first boss (Training III and on), the way back to the capital and its shop, and the overworld as a story step
+stay out of reach; the west of the stratum is closed by Hope's call (the `naraku` step), the east room is behind a
+door. A warp to the overworld (map 41) from Naraku loads its streets but leaves Flynn on the Naraku camera and below
+the ground even with his position poked (`0x4BCCEC`..`0x4BCD18`, four copies): not a story step, left out. The map
+tour (docs/SMT4_MAP_TOUR.md) loads every field area, overworld included, without playing there.
+
+Seen on the way, the same on both renderers (so not a renderer's difference; real hardware would tell whether it
+is the game's look): the demons walking the field are drawn as blocks of cyan and white noise, and the bottom
+screen in Naraku is grey static with a few dots (the map app is not installed yet at this point of the story?).
 
 Known issues on the way (repro: step or tour command, frame):
 
@@ -629,9 +709,12 @@ Known issues on the way (repro: step or tour command, frame):
   (the area's script expects story state a door sets up), not the runtime's; to look at when the story gets there.
 - **`m036_03` is one flat white picture** after a warp, and warps after it are not taken; maps 42 and 43 (the
   overworld's `map/L002`, `L003`) show the same picture as 41: the warp may need another field for them.
-- **Not drawn yet** in every 3D area: cube and shadow textures and projected textures (docs/CTR_GPU.md); the
-  software renderer counts ~40,000-700,000 commands not implemented per 20 areas, the GPU renderer's count is lower
-  because it draws more of them.
+- **Shadows** (docs/CTR_GPU.md, "Shadows and cube maps"): every 3D area draws shadow passes and samples shadow
+  textures (the hero's self-shadow). Before they were drawn, the map tour counted 295,899-873,705 commands not
+  implemented per 20 areas on the software renderer and 1,761-5,310 on the GPU renderer; now 0 on both, in every
+  area and in `battle1` / `battle2` (17,672 and 19,578 before on the GPU renderer). The two renderers' frames agree as
+  before (largest difference 3.45, `m031_03`); the title and the battle scenes draw the same pictures as before.
+  Mipmaps and the min filter are read since (docs/CTR_GPU.md, "Mipmaps and the min filter").
 
 ## Runtime layout (`src/ctr/`)
 

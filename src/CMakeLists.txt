@@ -185,6 +185,9 @@ file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ctr_recomp_h.cpp CONTENT
 add_library(personarm_ui STATIC ui/ingame_menu.cpp ui/ingame_menu.h)
 target_include_directories(personarm_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(personarm_ui PUBLIC cxx_std_17)
+# Achievements both game hosts share (achievements/achievements.h, docs/ACHIEVEMENTS.md): no SDL either.
+add_library(personarm_achievements STATIC achievements/achievements.cpp achievements/achievements.h)
+target_link_libraries(personarm_achievements PUBLIC personarm_ui personarm_core)
 
 add_library(personarm_ctr_lib STATIC ctr/cartridge.cpp ctr/cartridge.h ctr/prepare.cpp ctr/prepare.h ctr/settings.cpp ctr/settings.h ${CMAKE_CURRENT_BINARY_DIR}/ctr_recomp_h.cpp
     ctr/runtime/abi.h ctr/runtime/memory.h ctr/runtime/memory.cpp ctr/runtime/runtime.h ctr/runtime/kernel.cpp
@@ -310,7 +313,7 @@ if(PRM_WITH_SDL3)
         rendering/gpu_renderer.cpp
         rendering/gpu_renderer.h
     )
-    target_link_libraries(personarm_sdl PRIVATE personarm_core personarm_recomp_modules personarm_ui prm_gpu_device SDL3::SDL3)
+    target_link_libraries(personarm_sdl PRIVATE personarm_core personarm_recomp_modules personarm_ui personarm_achievements prm_gpu_device SDL3::SDL3)
 
     # Controller glyphs: the vendored Kenney PNGs (CC0) embedded as a generated header.
     set(glyph_dir ${CMAKE_BINARY_DIR}/generated/controller_glyphs)

@@ -47,11 +47,16 @@ private:
     double shown_ = 0, next_ = 0;  // the vblank (ns) of the last presented picture, of the one being made
 };
 
-/// Vsync pacing with interpolation: the display's rate decides. On when vsync is on and the present rate is the
-/// display's ("display"), or the display is faster than 60 Hz (a fixed 90/120 then presents at e.g. 165 instead of
-/// silently turning vsync off); a fixed 90/120 on a 60 Hz display stays timer-paced (vsync would halve the game).
+/// Vsync pacing with interpolation: on when vsync is on and the present rate is the display's ("display", or a fixed
+/// 90/120 on a display of that rate). A fixed 90/120 on a faster display keeps its rate on the timer (VsyncOn: still
+/// tear-free); paced to a 200 Hz display it made a CPU replay per vblank, missed a third of them and stuttered.
 inline bool VsyncPaced(bool vsync, int interp_hz, bool unthrottled, double present_hz, double refresh) {
-    return vsync && interp_hz && !unthrottled && (refresh > 61 || (present_hz - refresh <= 1 && refresh - present_hz <= 1));
+    return vsync && interp_hz && !unthrottled && present_hz - refresh <= 1 && refresh - present_hz <= 1;
+}
+/// Vsync on the swap chain (tear-free): asked for and the pictures come no faster than the display takes them (90/120
+/// on a 60 Hz display would block every present and slow the game: timer-paced without vsync).
+inline bool VsyncOn(bool vsync, bool unthrottled, double present_hz, double refresh) {
+    return vsync && !unthrottled && present_hz <= refresh + 1;
 }
 
 /// Timer-paced interpolation (no vsync pacing): drop the in-between picture `s` (> 0) of a frame when its present

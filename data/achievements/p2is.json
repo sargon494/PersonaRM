@@ -1,0 +1,10 @@
+{
+  "game": "p2is",
+  "achievements": [
+    {"id": "journey_begins", "title": "The Story Begins", "description": "Begin your story in Sumaru City.", "hidden": false, "icon": "field"},
+    {"id": "first_battle", "title": "Into the Fray", "description": "Face your first battle.", "hidden": false, "icon": "battle"},
+    {"id": "first_save", "title": "Memories Kept", "description": "Save your game to a memory card.", "hidden": false, "icon": "save"},
+    {"id": "play_1h", "title": "Settling In", "description": "Play for one hour.", "hidden": false, "icon": "clock"},
+    {"id": "play_10h", "title": "Devoted", "description": "Play for ten hours.", "hidden": false, "icon": "clock"}
+  ]
+}

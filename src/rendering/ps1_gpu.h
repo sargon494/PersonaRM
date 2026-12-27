@@ -29,8 +29,10 @@ public:
     virtual void OnLine(const Ps1Gpu&, int32_t /*ax*/, int32_t /*ay*/, uint32_t /*ac*/, int32_t /*bx*/, int32_t /*by*/,
                         uint32_t /*bc*/, bool /*gouraud*/, bool /*semi*/) {}
     /// Widescreen: the polygon / rectangle of the last OnGp0 is drawn squeezed, with these VRAM-space X
-    /// coordinates (polygon: one per vertex; rectangle: left edge and right edge + 1).
-    virtual void OnSqueeze(const int32_t* /*x*/, int /*n*/) {}
+    /// coordinates (polygon: one per vertex; rectangle: left edge and right edge + 1). exact: for a scene sprite
+    /// (a character's pieces), the same X unrounded (cx + (x - cx) * num / den), else null.
+    /// dy: with exact, a sub-pixel Y offset for it too (PGXP sprite on its shadow; 0 otherwise).
+    virtual void OnSqueeze(const int32_t* /*x*/, int /*n*/, const float* /*exact*/, float /*dy*/ = 0) {}
     /// PGXP (Ps1Gpu::SetPrecision): the polygon of the last OnGp0 has these precise VRAM-space positions
     /// (drawing offset applied) and depths w (SZ3; 0: unknown), one per vertex. Only GTE-projected polygons
     /// whose every vertex is known; never for squeezed 2D.
@@ -249,6 +251,11 @@ private:
     int m_prec_n = 0, m_prec_left = 0;  // replay: vertices of the precise entry being read, its words left
     bool m_prec_ready = false;          // replay: a whole precise entry for the next polygon
     uint32_t m_prec_words[12] = {};
+    // PGXP: this picture's character shadows (fan centre word, its precise point), for SpriteShift
+    struct SpriteFan { uint32_t word; float x, y; };
+    std::vector<SpriteFan> m_sprite_fans;
+    uint32_t m_fan_prev = 0xFFFFFFFFu;  // first vertex of the last precise triangle
+    bool SpriteShift(const uint32_t* xy, float& dx, float& dy) const;
     GpuDrawListener* m_listener = nullptr;
     void LogWords(const uint32_t* w, size_t n) {
         m_cmd_log->push_back(static_cast<uint32_t>(n));
@@ -265,7 +272,9 @@ private:
     bool m_polyline_have_color = false;
     int32_t m_polyline_cx = INT32_MIN;  // widescreen: centre the polyline's 2D vertices are squeezed around (or kNone)
     // Widescreen squeeze of the current 2D primitive (factor num/den), and a replay's recorded squeeze (below).
-    int32_t m_sq_num = 1, m_sq_den = 1;
+    int32_t m_sq_num = 1, m_sq_den = 1, m_sq_cx = 0;
+    /// x squeezed around the last Squeeze's centre, unrounded.
+    float SqueezedExact(int32_t x) const { return float(m_sq_cx) + float(x - m_sq_cx) * float(m_sq_num) / float(m_sq_den); }
     bool m_sq_hud = false;  // the squeezed primitive is HUD, not a scene sprite
     int32_t m_rsq_off = 0, m_rsq_num = 1, m_rsq_den = 1;
     int m_rsq_words = 0;

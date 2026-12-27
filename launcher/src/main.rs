@@ -1,6 +1,7 @@
 // No console window in release builds on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod achievements;
 mod disc;
 mod model;
 mod playtime;
@@ -135,6 +136,7 @@ enum Page {
     Library,
     Game,
     Settings,
+    Achievements,
 }
 
 struct App {
@@ -178,6 +180,12 @@ struct App {
     prep: Option<Prep>,
     /// 3DS: where the last "Report a problem" zip went, or why it failed.
     report_msg: Option<String>,
+    /// Achievements of every game (reloaded at start, so after each game, and when the page opens), the game the
+    /// page shows (None = overview), where Back goes, and whether that game was opened from the overview.
+    ach: Vec<achievements::Progress>,
+    ach_sel: Option<&'static str>,
+    ach_back: Page,
+    ach_overview: bool,
 }
 
 impl App {
@@ -212,7 +220,10 @@ impl App {
     /// Fill the empty (or missing) Japanese / English disc fields with the complete discs that were found.
     fn apply_found(&mut self) -> bool {
         let mut changed = false;
-        for f in self.found.iter().filter(|f| f.disc.problem.is_none()) {
+        let mut found: Vec<_> = self.found.iter().filter(|f| f.disc.problem.is_none()).collect();
+        // a 3DS entry's one image field: its first title (the US release) before the others
+        found.sort_by_key(|f| self.cfg.games[f.game].serials.iter().position(|s| *s == f.disc.serial));
+        for f in found {
             let g = &mut self.cfg.games[f.game];
             if let Some(slot) = disc::slot_of(g, &f.disc) {
                 if path_state(g.discs.get(slot).map_or("", String::as_str), false) != PathState::Found {
@@ -256,8 +267,9 @@ impl App {
                 }
             });
         }
-        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false, prep: None, report_msg: None };
+        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false };
         // First launch, no disc set anywhere: look for the discs once (hidden `--find` forces it).
+        app.load_ach();
         let no_disc = !app.cfg.games.iter().any(|g| g.discs.values().any(|d| path_state(d, false) == PathState::Found));
         if (!app.cfg.scanned && no_disc) || std::env::args().any(|a| a == "--find") {
             app.start_scan(&cc.egui_ctx);
@@ -330,7 +342,8 @@ impl App {
             self.go(ctx, Page::Game);
             return;
         };
-        let dir = ctr_dir(&g.serials[0]);
+        let _ = disc::identify_cached(&mut self.cfg.disc_cache, std::path::Path::new(&image)); // which release it is
+        let dir = ctr_dir(&ctr_image_title(g, &self.cfg.disc_cache));
         let extra = g.args.clone();
         self.prep = Some(Prep { step: "Starting...".into(), total: 0.0, pid: None, cancelled: false, library: None, errors: Vec::new(), program, image: image.clone(), extra, dir: dir.clone() });
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
@@ -508,12 +521,19 @@ enum Icon {
     Cross,
     Dash,
     Ring,
+    Lock,
+    Trophy,
 }
 
 /// Status glyphs are drawn (the embedded fonts have none), so state never depends on colour alone.
 fn icon(p: &egui::Painter, c: egui::Pos2, k: Icon, col: Color32) {
-    let s = egui::Stroke::new(2.0, col);
-    let v = |x: f32, y: f32| c + egui::vec2(x, y);
+    icon_s(p, c, k, col, 1.0);
+}
+
+/// `icon` at `k` times its size (achievement badges).
+fn icon_s(p: &egui::Painter, c: egui::Pos2, k: Icon, col: Color32, z: f32) {
+    let s = egui::Stroke::new(2.0 * z.sqrt(), col);
+    let v = |x: f32, y: f32| c + egui::vec2(x, y) * z;
     match k {
         Icon::Check => {
             p.add(egui::Shape::line(vec![v(-4.5, 0.0), v(-1.5, 3.5), v(4.5, -3.5)], s));
@@ -526,7 +546,19 @@ fn icon(p: &egui::Painter, c: egui::Pos2, k: Icon, col: Color32) {
             p.line_segment([v(-4.0, 0.0), v(4.0, 0.0)], s);
         }
         Icon::Ring => {
-            p.circle_stroke(c, 4.5, s);
+            p.circle_stroke(c, 4.5 * z, s);
+        }
+        Icon::Lock => {
+            p.rect_filled(egui::Rect::from_min_max(v(-4.5, -0.5), v(4.5, 5.5)), 0.0, col);
+            let arc = (0..=8).map(|i| std::f32::consts::PI * (1.0 + i as f32 / 8.0)).map(|a| v(3.0 * a.cos(), -2.5 + 3.0 * a.sin()));
+            p.add(egui::Shape::line(std::iter::once(v(-3.0, -0.5)).chain(arc).chain(std::iter::once(v(3.0, -0.5))).collect(), s));
+        }
+        Icon::Trophy => {
+            // cup (rim + bowl), stem, base
+            let bowl = (0..=8).map(|i| std::f32::consts::PI * i as f32 / 8.0).map(|a| v(5.5 * a.cos(), -5.5 + 5.5 * a.sin()));
+            p.add(egui::Shape::line(std::iter::once(v(5.5, -5.5)).chain(bowl).chain(std::iter::once(v(5.5, -5.5))).collect(), s));
+            p.line_segment([v(0.0, 0.0), v(0.0, 4.0)], s);
+            p.line_segment([v(-4.0, 5.0), v(4.0, 5.0)], s);
         }
     }
 }
@@ -790,20 +822,26 @@ fn card(ui: &mut egui::Ui, i: usize, g: &Game, st: Status, cover: Option<&egui::
 
 /// Gear + "Settings" button (the gear is drawn: the embedded fonts have no gear glyph).
 fn gear_button(ui: &mut egui::Ui) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(124.0, 38.0), egui::Sense::click());
-    let t = anim(ui.ctx(), "gear", resp.hovered() || resp.has_focus(), 0.12);
+    header_button(ui, "SETTINGS", 124.0, |p, c, col| {
+        for i in 0..8 {
+            let a = i as f32 * std::f32::consts::FRAC_PI_4;
+            let d = egui::vec2(a.cos(), a.sin());
+            p.line_segment([c + d * 7.0, c + d * 10.5], egui::Stroke::new(3.5, col));
+        }
+        p.circle_stroke(c, 6.5, egui::Stroke::new(2.5, col));
+    })
+}
+
+/// A header button: drawn glyph + condensed caps, the gear button's look.
+fn header_button(ui: &mut egui::Ui, label: &str, w: f32, glyph: impl FnOnce(&egui::Painter, egui::Pos2, Color32)) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 38.0), egui::Sense::click());
+    let t = anim(ui.ctx(), ("hdr", label), resp.hovered() || resp.has_focus(), 0.12);
     let col = mix(PAPER, RED_HI, t);
     let p = ui.painter();
     p.rect_filled(rect, 0.0, INK_3);
     p.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, mix(LINE, RED_HI, t)), egui::StrokeKind::Inside);
-    let c = rect.left_center() + egui::vec2(20.0, 0.0);
-    for i in 0..8 {
-        let a = i as f32 * std::f32::consts::FRAC_PI_4;
-        let d = egui::vec2(a.cos(), a.sin());
-        p.line_segment([c + d * 7.0, c + d * 10.5], egui::Stroke::new(3.5, col));
-    }
-    p.circle_stroke(c, 6.5, egui::Stroke::new(2.5, col));
-    let g = p.layout_no_wrap("SETTINGS".into(), egui::FontId::new(16.0, cond()), col);
+    glyph(p, rect.left_center() + egui::vec2(20.0, 0.0), col);
+    let g = p.layout_no_wrap(label.into(), egui::FontId::new(16.0, cond()), col);
     p.galley(egui::pos2(rect.min.x + 40.0, rect.center().y - g.size().y / 2.0), g, col);
     if resp.has_focus() {
         ring(p, rect);
@@ -861,7 +899,7 @@ fn hd_textures_section(ui: &mut egui::Ui, co: &mut CtrOptions, game_dir: &std::p
                     reveal(&folder, false);
                 }
             });
-            hint(ui, "Unzip a pack made for SMT IV (USA) into this folder: its PNG files and pack.json. It shows at the next PLAY.");
+            hint(ui, "Unzip a pack made for this release into this folder: its PNG files and pack.json. It shows at the next PLAY.");
         });
         grid_row(ui, "Dump textures", |ui| {
             ui.horizontal(|ui| {
@@ -979,7 +1017,7 @@ fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> boo
         });
         grid_row(ui, "Precise 3D", |ui| {
             dirty |= ui.checkbox(&mut s.pgxp, "PGXP").changed();
-            hint(ui, "Steadier 3D: no wobble or swimming textures when the camera moves. GPU renderer at 2x or more.");
+            hint(ui, "Steadier 3D: no wobble or swimming textures when the camera moves. Resolution 2x or more.");
         });
         grid_row(ui, "VSync", |ui| {
             dirty |= ui.checkbox(&mut s.vsync, "Sync to the monitor").changed();
@@ -1126,7 +1164,214 @@ fn playtime_section(ui: &mut egui::Ui, pt: Option<&playtime::GameStats>, now: u6
     });
 }
 
+/// A file problem on the achievements screens: cross + red words that wrap (they carry a path).
+fn problem_line(ui: &mut egui::Ui, e: &str) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 16.0), egui::Sense::hover());
+        icon(ui.painter(), r.center(), Icon::Cross, RED_HI);
+        ui.add(egui::Label::new(RichText::new(e).size(13.0).color(RED_HI)).wrap());
+    });
+}
+
+/// Flat progress bar: ink track, red fill, square ends like the rest of the launcher.
+fn paint_bar(p: &egui::Painter, r: egui::Rect, frac: f32) {
+    p.rect_filled(r, 0.0, INK_3);
+    p.rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(r.width() * frac.clamp(0.0, 1.0), r.height())), 0.0, RED);
+}
+
+fn pct(p: &achievements::Progress) -> String {
+    format!("{:.0}%", p.frac() * 100.0)
+}
+
+/// The latest unlock as "Title, 3 days ago".
+fn latest(p: &achievements::Progress, now: u64, tz: i64) -> Option<String> {
+    p.rows().first().and_then(|(d, t)| t.map(|t| format!("{}, {}", d.title, playtime::rel_date(t, now, tz))))
+}
+
+/// The game page's achievements block: count, bar, latest unlock, and "View all". True when that is clicked.
+fn achievements_section(ui: &mut egui::Ui, p: Option<&achievements::Progress>, now: u64, tz: i64) -> bool {
+    heading(ui, "ACHIEVEMENTS");
+    let Some(p) = p.filter(|p| p.total() > 0) else {
+        hint(ui, "This game has no achievements yet.");
+        return false;
+    };
+    let mut open = false;
+    ui.horizontal(|ui| {
+        ui.label(format!("{} of {} unlocked", p.done(), p.total()));
+        let (r, _) = ui.allocate_exact_size(egui::vec2(220.0, 18.0), egui::Sense::hover());
+        paint_bar(ui.painter(), egui::Rect::from_center_size(r.center(), egui::vec2(r.width(), 6.0)), p.frac());
+        ui.label(RichText::new(pct(p)).color(MUTED));
+        ui.add_space(6.0);
+        open = ui.button(caps("View all", 15.0)).clicked();
+    });
+    if let Some(l) = latest(p, now, tz) {
+        hint(ui, &format!("Latest: {l}"));
+    }
+    if let Some(e) = &p.problem {
+        problem_line(ui, e);
+    }
+    open
+}
+
+/// One overview line: the game, its latest unlock, percentage and bar. Clicked = open the game's list.
+fn ach_game_row(ui: &mut egui::Ui, p: &achievements::Progress, now: u64, tz: i64) -> egui::Response {
+    let any = p.total() > 0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), if any { egui::Sense::click() } else { egui::Sense::hover() });
+    let t = anim(ui.ctx(), ("achrow", p.game), any && (ui.rect_contains_pointer(rect) || resp.has_focus()), 0.12);
+    let pt = ui.painter();
+    pt.rect_filled(rect, 0.0, mix(INK_2, Color32::from_rgb(0x13, 0x13, 0x1c), t));
+    pt.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, mix(LINE, RED_HI, t)), egui::StrokeKind::Inside);
+    let name = pt.layout_no_wrap(p.name.into(), egui::FontId::new(22.0, cond()), if any { PAPER } else { MUTED });
+    pt.galley(rect.min + egui::vec2(18.0, 13.0), name, PAPER);
+    let sub = if !any {
+        "No achievements yet".to_string()
+    } else {
+        let mut s = format!("{} of {} unlocked", p.done(), p.total());
+        if let Some(l) = latest(p, now, tz) {
+            s += &format!("  \u{b7}  latest: {l}");
+        }
+        s
+    };
+    let sub = pt.layout(sub, egui::FontId::proportional(14.0), MUTED, rect.width() - 300.0);
+    pt.galley(rect.min + egui::vec2(18.0, 44.0), sub, MUTED);
+    if any {
+        let right = rect.max.x - 18.0;
+        let big = pt.layout_no_wrap(pct(p), egui::FontId::new(24.0, cond()), PAPER);
+        pt.galley(egui::pos2(right - big.size().x, rect.min.y + 11.0), big, PAPER);
+        paint_bar(pt, egui::Rect::from_min_max(egui::pos2(right - 220.0, rect.max.y - 22.0), egui::pos2(right, rect.max.y - 16.0)), p.frac());
+    }
+    if resp.has_focus() {
+        ring(pt, rect);
+    }
+    if any { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+/// One achievement: badge (red with a check once unlocked, a lock before), title, description, and when.
+fn ach_row(ui: &mut egui::Ui, d: &achievements::Def, when: Option<u64>, now: u64, tz: i64) {
+    let secret = d.hidden && when.is_none();
+    let (title, desc) = if secret { ("Hidden achievement", "Its details show once you unlock it.") } else { (d.title.as_str(), d.description.as_str()) };
+    let w = ui.available_width();
+    let date_w = 150.0;
+    let (fg, sub) = if when.is_some() { (PAPER, Color32::from_rgb(0xb9, 0xb5, 0xbd)) } else { (MUTED, MUTED) };
+    let tg = ui.painter().layout(title.into(), egui::FontId::new(19.0, cond()), fg, w - 76.0 - date_w);
+    let dg = ui.painter().layout(desc.into(), egui::FontId::proportional(14.0), sub, w - 76.0 - date_w);
+    let h = (14.0 + tg.size().y + 3.0 + dg.size().y + 14.0).max(68.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    let p = ui.painter();
+    if when.is_some() {
+        p.rect_filled(rect, 0.0, INK_2);
+    }
+    p.line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(1.0, LINE));
+    let badge = egui::Rect::from_center_size(egui::pos2(rect.min.x + 34.0, rect.center().y), egui::vec2(40.0, 40.0));
+    if when.is_some() {
+        p.rect_filled(badge, 0.0, RED);
+        icon_s(p, badge.center(), Icon::Check, Color32::WHITE, 1.8);
+    } else {
+        p.rect_filled(badge, 0.0, INK_3);
+        p.rect_stroke(badge, 0.0, egui::Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+        icon_s(p, badge.center() + egui::vec2(0.0, -1.0), Icon::Lock, MUTED, 1.4);
+    }
+    let x = rect.min.x + 68.0;
+    let y = rect.center().y - (tg.size().y + 3.0 + dg.size().y) / 2.0;
+    let th = tg.size().y;
+    p.galley(egui::pos2(x, y), tg, fg);
+    p.galley(egui::pos2(x, y + th + 3.0), dg, sub);
+    if let Some(ts) = when {
+        let g = p.layout_no_wrap(format!("Unlocked {}", playtime::rel_date(ts, now, tz)), egui::FontId::proportional(14.0), sub);
+        p.galley(egui::pos2(rect.max.x - 18.0 - g.size().x, rect.center().y - g.size().y / 2.0), g, sub);
+        resp.on_hover_text(format!("{} at {}", playtime::rel_date(ts, now, tz), playtime::clock(ts, tz)));
+    }
+}
+
 impl App {
+    fn load_ach(&mut self) {
+        let dir = achievements::defs_dir();
+        self.ach = achievements::GAMES.iter().map(|(g, _)| achievements::load(g, &dir, &achievements::save_dirs(g, &self.settings.save_dir))).collect();
+    }
+
+    /// Opens the achievements page on `sel` (None = overview); Back returns to `back`.
+    fn open_ach(&mut self, ctx: &egui::Context, sel: Option<&'static str>, back: Page) {
+        self.load_ach();
+        (self.ach_sel, self.ach_back, self.ach_overview) = (sel, back, false);
+        self.error = None;
+        self.go(ctx, Page::Achievements);
+    }
+
+    /// Back / Esc: a game's achievements opened from the overview go back to it, everything else to where it came from.
+    fn back(&mut self, ctx: &egui::Context) {
+        self.error = None;
+        let to = match self.page {
+            Page::Achievements if self.ach_sel.is_some() && self.ach_overview => {
+                self.ach_sel = None;
+                Page::Achievements
+            }
+            Page::Achievements => self.ach_back,
+            _ => Page::Library,
+        };
+        self.go(ctx, to);
+        self.dir = -1.0;
+    }
+
+    fn achievements_page(&mut self, ui: &mut egui::Ui) {
+        let (now, tz) = (playtime::now(), self.tz);
+        let mut open = None;
+        match self.ach_sel.and_then(|g| self.ach.iter().find(|p| p.game == g)) {
+            None => {
+                ui.label(RichText::new("ACHIEVEMENTS").family(cond()).size(26.0).extra_letter_spacing(2.0));
+                let (d, t) = self.ach.iter().fold((0, 0), |a, p| (a.0 + p.done(), a.1 + p.total()));
+                ui.label(RichText::new(if t > 0 { format!("{d} of {t} unlocked across your games") } else { "No game has achievements yet.".into() }).color(MUTED));
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    for p in &self.ach {
+                        if ach_game_row(ui, p, now, tz).clicked() {
+                            open = Some(p.game);
+                        }
+                    }
+                });
+            }
+            Some(p) => {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(p.name).family(cond()).size(26.0).extra_letter_spacing(2.0));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("ACHIEVEMENTS").family(cond()).size(18.0).color(RED_HI));
+                });
+                if p.total() > 0 {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{} of {} unlocked", p.done(), p.total())).family(cond()).size(19.0));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(pct(p)).family(cond()).size(19.0));
+                        });
+                    });
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
+                    paint_bar(ui.painter(), r, p.frac());
+                    let left = p.rows().iter().filter(|r| r.0.hidden && r.1.is_none()).count();
+                    if left > 0 {
+                        hint(ui, &format!("{left} hidden achievement{} still to find.", if left == 1 { "" } else { "s" }));
+                    }
+                } else {
+                    hint(ui, "This game has no achievements yet.");
+                }
+                if let Some(e) = &p.problem {
+                    problem_line(ui, e);
+                }
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (d, when) in p.rows() {
+                        ach_row(ui, d, when, now, tz);
+                    }
+                });
+            }
+        }
+        if let Some(g) = open {
+            (self.ach_sel, self.ach_overview) = (Some(g), true);
+            let ctx = ui.ctx().clone();
+            self.go(&ctx, Page::Achievements);
+        }
+    }
+
     fn library(&mut self, ui: &mut egui::Ui) -> Option<(usize, Act)> {
         let ready = self.cfg.games.iter().filter(|g| status(&self.cfg, g) == Status::Ready).count();
         let n = self.cfg.games.len();
@@ -1148,7 +1393,7 @@ impl App {
                 }
                 let tex = self.covers.get(&g.cover).and_then(Option::as_ref);
                 let st = status(&self.cfg, g);
-                let prepared = g.platform == CTR && ctr_prepared(&ctr_dir(&g.serials[0]));
+                let prepared = g.platform == CTR && ctr_prepared(&ctr_dir(&ctr_image_title(g, &self.cfg.disc_cache)));
                 let line = setup_note(g, st, prepared).map_or_else(|| playtime::card_line(self.play.games.get(&g.name), now, tz), String::from);
                 let a = card(ui, i, g, st, tex, i == 0 && std::mem::take(&mut self.focus_first), &line);
                 if a != Act::None {
@@ -1193,6 +1438,8 @@ impl App {
         let (pt, now, tz) = (self.play.games.get(&name), playtime::now(), self.tz);
         let (confirm, all) = (&mut self.confirm_reset, &mut self.all_sessions);
         let mut reset = false;
+        let ach_game = achievements::game_of(g);
+        let (ach, mut view_ach) = (self.ach.iter().find(|p| Some(p.game) == ach_game), false);
         ui.horizontal(|ui| {
             ui.label(RichText::new(name.clone()).family(cond()).size(26.0).extra_letter_spacing(2.0));
             ui.add_space(6.0);
@@ -1202,7 +1449,8 @@ impl App {
         if let Some(y) = self.shot.as_ref().and_then(|_| arg("--scroll")).and_then(|y| y.parse().ok()) {
             area = area.vertical_scroll_offset(y); // hidden `--scroll <px>`: screenshots of the lower part
         }
-        let title_dir = ctr.then(|| ctr_dir(&g.serials[0]));
+        let ctr_title = ctr.then(|| ctr_image_title(g, cache));
+        let title_dir = ctr_title.as_deref().map(ctr_dir);
         area.show(ui, |ui| {
             if let Some(dir) = &title_dir {
                 // First-run checklist: gone once the image is set and the game was prepared here.
@@ -1219,7 +1467,8 @@ impl App {
             heading(ui, if ctr { "GAME IMAGE" } else { "DISCS" });
             let slots = game_slots(g);
             hint(ui, &if ctr {
-                format!("The .3ds or .cci of your own {name} cartridge: US release, decrypted.")
+                let regions: Vec<_> = g.serials.iter().map(|s| disc::Region::of(s).label()).collect();
+                format!("The .3ds or .cci of your own {name} cartridge: {} release, decrypted.", regions.join(" or "))
             } else if slots.len() > 1 {
                 format!("Pick the .cue or .chd of your own {name} disc image (Japanese and/or US release). The Language option below chooses which disc boots.")
             } else {
@@ -1306,29 +1555,37 @@ impl App {
                         });
                         hint(ui, "Times the console's resolution the 3D is drawn at. 3x is the default; higher costs more GPU.");
                     });
+                    grid_row(ui, "Movies", |ui| {
+                        dirty |= combo(ui, "ctr_movies", &mut co.movie_filter, &[("sharp", "Sharp"), ("smooth", "Smooth"), ("off", "Off (square pixels)")]);
+                        hint(ui, "The movies are small pictures enlarged to the internal resolution. Sharp: smooth with crisp edges. Native engine, GPU renderer.");
+                    });
                 });
                 heading(ui, "ENHANCEMENTS");
-                hint(ui, "All off by default. They apply at the next PLAY; no new preparation is needed.");
-                grid("ctr_enh").show(ui, |ui| {
-                    grid_row(ui, "Widescreen", |ui| {
-                        dirty |= combo(ui, "ctr_ws", &mut co.widescreen, &[("off", "Off (5:3)"), ("16:9", "16:9"), ("21:9", "21:9")]);
-                        hint(ui, "A wider 3D view, nothing stretched. Shows from the next scene change.");
+                if ctr_title.as_deref() != Some(SMT4_TITLE) {
+                    hint(ui, "Only for the US release of Shin Megami Tensei IV for now.");
+                } else {
+                    hint(ui, "All off by default. They apply at the next PLAY; no new preparation is needed.");
+                    grid("ctr_enh").show(ui, |ui| {
+                        grid_row(ui, "Widescreen", |ui| {
+                            dirty |= combo(ui, "ctr_ws", &mut co.widescreen, &[("off", "Off (5:3)"), ("16:9", "16:9"), ("21:9", "21:9")]);
+                            hint(ui, "A wider 3D view, nothing stretched. Shows from the next scene change.");
+                        });
+                        let mult = |ui: &mut egui::Ui, v: &mut u32| ui.horizontal(|ui| [1u32, 2, 3, 5].map(|n| ui.selectable_value(v, n, if n == 1 { "Off".to_string() } else { format!("x{n}") }).changed()).contains(&true)).inner;
+                        grid_row(ui, "EXP", |ui| {
+                            dirty |= mult(ui, &mut co.exp);
+                            hint(ui, "EXP from battles, for the hero and the demons.");
+                        });
+                        grid_row(ui, "Macca", |ui| {
+                            dirty |= mult(ui, &mut co.macca);
+                            hint(ui, "Macca gained; spending is unchanged.");
+                        });
+                        grid_row(ui, "Negotiation", |ui| {
+                            dirty |= ui.checkbox(&mut co.easy_recruit, "Easy recruit").changed();
+                            hint(ui, "Every negotiation goes your way. Demons still ask for things.");
+                        });
                     });
-                    let mult = |ui: &mut egui::Ui, v: &mut u32| ui.horizontal(|ui| [1u32, 2, 3, 5].map(|n| ui.selectable_value(v, n, if n == 1 { "Off".to_string() } else { format!("x{n}") }).changed()).contains(&true)).inner;
-                    grid_row(ui, "EXP", |ui| {
-                        dirty |= mult(ui, &mut co.exp);
-                        hint(ui, "EXP from battles, for the hero and the demons.");
-                    });
-                    grid_row(ui, "Macca", |ui| {
-                        dirty |= mult(ui, &mut co.macca);
-                        hint(ui, "Macca gained; spending is unchanged.");
-                    });
-                    grid_row(ui, "Negotiation", |ui| {
-                        dirty |= ui.checkbox(&mut co.easy_recruit, "Easy recruit").changed();
-                        hint(ui, "Every negotiation goes your way. Demons still ask for things.");
-                    });
-                });
-                dirty |= hd_textures_section(ui, co, dir, &g.serials[0]);
+                }
+                dirty |= hd_textures_section(ui, co, dir, ctr_title.as_deref().unwrap_or_default());
                 heading(ui, "SOUND");
                 grid("ctr_sound").show(ui, |ui| {
                     grid_row(ui, "Sound", |ui| {
@@ -1358,6 +1615,7 @@ impl App {
                 heading(ui, "PROBLEMS");
                 report = ui.button("Report a problem").clicked();
                 hint(ui, report_msg.as_deref().unwrap_or("Saves the game's logs and settings in a zip to attach to a GitHub issue. No saves or game files."));
+                view_ach = achievements_section(ui, ach, now, tz);
                 playtime_section(ui, pt, now, tz, confirm, all, &mut reset);
                 return;
             }
@@ -1462,6 +1720,7 @@ impl App {
                     } // else not an SDL key: keep waiting
                 }
             }
+            view_ach = achievements_section(ui, ach, now, tz);
             playtime_section(ui, pt, now, tz, confirm, all, &mut reset);
         });
         ui.add_space(4.0);
@@ -1480,6 +1739,9 @@ impl App {
         }
         if report {
             self.report_ctr(&name);
+        }
+        if view_ach {
+            self.open_ach(&ctx, ach_game, Page::Game);
         }
         if reset {
             self.play.games.remove(&name);
@@ -1621,7 +1883,7 @@ impl App {
         }
         self.screenshot(&ctx);
         if self.page != Page::Library && self.capture.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
-            { self.error = None; self.go(&ctx, Page::Library); }
+            self.back(&ctx);
         }
         egui::CentralPanel::default().show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
@@ -1639,8 +1901,11 @@ impl App {
                             if gear_button(ui) {
                                 { self.error = None; self.go(&ctx, Page::Settings); }
                             }
+                            if header_button(ui, "ACHIEVEMENTS", 150.0, |p, c, col| icon_s(p, c, Icon::Trophy, col, 1.3)) {
+                                self.open_ach(&ctx, None, Page::Library);
+                            }
                         } else if ui.add(egui::Button::new(caps("Back", 16.0))).on_hover_text("Esc").clicked() {
-                            { self.error = None; self.go(&ctx, Page::Library); }
+                            self.back(&ctx);
                         }
                     });
                 });
@@ -1716,6 +1981,7 @@ impl App {
                         Page::Library => egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| open = self.library(ui)).inner,
                         Page::Game => (dirty, play) = self.game_page(ui),
                         Page::Settings => dirty = self.settings_page(ui),
+                        Page::Achievements => self.achievements_page(ui),
                     }
                 });
                 if let Some((i, a)) = open {
@@ -2007,7 +2273,7 @@ mod shots {
         }
         cfg.disc_cache = stamp_cache;
         let settings = GameSettings::from_value(&Value::Null, &cfg.games[0].serials);
-        let mut app = App { page: Page::Library, sel: 0, covers: HashMap::new(), cfg, settings, doc: Value::Null, capture: None, hk_msg: None, dirty: false, error: None, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: None, frames: 0, focus_first: false, native: None, scanning: false, found: Vec::new(), scan_secs: None, play: Default::default(), tz: 0, confirm_reset: false, all_sessions: false, prep: None, report_msg: None };
+        let mut app = App { page: Page::Library, sel: 0, covers: HashMap::new(), cfg, settings, doc: Value::Null, capture: None, hk_msg: None, dirty: false, error: None, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: None, frames: 0, focus_first: false, native: None, scanning: false, found: Vec::new(), scan_secs: None, play: Default::default(), tz: 0, confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false };
         let mut tex = HashMap::new();
         let win = egui::vec2(960.0, 740.0);
         let tall = egui::vec2(960.0, 1500.0);
@@ -2042,6 +2308,52 @@ mod shots {
         app.sel = 0;
         app.page = Page::Game;
         render(&mut app, &ctx, &mut tex, tall, &dir.join("9-p2-game.png"));
+
+        // the other releases, the same stand-in image identified as each: SMT IV Japan on SMT IV's page, IV: Apocalypse on its own
+        let identify_as = |app: &mut App, id: &str| app.cfg.disc_cache.values_mut().for_each(|c| c.result = Ok(disc::Disc { serial: id.into(), problem: None }));
+        identify_as(&mut app, "0004000000088A00");
+        app.sel = 2;
+        render(&mut app, &ctx, &mut tex, tall, &dir.join("10-smt4-japan.png"));
+        identify_as(&mut app, "00040000001A6B00");
+        app.cfg.games[3].discs.insert("en".into(), image.to_string_lossy().into_owned());
+        app.sel = 3;
+        render(&mut app, &ctx, &mut tex, tall, &dir.join("11-apocalypse.png"));
+        app.page = Page::Library;
+        render(&mut app, &ctx, &mut tex, win, &dir.join("12-library-four.png"));
+        // Achievements: the test fixtures (P2) and an invented list for SMT IV, unlocked over the last weeks.
+        let fx = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("achievements");
+        let (defs, save) = (tmp.join("ach-defs"), tmp.join("ach-save"));
+        std::fs::create_dir_all(&save).unwrap();
+        std::fs::create_dir_all(&defs).unwrap();
+        let names = [("Opening Move", "Finish the first fight.", false), ("Pocket Change", "Carry a modest sum of money.", false), ("New Friend", "Recruit your first ally.", false),
+            ("Collector", "Hold ten different allies at once.", false), ("Old Map", "Open the whole first area map.", false), ("Night Owl", "Play past midnight in-game.", false),
+            ("Patient Talker", "Win a long negotiation.", false), ("Long Walk", "Walk a very long distance.", false), ("Quiet Room", "Find the room with no music.", true),
+            ("Last Light", "See the final scene.", true), ("Completionist", "Unlock every other achievement in this list, one by one.", false)];
+        let list: Vec<String> = names.iter().enumerate().map(|(i, (t, d, h))| format!(r#"{{"id":"a{i}","title":"{t}","description":"{d}","hidden":{h}}}"#)).collect();
+        std::fs::write(defs.join("smt4.json"), format!(r#"{{"game":"smt4","achievements":[{}]}}"#, list.join(","))).unwrap();
+        let now = playtime::now();
+        std::fs::write(save.join("achievements-smt4.json"), format!(r#"{{"game":"smt4","unlocked":{{"a0":{},"a1":{},"a2":{},"a4":{},"a8":{}}}}}"#, now - 40 * 86_400, now - 9 * 86_400, now - 3 * 86_400, now - 86_400, now - 600)).unwrap();
+        app.ach = vec![
+            achievements::load("p2ep", &fx, &[fx.join("save")]),
+            achievements::load("p2is", &fx, &[]),
+            achievements::load("smt4", &defs, &[save.clone()]),
+            achievements::load("smt4a", &defs, &[]),
+        ];
+        app.page = Page::Achievements;
+        app.ach_sel = None;
+        render(&mut app, &ctx, &mut tex, win, &dir.join("20-achievements-overview.png"));
+        app.ach_sel = Some("smt4");
+        render(&mut app, &ctx, &mut tex, egui::vec2(960.0, 1000.0), &dir.join("21-achievements-smt4.png"));
+        app.ach[0] = achievements::load("p2ep", &fx, &[fx.join("broken")]);
+        app.ach_sel = Some("p2ep");
+        render(&mut app, &ctx, &mut tex, win, &dir.join("22-achievements-broken-file.png"));
+        app.ach_sel = Some("smt4a");
+        render(&mut app, &ctx, &mut tex, win, &dir.join("23-achievements-none.png"));
+        app.sel = 2;
+        app.page = Page::Game;
+        render(&mut app, &ctx, &mut tex, egui::vec2(960.0, 3000.0), &dir.join("24-smt4-game-achievements.png"));
+        app.page = Page::Library;
+        render(&mut app, &ctx, &mut tex, win, &dir.join("25-library-header.png"));
 
         if made_tool {
             let _ = std::fs::remove_file(&tool);

@@ -396,6 +396,39 @@ static void TestWidescreen2D() {
     CHECK_EQ("ws back to 4:3", ws.Wide(), 0);
 }
 
+// Widescreen scene sprites tell the draw listener their unrounded squeezed X, so a character's pieces (body, arm)
+// keep one linear map at a higher internal resolution; HUD squeezes do not.
+struct SqueezeSpy : personarm::GpuDrawListener {
+    int calls = 0, exact = 0;
+    float ex[4] = {};
+    void OnGp0(const Ps1Gpu&, const uint32_t*, size_t) override {}
+    void OnVramWrite(const Ps1Gpu&, uint32_t, uint32_t, uint32_t, uint32_t) override {}
+    void OnSqueeze(const int32_t*, int n, const float* e, float) override {
+        ++calls, exact = e != nullptr;
+        for (int i = 0; e && i < n; ++i) ex[i] = e[i];
+    }
+};
+
+static void TestSqueezeExact() {
+    personarm::Widescreen2D ws(3, 4);
+    ws.NoteProjected(XY(10, 10));
+    ws.NoteProjected(XY(50, 10));
+    Ps1Gpu gpu;
+    SqueezeSpy spy;
+    gpu.SetWidescreen2D(&ws);
+    gpu.SetDrawListener(&spy);
+    Send(gpu, {0xE100010A, 0xE3000000, 0xE4000000 | 319 | (239 << 10), 0xE5000000});
+    Send(gpu, {0x200000FF, XY(10, 10), XY(50, 10), XY(10, 50)});  // 3D
+    // Body 100..140 around 120 -> 105..135 exact; the arm rect 141..149 keeps centre 120: 135.75..141.75, not 135..141.
+    Send(gpu, {0x25000000, XY(100, 100), 0, XY(140, 100), 0x010A0000, XY(100, 140), 0});
+    CHECK_EQ("scene sprite exact", spy.exact && spy.ex[0] == 105.f && spy.ex[1] == 135.f, 1);
+    Send(gpu, {0x65000000, XY(141, 150), 0, XY(8, 1)});
+    CHECK_EQ("arm exact", spy.exact && spy.ex[0] == 135.75f && spy.ex[1] == 141.75f, 1);
+    Send(gpu, {0x40FFFFFF, XY(10, 220), XY(50, 220)});            // untextured: HUD, no exact X
+    Send(gpu, {0x60FFFFFF, XY(10, 2), XY(40, 1)});
+    CHECK_EQ("HUD not exact", spy.calls >= 3 && !spy.exact, 1);
+}
+
 // Widescreen classifier rules on their own (drawing area 0..319): sticky per-texture HUD decision and the
 // 4:3 safety net for a large translucent layer that is neither centred nor screen-anchored.
 static void TestWidescreenRules() {
@@ -649,6 +682,7 @@ int main() {
     TestEdgeGlow();
     TestWidescreenKeepWidth();
     TestWidescreen2D();
+    TestSqueezeExact();
     TestWidescreenRules();
     TestWidescreenParty();
     TestFillRule();

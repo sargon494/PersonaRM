@@ -60,7 +60,7 @@ public:
     void OnVramWrite(const Ps1Gpu& gpu, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override;
     void OnLine(const Ps1Gpu& gpu, int32_t ax, int32_t ay, uint32_t ac, int32_t bx, int32_t by, uint32_t bc, bool gouraud,
                 bool semi) override;
-    void OnSqueeze(const int32_t* x, int n) override;
+    void OnSqueeze(const int32_t* x, int n, const float* exact, float dy) override;
     void OnPrecise(const float* x, const float* y, const float* w, int n) override;
     void OnFlip(const Ps1Gpu& gpu) override;
     /// HD texture replacement (--mods): textured primitives sampling a replaced upload draw from its HD
@@ -98,6 +98,9 @@ private:
         int32_t hd_tex;
         bool precise = false;                       // PGXP: px/py/pw hold the GTE's sub-pixel positions, depths
         float px[4], py[4], pw[4];
+        bool exact_x = false;                       // widescreen scene sprite: sx holds the unrounded squeezed X
+        float sx[4];
+        float sy = 0;                               // with exact_x: sub-pixel Y offset (PGXP sprite on its shadow)
     };
 
     void Emit(const Vtx* v, size_t n, uint8_t pipe, const Rect& clip);

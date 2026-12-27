@@ -42,7 +42,7 @@ pub enum Status {
 
 /// Platform of the 3DS entries: their program is built on this PC by `personarm_ctr prepare`.
 pub const CTR: &str = "3DS";
-/// Shin Megami Tensei IV (USA), the one 3DS title that can be prepared (docs/CTR_ROADMAP.md).
+/// Shin Megami Tensei IV (USA), the one 3DS title with the enhancements (docs/CTR_ROADMAP.md).
 pub const SMT4_TITLE: &str = "00040000000E5C00";
 
 /// Executable for `g`: its own `exe` if set and present, else the shared one. A 3DS entry needs `personarm_ctr`.
@@ -135,6 +135,8 @@ pub struct CtrOptions {
     pub hd_textures: bool,
     /// Developer: Native writes each texture it draws to `<data>/dump/textures` (settings.toml's `dump_textures`).
     pub dump_textures: bool,
+    /// How Native's GPU renderer enlarges the movies (settings.toml's `movie_filter`): "sharp", "smooth" or "off".
+    pub movie_filter: String,
     /// The controls, both engines: input of `CTR_INPUTS` -> keyboard code ("KeyW") / controller button ("South").
     pub keys: BTreeMap<String, String>,
     pub pad: BTreeMap<String, String>,
@@ -144,7 +146,7 @@ impl Default for CtrOptions {
     fn default() -> Self {
         let keys = CTR_INPUTS.iter().map(|i| (i.0.to_string(), i.2.to_string())).collect();
         let pad = CTR_INPUTS.iter().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
-        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, keys, pad }
+        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), keys, pad }
     }
 }
 
@@ -300,7 +302,15 @@ impl Default for LauncherConfig {
                 args: Vec::new(),
             }, Game {
                 name: "Shin Megami Tensei IV".into(),
-                serials: vec![SMT4_TITLE.into()],
+                serials: vec![SMT4_TITLE.into(), "0004000000088A00".into()],
+                discs: BTreeMap::new(),
+                platform: CTR.into(),
+                cover: String::new(),
+                exe: String::new(),
+                args: Vec::new(),
+            }, Game {
+                name: "Shin Megami Tensei IV: Apocalypse".into(),
+                serials: vec!["000400000019A200".into(), "00040000001A6B00".into()],
                 discs: BTreeMap::new(),
                 platform: CTR.into(),
                 cover: String::new(),
@@ -311,11 +321,16 @@ impl Default for LauncherConfig {
     }
 }
 
-/// Adds the built-in games a saved launcher.json does not list yet (it was written by an older launcher).
+/// Adds the built-in games, and the serials of a built-in game, a saved launcher.json does not list yet (it was
+/// written by an older launcher).
 fn add_new_games(mut c: LauncherConfig) -> LauncherConfig {
     for d in LauncherConfig::default().games {
-        if !c.games.iter().any(|g| g.serials.iter().any(|s| d.serials.contains(s))) {
-            c.games.push(d);
+        match c.games.iter_mut().find(|g| g.serials.iter().any(|s| d.serials.contains(s))) {
+            Some(g) => {
+                let new: Vec<_> = d.serials.iter().filter(|s| !g.serials.contains(s)).cloned().collect();
+                g.serials.extend(new);
+            }
+            None => c.games.push(d),
         }
     }
     c
@@ -417,7 +432,7 @@ pub struct GameSettings {
     pub fmv_fill: String,
     /// `video.fmv_quality`: movie picture, original | enhanced (display-only decode, docs/MOVIES.md).
     pub fmv_quality: String,
-    /// `video.pgxp`: precise 3D vertices (GPU renderer at 2x or more).
+    /// `video.pgxp`: precise 3D vertices (2x or more).
     pub pgxp: bool,
     /// `video.vsync`: one picture per refresh, no tearing; with frame interpolation it paces to the monitor.
     pub vsync: bool,
@@ -765,6 +780,13 @@ pub fn parse_native_line(line: &str) -> Option<NativeLine> {
 /// (saves, `--data`). `build` was the output of earlier versions (1.8 GB): PLAY deletes it.
 pub fn ctr_dir(title: &str) -> PathBuf { launcher_dir().join("ctr").join(title) }
 
+/// The title a 3DS entry plays: its image's, as the launcher identified it (when one of the entry's), else its first.
+/// Each title has its own `ctr_dir`: its own prepared code and saves.
+pub fn ctr_image_title(g: &Game, cache: &crate::disc::Cache) -> String {
+    let id = disc_for(g, "en").and_then(|p| cache.get(p)).and_then(|c| c.result.as_ref().ok()).map(|d| d.serial.clone());
+    id.filter(|s| g.serials.contains(s)).unwrap_or_else(|| g.serials[0].clone())
+}
+
 /// Deletes `<title dir>/build`, what earlier versions prepared there (git, Rust and gcc output, 1.8 GB), now
 /// unused. What it did, for the log; None when there was nothing.
 pub fn remove_old_build(title_dir: &std::path::Path) -> Option<String> {
@@ -839,6 +861,7 @@ pub fn ctr_settings(o: &CtrOptions) -> Vec<(&'static str, String)> {
         ("resolution", o.resolution.clamp(1, 8).to_string()),
         ("texture_packs", o.hd_textures.to_string()),
         ("dump_textures", o.dump_textures.to_string()),
+        ("movie_filter", format!("\"{}\"", o.movie_filter)),
     ]
 }
 
@@ -1426,16 +1449,27 @@ mod tests {
     fn older_config_gets_new_games() {
         let old: LauncherConfig = serde_json::from_str(r#"{"games":[{"name":"P2","serials":["SLPS-02785"],"discs":{"ja":"a.cue"}}]}"#).unwrap();
         let c = add_new_games(old);
-        assert_eq!(c.games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["P2", "Persona 2: Innocent Sin", "Shin Megami Tensei IV"]);
+        assert_eq!(c.games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["P2", "Persona 2: Innocent Sin", "Shin Megami Tensei IV", "Shin Megami Tensei IV: Apocalypse"]);
         assert_eq!(add_new_games(c.clone()), c);
+        // an SMT IV entry saved with the US title only gets the Japanese one
+        let old: LauncherConfig = serde_json::from_str(r#"{"games":[{"name":"SMT","serials":["00040000000E5C00"],"platform":"3DS"}]}"#).unwrap();
+        assert_eq!(add_new_games(old).games[0].serials, [SMT4_TITLE, "0004000000088A00"]);
     }
 
     #[test]
     fn smt4_entry_boots_its_usa_image() {
         let mut g = LauncherConfig::default().games.remove(2);
-        assert_eq!((g.platform.as_str(), game_slots(&g)), (CTR, vec!["en"]));
+        assert_eq!(g.platform.as_str(), CTR);
         g.discs.insert("en".into(), "smt4.3ds".into());
-        assert_eq!((disc_to_boot(&g, "ja"), disc_to_boot(&g, "en")), (Some("smt4.3ds"), Some("smt4.3ds")));
+        assert_eq!(disc_to_boot(&g, "en"), Some("smt4.3ds")); // PLAY boots the one image field
+        // its title (own folder: code and saves) is the image's, once identified, when it is one of the entry's
+        let mut cache = crate::disc::Cache::new();
+        assert_eq!(ctr_image_title(&g, &cache), SMT4_TITLE);
+        let found = |s: &str| crate::disc::Cached { stamp: String::new(), result: Ok(crate::disc::Disc { serial: s.into(), problem: None }) };
+        cache.insert("smt4.3ds".into(), found("0004000000088A00"));
+        assert_eq!(ctr_image_title(&g, &cache), "0004000000088A00");
+        cache.insert("smt4.3ds".into(), found("000400000019A200"));
+        assert_eq!(ctr_image_title(&g, &cache), SMT4_TITLE);
     }
 
     #[test]
@@ -1488,7 +1522,7 @@ mod tests {
     fn ctr_settings_follow_widescreen() {
         let mut o = CtrOptions::default();
         assert_eq!(ctr_settings(&o)[..3], [("layout", "\"stacked\"".to_string()), ("top_shape", "\"console\"".into()), ("resolution", "3".into())]);
-        assert_eq!(ctr_settings(&o)[3..], [("texture_packs", "true".to_string()), ("dump_textures", "false".into())]);
+        assert_eq!(ctr_settings(&o)[3..], [("texture_packs", "true".to_string()), ("dump_textures", "false".into()), ("movie_filter", "\"sharp\"".into())]);
         o.widescreen = "16:9".into();
         assert_eq!(ctr_settings(&o)[..2], [("layout", "\"top_only\"".to_string()), ("top_shape", "\"wide16x9\"".into())]);
         o.layout = "side_by_side".into();
@@ -1657,7 +1691,7 @@ mod tests {
         let o = CtrOptions { widescreen: "21:9".into(), easy_recruit: true, ..Default::default() };
         ctr_apply(&home, &o).unwrap();
         let toml = std::fs::read_to_string(home.join("zakuro").join("settings.toml")).unwrap();
-        assert!(toml.contains("show_fps = true\nconsole_id = 7\nlayout = \"top_only\"\ntop_shape = \"wide21x9\"\nresolution = 3\ntexture_packs = true\ndump_textures = false\n\n[keys]"));
+        assert!(toml.contains("show_fps = true\nconsole_id = 7\nlayout = \"top_only\"\ntop_shape = \"wide21x9\"\nresolution = 3\ntexture_packs = true\ndump_textures = false\nmovie_filter = \"sharp\"\n\n[keys]"));
         let cheats = std::fs::read_to_string(home.join("data").join("cheats").join(format!("{SMT4_TITLE}.txt"))).unwrap();
         assert!(cheats.contains("[Widescreen 21:9]") && cheats.contains("[Easy Recruit]"));
         // the report: logs and settings, never the saves

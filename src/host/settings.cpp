@@ -181,6 +181,7 @@ Settings ParseSettings(const std::string& text, std::vector<std::string>* w) {
     GetBool(general, "general", "pause_on_focus_loss", s.pause_on_focus_loss, w);
     GetString(general, "general", "language", s.language, w);
     GetString(general, "general", "save_dir", s.save_dir, w);
+    GetEnum(general, "general", "achievements", {"on", "quiet", "off"}, s.achievements, w);
     if (s.language.empty()) s.language = "ja";
     const JsonValue* input = Section(&*doc, "input");
     ParseBindings(Section(input, "keyboard"), "keyboard", s.keyboard, w);
@@ -264,6 +265,7 @@ std::string DumpSettings(const Settings& s) {
     g.Set("pause_on_focus_loss", s.pause_on_focus_loss);
     g.Set("language", s.language);
     g.Set("save_dir", s.save_dir);
+    g.Set("achievements", s.achievements);
     doc.Set("general", g);
     JsonValue in = Sub(doc, "input");
     JsonValue kb = Sub(in, "keyboard"), gp = Sub(in, "gamepad");

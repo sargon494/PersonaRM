@@ -165,6 +165,7 @@ public:
     int current = -1;
     bool reschedule = false;
     uint32_t heap_top = kHeapVaddr;
+    uint32_t linear_base = kLinearVaddr;  // the linear heap's virtual address, from the exheader's kernel version (Load)
 
     uint32_t NewObject(Kind kind, const std::string& name);
     uint32_t NewHandle(uint32_t object);
@@ -253,6 +254,7 @@ public:
     int apt_lock = -1, apt_parameter_event = -1;
     bool apt_parameter = false;
     uint32_t apt_destination = 0;
+    bool jump_to_self = false;  // DoApplicationJump to this title: the run starts again from its boot (personarm_ctr)
     int srv_semaphore = -1;
     int gsp_block = -1, gsp_event = -1;
     uint32_t gsp_address = 0, gsp_handle = 0;

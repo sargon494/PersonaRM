@@ -4,6 +4,7 @@
 #include "rendering/controller_glyphs.h"
 #include "rendering/widescreen_2d.h"
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <algorithm>
 #include <cstdlib>
@@ -495,6 +496,8 @@ void Ps1Gpu::ExecuteGP0Command() {
             break;
 
         case 0xE5: // Set Drawing Offset
+            if ((w0 & 0x3FFFFF) != (uint32_t(m_drawing.offset_x & 0x7FF) | uint32_t(m_drawing.offset_y & 0x7FF) << 11))
+                m_sprite_fans.clear(), m_fan_prev = 0xFFFFFFFFu;  // another picture
             m_drawing.offset_x = static_cast<int32_t>((w0 & 0x7FF) << 21) >> 21; // sign extend 11-bit
             m_drawing.offset_y = static_cast<int32_t>(((w0 >> 11) & 0x7FF) << 21) >> 21;
             break;
@@ -605,10 +608,35 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
     // and texture-blended (modulated) primitives only.
     f.dither = ((m_texpage >> 9) & 1) && (gouraud || (f.textured && !f.raw));
     // PGXP: every vertex's precise position and depth, from the GTE (live) or the log (replay).
-    float gx[4], gy[4], gw[4];
+    float gx[4], gy[4], gw[4], spx = 0, spy = 0;
     bool precise = false;
     if (m_pgxp) {
         precise = m_pgxp->PrecisePolygon(xyw, n, gx, gy, gw);
+        static const char* why_path = std::getenv("PRM_PGXP_WHY");  // debug: why polygons fall back to native
+        if (why_path && !precise) {
+            static FILE* why = std::fopen(why_path, "w");
+            if (why) {
+                std::fprintf(why, "%llu %02x %d", (unsigned long long)m_pgxp->FrameCount(), cmd, n);
+                for (int i = 0; i < n; ++i) {
+                    float dx, dy;
+                    const int r = m_pgxp->PreciseWhy(xyw[i], dx, dy);
+                    std::fprintf(why, " %d,%d,%d,%.3f,%.3f", SignExtend11(xyw[i]), SignExtend11(xyw[i] >> 16), r, dx, dy);
+                }
+                std::fputc('\n', why);
+            }
+        }
+        // A 3D triangle sharing its first vertex with the previous one is a fan: a character's round shadow.
+        const bool fan = precise && n == 3 && xyw[0] == m_fan_prev;
+        if (fan && (m_sprite_fans.empty() || m_sprite_fans.back().word != xyw[0])) {
+            if (m_sprite_fans.size() >= 64) m_sprite_fans.erase(m_sprite_fans.begin());
+            m_sprite_fans.push_back({xyw[0], gx[0], gy[0]});
+        }
+        m_fan_prev = precise && n == 3 ? xyw[0] : 0xFFFFFFFFu;
+        // Unsqueezed (widescreen off or in fallback; a squeezed one moves with Widescreen2D::AnchorSub below).
+        if (!precise && n == 4 && f.textured && SpriteShift(xyw, spx, spy)) {
+            precise = true;
+            for (int i = 0; i < n; ++i) gx[i] = float(SignExtend11(xyw[i])) + spx, gy[i] = float(SignExtend11(xyw[i] >> 16)) + spy, gw[i] = 0;
+        }
         if (precise && m_cmd_log && !m_cmd_log->empty()) {  // before the packet (and the 3D tag inserted next)
             uint32_t rec[14] = {uint32_t(1 + 3 * n), kLogPrecise | uint32_t(n)};
             for (int i = 0; i < n; ++i)
@@ -630,19 +658,31 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
         const uint32_t rec[2] = {1, kLog3D};
         m_cmd_log->insert(m_cmd_log->end() - std::ptrdiff_t(m_gp0_packet.size() + 1), rec, rec + 2);
     }
+    float ex[4], sdy = 0;  // squeezed scene sprite: unrounded X; PGXP sprite shift: Y offset (see sub)
+    bool sub = false;
     {
         int32_t x[4], y[4];
         for (int i = 0; i < n; ++i) x[i] = v[i].x, y[i] = v[i].y;
         if (Squeeze(xyw, x, y, n, f.textured, f.semi, (m_texpage & 0x1FF) | uint32_t(f.clut) << 16) != Widescreen2D::kNone) {
-            for (int i = 0; i < n; ++i) v[i].x = x[i];
-            if (m_listener) m_listener->OnSqueeze(x, n);
+            for (int i = 0; i < n; ++i) ex[i] = SqueezedExact(v[i].x), v[i].x = x[i];
+            // PGXP: a character sprite is placed from its shadow centre's whole-pixel SXY; move it by that centre's
+            // sub-pixel offset (less the half pixel precise 3D is drawn up-left by), so it rides its precise shadow
+            // instead of hopping whole pixels. High-resolution picture only. shortcut: off with --interp (the command
+            // log does not carry the shift yet); log it with the squeeze record to extend it there.
+            float dx = 0, dy = 0;
+            sub = !m_sq_hud && m_pgxp && m_ws2d && !m_cmd_log && m_ws2d->AnchorSub(dx, dy);
+            if (sub) {
+                for (int i = 0; i < n; ++i) ex[i] += dx - 0.5f;
+                sdy = dy - 0.5f;
+            }
+            if (m_listener) m_listener->OnSqueeze(x, n, m_sq_hud ? nullptr : ex, sdy);
             precise = false;
             f.hud = m_sq_hud;
         }
     }
-    if (precise && m_listener) {
+    if (precise) {
         for (int i = 0; i < n; ++i) gx[i] += float(m_drawing.offset_x), gy[i] += float(m_drawing.offset_y);
-        m_listener->OnPrecise(gx, gy, gw, n);
+        if (m_listener) m_listener->OnPrecise(gx, gy, gw, n);
     }
 
     // psx-spx "GPU Render Polygon Commands": a quad is drawn as triangles (v0,v1,v2) and (v1,v2,v3).
@@ -662,6 +702,10 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
             // UV to the nearest texel, flooring the shifted fine UV picks the same texel at block corners
             // (up to 1/512 s of a texel at exact ties).
             hv[i].x *= s, hv[i].y *= s;
+            // PGXP: the GTE's sub-pixel position in 1/s px, centred on the native pixel as the GPU renderer does
+            // (SXY floors), so a precise polygon meets native ones and sprites where they expect it.
+            if (precise) hv[i].x = int32_t(std::lround((gx[i] - 0.5f) * float(s))), hv[i].y = int32_t(std::lround((gy[i] - 0.5f) * float(s)));
+            if (sub) hv[i].x = int32_t(std::lround(ex[i] * float(s))), hv[i].y = int32_t(std::lround((float(v[i].y) + sdy) * float(s)));
             hv[i].u = hv[i].u * s * kSubUv + s * kSubUv / 2, hv[i].v = hv[i].v * s * kSubUv + s * kSubUv / 2;
         }
         const Target hi{m_vram_hi.data(), s};
@@ -682,6 +726,25 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
     DrawTriangle(Vram1x(), v[0], v[1], v[2], gouraud, f);
     if (quad) DrawTriangle(Vram1x(), v[1], v[2], v[3], gouraud, f);
     if (glyph) m_glyphs->Drawn(m_vram);
+}
+
+// PGXP: a character's sprite piece (an axis-aligned 2D quad, no GTE vertex) is placed at its shadow fan's
+// centre SXY plus whole pixels, so it moved in whole pixels while its shadow and the scene moved smoothly.
+// dx / dy: the fraction of that fan centre's precise point (the newest fan under the piece, as Widescreen2D's
+// FindFan picks the anchor of a squeezed character).
+bool Ps1Gpu::SpriteShift(const uint32_t* xy, float& dx, float& dy) const {
+    const int32_t x0 = SignExtend11(xy[0]), x1 = SignExtend11(xy[1]), y0 = SignExtend11(xy[0] >> 16), y2 = SignExtend11(xy[2] >> 16);
+    if (SignExtend11(xy[2]) != x0 || SignExtend11(xy[3]) != x1 || SignExtend11(xy[1] >> 16) != y0 || SignExtend11(xy[3] >> 16) != y2)
+        return false;
+    const int32_t lo = std::min(x0, x1), hi = std::max(x0, x1), ylo = std::min(y0, y2);
+    for (auto f = m_sprite_fans.rbegin(); f != m_sprite_fans.rend(); ++f) {
+        const int32_t fx = SignExtend11(f->word), fy = SignExtend11(f->word >> 16);
+        if (fx >= lo - Widescreen2D::kNear && fx <= hi + Widescreen2D::kNear && fy >= ylo && fy <= ylo + 96) {  // 96: a character's height above its shadow
+            dx = f->x - float(fx), dy = f->y - float(fy);
+            return true;
+        }
+    }
+    return false;
 }
 
 void Ps1Gpu::UvLimits(const int32_t* x, const int32_t* y, const int32_t* u, const int32_t* v, int n, int32_t lim[4]) {
@@ -710,6 +773,7 @@ int32_t Ps1Gpu::Squeeze(const uint32_t* xy, int32_t* x, const int32_t* y, int n,
     if (m_ws2d && m_ws2d->Scene()) {
         const int32_t cx = m_ws2d->Squeeze2D(xy, x, y, n, m_drawing.x1, m_drawing.x2, textured, semi, tex);
         if (cx == Widescreen2D::kNone) return cx;
+        m_sq_cx = cx;
         m_sq_num = m_ws2d->Num(), m_sq_den = m_ws2d->Den(), m_sq_hud = !textured || m_ws2d->KeptWidth();
         if (m_cmd_log && !m_cmd_log->empty()) {  // before the primitive's packet, the log's last entry
             const uint32_t rec[4] = {3, 0x00AB0000u, (uint32_t(cx - x0) & 0xFFFF) | uint32_t(m_ws2d->KeptWidth()) << 16,
@@ -722,6 +786,7 @@ int32_t Ps1Gpu::Squeeze(const uint32_t* xy, int32_t* x, const int32_t* y, int n,
     m_rsq_ready = false;
     m_sq_num = m_rsq_num, m_sq_den = m_rsq_den, m_sq_hud = !textured || m_rsq_keep;
     const int32_t cx = x0 + m_rsq_off;
+    m_sq_cx = cx;
     Widescreen2D::SqueezeX(x, n, cx, m_sq_num, m_sq_den, m_rsq_keep);
     return cx;
 }
@@ -876,9 +941,10 @@ void Ps1Gpu::DrawRectangle(uint8_t cmd) {
     {
         int32_t x[2] = {o.x, o.x + w}, y[2] = {o.y, o.y + h};
         if (Squeeze(nullptr, x, y, 2, f.textured, f.semi, (m_texpage & 0x1FF) | uint32_t(f.clut) << 16) != Widescreen2D::kNone) {
+            const float ex[2] = {SqueezedExact(o.x), SqueezedExact(o.x + w)};
             o.x = x[0], dw = std::max(1, x[1] - x[0]), f.hud = m_sq_hud;
             const int32_t xs[2] = {o.x, o.x + dw};
-            if (m_listener) m_listener->OnSqueeze(xs, 2);
+            if (m_listener) m_listener->OnSqueeze(xs, 2, m_sq_hud ? nullptr : ex);
         }
     }
     // E1h bits 12/13: textured rectangle X/Y flip. unverified: flipped texcoords simply decrement from u0/v0.

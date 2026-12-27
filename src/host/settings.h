@@ -30,7 +30,7 @@ struct VideoSettings {
     std::string widescreen_edges = "off";  // off | glow: the void beside a set in widescreen, docs/WIDESCREEN.md
     std::string fmv_fill = "off";          // off | zoom | stretch: movies in a widescreen window, docs/WIDESCREEN.md
     std::string fmv_quality = "enhanced";  // original | enhanced: display-only movie decode and upscale, docs/MOVIES.md
-    bool pgxp = false;                     // PGXP-style vertex precision (gpu renderer at 2x or more), docs/PGXP.md
+    bool pgxp = false;                     // PGXP-style vertex precision (2x or more), docs/PGXP.md
 };
 /// --interp value behind fps_target: 90, 120... (above 60), kFpsDisplay (the display's rate), else 0 (off).
 inline int InterpHz(const VideoSettings& v) { return v.fps_target > 60 || v.fps_target == kFpsDisplay ? v.fps_target : 0; }
@@ -67,6 +67,7 @@ struct Settings {
     bool pause_on_focus_loss = true;
     std::string language = "ja";  // stored only, no effect yet
     std::string save_dir;         // memory card directory (see MemcardFor)
+    std::string achievements = "on";  // on, quiet (no pop-up) or off (docs/ACHIEVEMENTS.md)
     /// action -> key/button names (SDL spelling). Always the full set: defaults, overridden per action.
     std::map<std::string, std::vector<std::string>> keyboard, gamepad;
     /// HostActions() name -> key chord ("F5", "Ctrl+S", "Alt+Return"; SDL key names); always all of them.

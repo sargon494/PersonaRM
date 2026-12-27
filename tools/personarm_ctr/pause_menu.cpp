@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 
+#include "ctr/prepare.h"  // FindCtrTitle
 #include "ctr/state.h"
 #include "host/host_logic.h"  // AgoText
 #include "ui/ingame_menu_sdl.h"
@@ -37,13 +38,14 @@ bool WriteFile(const std::string& path, const std::string& text) {
 bool IsWidescreen(const Cheat& c) { return c.name.rfind("Widescreen", 0) == 0; }
 } // namespace
 
-PauseMenu::PauseMenu(SDL_Renderer* r, const CtrSettings& s, std::string settings_path, std::string cheats_path, bool smt4,
+PauseMenu::PauseMenu(SDL_Renderer* r, const CtrSettings& s, std::string settings_path, std::string cheats_path, uint64_t title_id,
                      std::vector<Cheat>* cheats, Runtime* rt)
     : ren_(r), settings_path_(std::move(settings_path)), cheats_path_(std::move(cheats_path)), cheats_(cheats), rt_(rt) {
-    page_.title = smt4 ? "Shin Megami Tensei IV" : "3DS game";
+    const CtrTitle* title = FindCtrTitle(title_id);
+    page_.title = title ? title->name : "3DS game";
     page_.how = "Native engine: running its recompiled code";
     page_.from_launcher = std::getenv("PRM_LAUNCHER") != nullptr;
-    page_.enhancements = smt4;
+    page_.enhancements = title && title->enhancements;
     page_.edit = s;
     page_.started_shape = s.top_shape;
     saved_layout_ = s.layout;

@@ -10,6 +10,7 @@
 //   --renderer: draw on the host GPU (default, settings.toml's native_renderer; software when no GPU device can be
 //   made) or in software; --resolution: the GPU's internal resolution, 1-8 times the console's (settings.toml's
 //   resolution, else 3). Frame dumps are at the console's resolution either way.
+//   --movie-filter off|smooth|sharp: how the GPU renderer enlarges movie pictures (settings.toml's movie_filter, else sharp).
 //   --textures: HD texture packs, <dir>/<TITLEID>/ (default the folder Classic reads, <data>/mods/<TITLEID>/textures,
 //   else <data>/load/textures; none when settings.toml says texture_packs = false); --dump-textures writes each texture
 //   the game draws there in the same form (settings.toml's dump_textures: <data>/dump/textures; docs/CTR_GPU.md,
@@ -27,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -40,7 +42,9 @@
 #include <SDL3/SDL.h>
 
 #include "pause_menu.h"
+#include "achievements/achievements.h"
 #include "ctr/gpu/pica_gpu.h"
+#include "ui/ingame_menu_sdl.h"
 #endif
 
 #include "ctr/cartridge.h"
@@ -223,7 +227,7 @@ static std::string ReadText(const fs::path& p) {
 // cheats (the enhancements among them) from <data>/cheats/<TITLEID>.txt, the files the launcher writes for Classic
 // too (src/ctr/settings.h). Frame dumps are the window's picture at the console's resolution.
 static int Run(int argc, char** argv) {
-    std::string native, trace, script_path, save_dir, data, wav, texture_dir, pack_dir, renderer;
+    std::string native, trace, script_path, save_dir, data, wav, texture_dir, pack_dir, renderer, movie_filter;
     int resolution = 0;  // the GPU's internal resolution, 0: settings.toml's
     long frames = -1;  // headless 600, a window until it is closed
     int scale = 0;     // window size, times the screens' layout (settings.toml's, else 2)
@@ -260,6 +264,7 @@ static int Run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--dump-textures") && i + 1 < argc) texture_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--textures") && i + 1 < argc) pack_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--renderer") && i + 1 < argc && (!std::strcmp(argv[i + 1], "gpu") || !std::strcmp(argv[i + 1], "software"))) renderer = argv[++i];
+        else if (!std::strcmp(argv[i], "--movie-filter") && i + 1 < argc) movie_filter = argv[++i];
         else if (!std::strcmp(argv[i], "--resolution") && i + 1 < argc) resolution = std::clamp(std::atoi(argv[++i]), 1, 8);
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
@@ -282,6 +287,7 @@ static int Run(int argc, char** argv) {
     if (!scale) scale = settings.scale ? settings.scale : 2;
     if (renderer.empty()) renderer = settings.renderer;
     if (!resolution) resolution = settings.resolution;
+    if (movie_filter.empty()) movie_filter = settings.movie_filter;
     mute = mute || settings.mute;
     std::string layout = settings.layout;
     ScreenLayout screens = LayoutScreens(layout, settings.top_shape);
@@ -367,6 +373,7 @@ static int Run(int argc, char** argv) {
 #ifdef PRM_CTR_WINDOW
     personarm::ctr::gpu::PicaGpu gpu;  // --renderer gpu
     bool use_gpu = renderer == "gpu";
+    gpu.movie_filter = movie_filter == "off" ? 0 : movie_filter == "smooth" ? 1 : 2;
     if (use_gpu) {
         std::string why;
         if (!window && !SDL_InitSubSystem(SDL_INIT_VIDEO)) why = SDL_GetError();
@@ -378,6 +385,7 @@ static int Run(int argc, char** argv) {
 #else
     if (renderer == "gpu") std::fprintf(stderr, "renderer: software (a build without SDL3)\n");
     (void)resolution;
+    (void)movie_filter;
 #endif
     AudioOut sound;
     if (!sound.Open(wav, mute, settings.volume)) { std::cerr << "cannot write " << wav << "\n"; return 1; }
@@ -389,10 +397,24 @@ static int Run(int argc, char** argv) {
     char title_id[24];
     std::snprintf(title_id, sizeof title_id, "%016llX.txt", static_cast<unsigned long long>(c.exheader.program_id));
     PauseMenu menu(ren, settings, data.empty() ? "" : (fs::u8path(data) / ".." / "zakuro" / "settings.toml").u8string(),
-                   data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id == kSmt4TitleId, &cheats, rt.get());
+                   data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id, &cheats, rt.get());
 #endif
     bool quit = false, paused = false, quit_all = false;
 #ifdef PRM_CTR_WINDOW
+    // Achievements (docs/ACHIEVEMENTS.md): <save dir>/achievements-smt4.json. Only a player's run unlocks them: a shown
+    // window; headless and --hidden runs (tests, tools) do not, unless PRM_ACHIEVEMENTS is set.
+    namespace ach = personarm::ach;
+    const ach::Mode ach_mode = ach::ParseMode(settings.achievements);
+    ach::Tracker achievements;
+    ach::Toaster toaster;
+    ach::Smt4Detector ach_detector;
+    if (c.exheader.program_id == kSmt4TitleId && ach_mode != ach::Mode::kOff && ((window && !hidden) || std::getenv("PRM_ACHIEVEMENTS"))) {
+        std::vector<ach::Def> defs;
+        std::error_code ec;
+        if (ach::LoadDefs("smt4", {fs::u8path(argv[0]).parent_path(), fs::current_path(ec)}, &defs, &err))
+            achievements.Open("smt4", std::move(defs), fs::u8path(rt->save_dir) / "achievements-smt4.json");
+        else std::fprintf(stderr, "[achievements] off: %s\n", err.c_str());
+    }
     // the software renderer's window, behind time for 3 frames in a row, skips every other picture so the game and
     // its sound keep their speed. Never two in a row: the screen would swap to a buffer holding an older picture.
     // The GPU renderer draws fast enough not to need it: a late frame there only runs late.
@@ -406,6 +428,7 @@ static int Run(int argc, char** argv) {
     personarm::ctr::gpu::Stats was = rt->Gpu().stats;
 #endif
     if (skip_pictures) rt->Gpu().skip_picture = PerFrame(*rt, [n = 0]() mutable { return ++n % 2 == 0; });
+    const std::vector<uint8_t> boot = SaveState(*rt);  // the machine before its first frame, for a jump to itself
     if (!load_state.empty() && !LoadStateFile(*rt, load_state, &err)) { std::cerr << load_state << ": " << err << "\n"; return 1; }
     const auto started = std::chrono::steady_clock::now();
     auto drawn_from = started;  // --fast-until: when drawing started, for the drawn stretch's time per frame
@@ -443,8 +466,31 @@ static int Run(int argc, char** argv) {
         if (fast_until) rt->Gpu().skip_draws = long(rt->frames) < fast_until;
         if (fast_until && long(rt->frames) == fast_until) drawn_from = std::chrono::steady_clock::now();
         const auto ran_from = std::chrono::steady_clock::now();
-        if ((frames >= 0 && long(rt->frames) >= frames) || quit || (!paused && !rt->RunFrame())) break;
+        if ((frames >= 0 && long(rt->frames) >= frames) || quit) break;
+        if (!paused && !rt->RunFrame()) {
+            if (!rt->jump_to_self) break;
+            rt->jump_to_self = false;  // the game jumped to itself and exited: it starts again from its boot
+            rt->stop.clear();
+            const uint64_t ran = rt->frames;  // the count goes on, for scripts, dumps and the summary
+            if (!LoadState(*rt, boot, &err)) { std::cerr << "restart: " << err << "\n"; return 1; }
+            rt->frames = ran;
+            continue;
+        }
         sound.Put(rt->audio_out);
+#ifdef PRM_CTR_WINDOW
+        if (achievements.Active() && !paused) {
+            const int64_t now_s = int64_t(std::time(nullptr));
+            const uint32_t exp = rt->mem.Read32(ach::Smt4Detector::kHeroExp), macca = rt->mem.Read32(ach::Smt4Detector::kMacca);
+            static uint64_t seen = ~0ull;  // PRM_ACHIEVEMENTS=trace: what the detectors read, when it changes
+            if (!std::strcmp(std::getenv("PRM_ACHIEVEMENTS") ? std::getenv("PRM_ACHIEVEMENTS") : "", "trace") && (uint64_t(exp) << 32 | macca) != seen)
+                seen = uint64_t(exp) << 32 | macca, std::printf("[achievements] frame %llu: exp %u macca %u\n", static_cast<unsigned long long>(rt->frames), exp, macca);
+            ach_detector.Step(achievements, exp, macca, now_s);
+            achievements.Play(double(kCyclesPerFrame) / double(kCpuHz), now_s);
+            if (!achievements.toasts.empty()) std::printf("[achievements] at frame %llu\n", static_cast<unsigned long long>(rt->frames));
+            for (; !achievements.toasts.empty(); achievements.toasts.pop_front())
+                if (ach_mode == ach::Mode::kOn) toaster.Push(achievements.toasts.front());
+        }
+#endif
         const auto ran_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - ran_from).count());
         frame_ms.push_back(float(double(ran_ns) / 1e6));
         for (auto& d : dumps) {
@@ -511,6 +557,11 @@ static int Run(int argc, char** argv) {
                 SDL_DestroySurface(px);
                 SDL_DestroySurface(got);
             }
+            if (toaster.Busy()) {  // the achievement pop-up, after the frame dumps: never in one
+                float ow = 0, oh = 0;
+                personarm::ui::OutputSize(ren, &ow, &oh);
+                personarm::ui::Render(ren, toaster.Frame(SDL_GetTicks(), ow, oh));
+            }
             const Uint64 drawn_at = SDL_GetTicksNS();
             SDL_RenderPresent(ren);
             // a frame each 1/59.83 s; behind time, the frames run back to back to catch up (the software renderer's
@@ -520,6 +571,10 @@ static int Run(int argc, char** argv) {
             late = due_ns && now > due_ns + frame_ns ? late + 1 : 0;
             due_ns += frame_ns;
             if (due_ns == frame_ns || now > due_ns + 15 * frame_ns) due_ns = now;  // the next frame starts now, without a wait
+            // the sound about to run dry after late frames: no wait until it is three frames ahead again. Paced by the clock
+            // alone it stayed under a frame ahead, and each late frame (the opening movie's decoder takes most of one)
+            // played a gap, heard as distorted sound; --dump-audio has none
+            if (!paused && sound.Short(0.05)) due_ns = now;
             if (due_ns > now) SDL_DelayPrecise(due_ns - now);
             if (pacing) {
                 const Uint64 end = SDL_GetTicksNS();
@@ -539,6 +594,7 @@ static int Run(int argc, char** argv) {
 #endif
     }
 #ifdef PRM_CTR_WINDOW
+    achievements.Save();  // the play time since the last minute
     if (use_gpu)
         std::printf("gpu renderer: %llu submissions, %llu readbacks, %llu uploads, %llu textures, %llu pipelines, %llu draw calls\n",
                     static_cast<unsigned long long>(gpu.counters.flushes), static_cast<unsigned long long>(gpu.counters.readbacks),
@@ -576,7 +632,7 @@ static int Run(int argc, char** argv) {
         const personarm::ctr::gpu::Stats& g = rt->pica->stats;
         std::cout << "gpu: " << g.lists << " lists, " << g.draws << " array draws, " << g.triangles << " triangles, " << g.pixels << " pixels, "
                   << g.fills << " fills, " << g.transfers << " transfers, " << g.copies << " copies, texture formats 0x" << Hex(g.texture_formats, 0)
-                  << ", " << g.unknown << " not implemented" << (g.skipped ? ", " + std::to_string(g.skipped) + " pictures skipped" : std::string()) << (g.missing ? ", not drawn yet: " + personarm::ctr::gpu::MissingNames(g.missing) : std::string())
+                  << ", " << g.unknown << " not implemented" << (g.mipmapped ? ", " + std::to_string(g.mipmapped) + " with mipmaps or a min filter" : std::string()) << (g.skipped ? ", " + std::to_string(g.skipped) + " pictures skipped" : std::string()) << (g.missing ? ", not drawn yet: " + personarm::ctr::gpu::MissingNames(g.missing) : std::string())
                   << "\n";
     }
     if (pack.loaded || pack.dumped) std::cout << "textures: " << pack.loaded.load() << " replaced, " << pack.dumped << " dumped\n";

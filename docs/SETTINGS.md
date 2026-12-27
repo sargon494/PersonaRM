@@ -40,7 +40,7 @@ can read and write the same file. Implementation: `src/host/settings.{h,cpp}`.
     "pgxp": false
   },
   "audio": { "master_volume": 100, "mute": false },
-  "general": { "pause_on_focus_loss": true, "language": "ja", "save_dir": "" },
+  "general": { "pause_on_focus_loss": true, "language": "ja", "save_dir": "", "achievements": "on" },
   "input": {
     "keyboard": { "cross": ["X"], "start": ["Return"], "select": ["Backspace", "Right Shift"] },
     "gamepad":  { "cross": ["a"], "l2": ["lefttrigger"] },
@@ -69,7 +69,7 @@ as-is, unknown ones preserved) with a warning.
 | `integer_scaling` | bool; largest whole multiple of the picture that fits, else plain fit | false | honoured |
 | `show_status_icons` | bool | true | small semi-transparent badges in the top-right corner of the window while a gameplay trick is active (`ENC OFF`/`ENC 1/2`, `BTL x2`/`x3`, `FMV >>`, `TXT >>`/`>>>`) and `FF >>` while fast-forward is held. Host overlay only: never in `--screenshot`, `--dump-dir` or the interpolator. The short message shown for 2 s when F1-F4 change an option is always on |
 | `aspect` | `4:3`, `stretch` (fill the window) | `4:3` | honoured |
-| `vsync` | bool | false (the launcher writes `true` unless you turn it off) | honoured; ignored with `--unthrottled`. With interpolation the pictures are paced to the vblanks at the display's rate (see below) when `fps_target` is `"display"` or the display is faster than 60 Hz (90/120 on a 165 Hz screen then present 165/s). 90/120 on a 60 Hz display keep the timer (`[video] ... vsync off (fps_target above this 60 Hz display)`), because vsync would slow the game down |
+| `vsync` | bool | false (the launcher writes `true` unless you turn it off) | honoured (tear-free) whenever the pictures come no faster than the display takes them; ignored with `--unthrottled`. With interpolation the pictures are paced to the vblanks (see below) when `fps_target` is `"display"` or equals the display's rate; 90/120 on a faster display keep their rate on the timer with vsync on (`[video] ... vsync on (timer-paced)`: paced to a 200 Hz display they needed a CPU replay per vblank, missed a third and stuttered); above the display's rate (90/120 on 60 Hz) vsync is off (`vsync off (fps_target above this display's rate)`), because it would slow the game down |
 | `fps_target` | `30`, `60`, `90`, `120`, `"display"` | 60 | the pictures presented per second; the game always runs at 60 Hz (game speed and audio never change). `60` = native; `30` = every other frame is presented (low-end PCs, battery; the skipped frame's host conversion is skipped too); `90` = frame interpolation, 3 pictures per 2 game frames (interpolation phases 0, 2/3, 1/3); `120` = interpolation, 2 per frame; `"display"` = interpolation at the refresh rate of the display the window is on (144, 143.96, 165, 59.94... as SDL reports it; read again when the window moves to another display or its mode changes; 60 when unknown), for example 2.4 pictures per game frame at 144 Hz. Same as `--interp N` / `--interp display` (`--interp 0` = 60). Interpolation is display only and one game frame late |
 
 **Display rate and vsync.** `fps_target` `"display"` without vsync paces the pictures with a timer at the
@@ -91,7 +91,7 @@ blocked presents, if faster an occasional vblank repeats a picture); vsync adds 
 | `widescreen_edges` | `off`, `glow` | `off` | same as `--widescreen-edges`. With `widescreen` on: the black void beside a room stays black (`off`) or gets a dim blur of the room that fades out (`glow`; display only, both renderers). See [WIDESCREEN.md](WIDESCREEN.md#room-edges-videowidescreen_edges) |
 | `fmv_quality` | `original`, `enhanced` | `enhanced` | same as `--fmv-quality`. `enhanced`: movies are shown from a second, display-only decode of the game's MDEC data (float IDCT, smooth 4:2:0 chroma, light deblocking, Catmull-Rom upscale to the window); `original`: the PS1 picture, exactly as before. The game, VRAM, save states and frame dumps are the same either way. Both renderers, `fmv_fill`, interpolation and `--screenshot`. See [MOVIES.md](MOVIES.md) |
 | `fmv_fill` | `off`, `zoom`, `stretch` | `off` | same as `--fmv-fill`. With `widescreen` on: movies (24 bpp frames) keep 4:3 with side bars (`off`), fill the window width with the top and bottom cropped (`zoom`; keeps letterboxed pictures and subtitles when they fit) or are stretched to W:H (`stretch`). Other screens are not affected. See [WIDESCREEN.md](WIDESCREEN.md#movies-videofmv_fill) |
-| `pgxp` | `true`, `false` | `false` | same as `--pgxp`. PGXP-style vertex precision: 3D vertices at the GTE's sub-pixel positions and perspective-correct textures, so scenery no longer wobbles when the camera moves. Display only. `renderer` `gpu` at `resolution_scale` 2 or more (or `auto`); ignored by the software renderer and at 1x (log line). See [PGXP.md](PGXP.md) |
+| `pgxp` | `true`, `false` | `false` | same as `--pgxp`. PGXP-style vertex precision: 3D vertices at the GTE's sub-pixel positions and perspective-correct textures, so scenery no longer wobbles when the camera moves. Display only. `resolution_scale` 2 or more (or `auto`), either renderer (perspective-correct textures with `gpu` only); ignored at 1x (log line). See [PGXP.md](PGXP.md) |
 
 ### audio
 
@@ -103,6 +103,7 @@ blocked presents, if faster an occasional vblank repeats a picture); vsync adds 
 |---|---|---|---|
 | `pause_on_focus_loss` | bool | true | honoured: when the game window loses focus, emulation pauses and audio goes silent; both resume on focus. The window is never minimized and never steals focus |
 | `save_dir` | directory path | `""` | honoured: memory card directory. With a recognised disc and no explicit `memcard1`, slot 1 is the disc image's own card `<save_dir>/<serial>-<boot EXE hash>-1.mcd` (created if missing; the 16 hex digits also name the native code cache, so two images of one game, such as Innocent Sin Rev 1 and the fan-translated image, keep separate cards: a translated save does not load on Rev 1). A card from older builds, `<save_dir>/<serial>-1.mcd`, is copied to that name the first time (logged; the old file is kept, never moved or deleted), so existing saves carry over, and with two images of a game each gets its own copy. Slot 2 and explicit `game.<serial>.memcard1/2` are unaffected / win. Save states go to `<save_dir>/<serial>.state<N>` (settings directory when empty) |
+| `achievements` | `on`, `quiet`, `off` | `"on"` | honoured: achievements ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)) unlocked with a pop-up, unlocked silently, or not tracked. Unlocks go to `<save folder>/achievements-<game>.json` |
 | `language` | string | `"ja"` | **reserved**: stored only, no effect yet |
 
 ### input
@@ -292,6 +293,7 @@ in this file. Native's renderer keys, also on `personarm_ctr run`'s command line
 |-----|--------|---------|-------|
 | `native_renderer` | `gpu`, `software` | `gpu` | same as `--renderer`. `gpu` draws the 3DS GPU's work on the host GPU (SDL_gpu; D3D12 on Windows, Vulkan elsewhere); where no device can be made the software renderer runs, with a line on stderr. Classic's own `renderer` key is not read. See [CTR_GPU.md](CTR_GPU.md) |
 | `resolution` | 1..8 | 3 | same as `--resolution`; the launcher's Internal resolution. Times the console's resolution the GPU renderer draws at; the software renderer draws at 1x. Frame dumps are at the console's resolution either way |
+| `movie_filter` | `sharp`, `smooth`, `off` | `sharp` | same as `--movie-filter`; the launcher's Movies. How the GPU renderer enlarges the movies (y2r:u's pictures) to the internal resolution: Catmull-Rom, bilinear, or the game's own nearest sampling (square pixels). Drawing only. See [CTR_GPU.md](CTR_GPU.md), "Movies" |
 
 Save states and Reset on Native (docs/CTR_RUNTIME.md, "Save states and Reset"): F5 saves the whole machine to the
 current slot, F8 loads it, F6 / F7 pick slot 1-4 (fixed keys, not in the `[keys]` table), and the pause menu has

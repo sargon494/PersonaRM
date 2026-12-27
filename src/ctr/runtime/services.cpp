@@ -133,8 +133,8 @@ void Runtime::Request(const Object& session) {
             const uint32_t w[2] = {get(1), get(2)};
             std::memcpy(name, w, 8);
             name[std::min<uint32_t>(get(3), 8)] = 0;
-            static const char* const known[] = {"APT:U", "fs:USER", "gsp::Gpu", "hid:USER", "dsp::DSP", "cfg:u",
-                                                "ptm:u", "ndm:u", "ac:u", "am:app", "nim:aoc", "y2r:u"};
+            static const char* const known[] = {"APT:U", "APT:A", "fs:USER", "gsp::Gpu", "hid:USER", "dsp::DSP", "cfg:u",
+                                                "ptm:u", "ndm:u", "ac:u", "am:app", "nim:aoc", "y2r:u", "ssl:C"};
             if (std::none_of(std::begin(known), std::end(known), [&](const char* k) { return !std::strcmp(k, name); })) {
                 Stop(std::string("service ") + name + " is not implemented");
                 return;
@@ -149,7 +149,7 @@ void Runtime::Request(const Object& session) {
         case 0x000E: reply({1}); break;              // IsServiceRegistered
         default: handled = false;
         }
-    } else if (service == "APT:U") {
+    } else if (service == "APT:U" || service == "APT:A") {  // the same commands; IV: Apocalypse opens APT:A
         switch (cmd) {
         case 0x0001: {  // GetLockHandle(flags) -> attributes, power state, lock
             if (apt_lock < 0) apt_lock = int(NewHandle(NewObject(Kind::Mutex, "APT:lock")));
@@ -182,6 +182,14 @@ void Runtime::Request(const Object& session) {
             break;
         }
         case 0x000F: apt_parameter = false; reply({1}); break;  // CancelParameter
+        case 0x0031: {  // PrepareToDoApplicationJump(flags, title id, media type): IV: Apocalypse restarts after a IV save bonus
+            const uint64_t title = get(2) | uint64_t(get(3)) << 32, self = cart_ ? cart_->program_id : 0;
+            Trace("APT: prepare to jump (flags %u) to %016llX", get(1), static_cast<unsigned long long>(title));
+            if (get(1) != 2 && title != self) { Stop("APT: a jump to another title is not implemented"); return; }
+            reply({});
+            break;
+        }
+        case 0x0032: jump_to_self = true; reply({}); break;  // DoApplicationJump: personarm_ctr restarts the game
         case 0x003E: case 0x003F: case 0x0043: case 0x0055: reply({}); break;  // sleep replies, NotifyToWait, ...
         case 0x004B: reply({0}); break;                   // AppletUtility
         case 0x0056: reply({1}); break;                   // GetScreenCapPostPermission
@@ -201,6 +209,15 @@ void Runtime::Request(const Object& session) {
         if (cmd == 0x0D || cmd == 0x0A || cmd == 0x0E || cmd == 0x3E) reply({0});  // not connected
         else if (cmd == 0x05 || cmd == 0x08 || cmd == 0x30 || cmd == 0x40) reply({});
         else error(kNotConnected);
+    } else if (service == "ssl:C") {  // IV: Apocalypse opens it while it looks for a IV save
+        if (cmd == 0x0001) reply({});     // Initialize
+        else if (cmd == 0x0011) {         // GenerateRandomData(size, buffer)
+            static uint32_t seed = 0x9E3779B9u;  // the same bytes each run, as --fixed-clock wants
+            std::vector<uint8_t> d(std::min(get(1), 0x10000u));
+            for (uint8_t& b : d) { seed = seed * 1664525u + 1013904223u; b = uint8_t(seed >> 24); }
+            mem.Write(get(3), d.data(), uint32_t(d.size()));
+            set(0, IpcHeader(cmd, 1, 2)); set(1, 0); set(2, get(2)); set(3, get(3));
+        } else error(kNotConnected);      // no network: contexts and connections fail
     } else if (service == "nim:aoc") {
         error(kNotConnected);  // no network: an honest "not connected" rather than success
     } else if (service == "cfg:u") {

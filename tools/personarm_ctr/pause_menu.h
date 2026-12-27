@@ -25,7 +25,7 @@ public:
     /// settings_path / cheats_path: the files the launcher writes ("" = not saved); cheats: the ones main runs each
     /// frame, swapped when the enhancements change; rt: the run, whose memory has a turned-off enhancement's control
     /// byte cleared and whose state the save states and Reset (back to this moment, before the first frame) take.
-    PauseMenu(SDL_Renderer* r, const CtrSettings& s, std::string settings_path, std::string cheats_path, bool smt4,
+    PauseMenu(SDL_Renderer* r, const CtrSettings& s, std::string settings_path, std::string cheats_path, uint64_t title_id,
               std::vector<Cheat>* cheats, Runtime* rt);
 
     bool IsOpen() const { return menu_.IsOpen(); }
