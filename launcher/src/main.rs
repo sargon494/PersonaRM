@@ -2,7 +2,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod achievements;
+mod backup;
 mod disc;
+mod failure;
 mod model;
 mod playtime;
 #[cfg(windows)]
@@ -186,6 +188,9 @@ struct App {
     ach_sel: Option<&'static str>,
     ach_back: Page,
     ach_overview: bool,
+    /// The last game run's failure (or a missing program), shown as a dialog until closed.
+    failure: Option<failure::Failure>,
+    bk: BackupsView,
 }
 
 impl App {
@@ -267,7 +272,10 @@ impl App {
                 }
             });
         }
-        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false };
+        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false, failure: failure::Failure::take(), bk: BackupsView::default() };
+        // saves and settings as they are before this session changes them (the game's run makes its own first)
+        let (save_dir, keep) = (app.settings.save_dir.clone(), app.cfg.backup_keep as usize);
+        std::thread::spawn(move || backup::run_all(&save_dir, keep));
         // First launch, no disc set anywhere: look for the discs once (hidden `--find` forces it).
         app.load_ach();
         let no_disc = !app.cfg.games.iter().any(|g| g.discs.values().any(|d| path_state(d, false) == PathState::Found));
@@ -297,6 +305,7 @@ impl App {
         }
         let Some(exe) = game_exe_for(&self.cfg, g) else {
             self.error = Some(format!("{} not found: pick it under Settings > Game executable.", exe_name()));
+            self.failure = Some(failure::Failure::missing(exe_name()));
             self.go(ctx, Page::Settings);
             return;
         };
@@ -334,6 +343,7 @@ impl App {
         for t in [&tool, &program] {
             if !t.is_file() {
                 self.error = Some(format!("{} not found next to the launcher.", t.file_name().unwrap_or_default().to_string_lossy()));
+                self.failure = Some(failure::Failure::missing(&t.to_string_lossy()));
                 return;
             }
         }
@@ -1772,6 +1782,7 @@ impl App {
         ui.label(RichText::new("SETTINGS").family(cond()).size(26.0).extra_letter_spacing(2.0));
         ui.label(RichText::new("Shared by all games").color(MUTED));
         let mut dirty = false;
+        let mut restored = false;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if ui.available_width() >= 800.0 {
                 ui.columns(2, |col| {
@@ -1782,7 +1793,17 @@ impl App {
                 dirty |= video(ui, s, c);
                 dirty |= audio_general(ui, s, c);
             }
+            (dirty, restored) = backups_section(ui, c, &s.save_dir, &mut self.bk, self.tz, dirty);
         });
+        if restored {
+            // the restored files replace what is in memory, or the next save would write the old values back
+            self.cfg = load_launcher();
+            self.doc = load_game_doc();
+            self.settings = GameSettings::from_value(&self.doc, &self.cfg.games.first().map(|g| g.serials.clone()).unwrap_or_default());
+            self.play = playtime::load();
+            self.sel = self.sel.min(self.cfg.games.len().saturating_sub(1));
+            return false;
+        }
         dirty
     }
 
@@ -1882,7 +1903,7 @@ impl App {
             }
         }
         self.screenshot(&ctx);
-        if self.page != Page::Library && self.capture.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
+        if self.page != Page::Library && self.capture.is_none() && self.failure.is_none() && self.bk.confirm.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
             self.back(&ctx);
         }
         egui::CentralPanel::default().show(ui, |ui| {
@@ -1993,6 +2014,7 @@ impl App {
                 }
             });
         });
+        failure_dialog(&ctx, &mut self.failure);
         if let Some(r) = start {
             self.start_update(r, &ctx);
         }
@@ -2003,6 +2025,121 @@ impl App {
         if play && self.native.is_none() && self.prep.is_none() {
             self.play(&ctx);
         }
+    }
+}
+
+/// Settings > Backups: the backups per set (label, newest first; None = read them again), the one waiting for
+/// "Restore" to be confirmed (with its label), and the last result.
+#[derive(Default)]
+struct BackupsView {
+    list: Option<Vec<(String, Vec<backup::Entry>)>>,
+    confirm: Option<(String, backup::Entry)>,
+    msg: Option<String>,
+}
+
+/// Settings > Backups: how many to keep, the folder, and a restore (asks first; backs up the current files before).
+/// Returns (dirty, restored).
+fn backups_section(ui: &mut egui::Ui, c: &mut LauncherConfig, save_dir: &str, v: &mut BackupsView, tz: i64, mut dirty: bool) -> (bool, bool) {
+    use playtime::{clock, now, rel_date};
+    let when = |e: &backup::Entry| format!("{}, {}", rel_date(e.stamp, now(), tz), clock(e.stamp, tz));
+    ui.add_space(8.0);
+    heading(ui, "BACKUPS");
+    ui.label(RichText::new("Saves and settings are copied before each game starts; unchanged files are not copied again.").color(MUTED));
+    ui.horizontal(|ui| {
+        ui.label("Keep per game");
+        dirty |= ui.add(egui::DragValue::new(&mut c.backup_keep).range(0..=30)).on_hover_text("0 = no backups").changed();
+        if ui.button("Open the backups folder").clicked() {
+            let _ = std::fs::create_dir_all(backup::backups_dir());
+            reveal(&backup::backups_dir(), false);
+        }
+    });
+    let sets = v.list.get_or_insert_with(|| backup::sets(save_dir).into_iter().map(|(set, label, _)| (label, backup::list(&backup::backups_dir().join(set)))).collect());
+    if sets.iter().all(|s| s.1.is_empty()) {
+        ui.label(RichText::new("No backups yet: the first one is made when a game starts.").color(MUTED));
+    }
+    for (label, list) in sets.iter().filter(|s| !s.1.is_empty()) {
+        egui::CollapsingHeader::new(format!("{label}   ({})", list.len())).id_salt(label).default_open(true).show(ui, |ui| {
+            grid(label).show(ui, |ui| {
+                for e in list {
+                    ui.label(when(e));
+                    ui.label(RichText::new(format!("{:.1} MB", e.bytes as f64 / 1e6)).color(MUTED));
+                    if ui.button("Restore...").clicked() {
+                        v.confirm = Some((label.clone(), e.clone()));
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+    }
+    if let Some(m) = &v.msg {
+        ui.label(RichText::new(m).color(PAPER));
+    }
+    let mut restored = false;
+    if let Some((label, e)) = v.confirm.clone() {
+        let (mut go, mut cancel) = (false, false);
+        let r = egui::Modal::new(id("restore")).show(ui.ctx(), |ui| {
+            ui.set_max_width(440.0);
+            ui.label(RichText::new("RESTORE THIS BACKUP?").family(cond()).size(20.0).extra_letter_spacing(1.5));
+            ui.label(format!("{label}, from {}.", when(&e)));
+            ui.label(RichText::new("Its files replace the current ones. The current files are backed up first, so this can be undone.").color(MUTED));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                go = ui.button(caps("Restore", 15.0)).clicked();
+                cancel = ui.button(caps("Cancel", 15.0)).clicked();
+            });
+        });
+        if go {
+            v.msg = Some(match backup::restore(&e.path, c.backup_keep as usize, now()) {
+                Ok(()) => format!("Restored {label} from {}.", when(&e)),
+                Err(err) => format!("Could not restore the backup: {err}"),
+            });
+            restored = true;
+            v.list = None;
+        }
+        if go || cancel || r.should_close() {
+            v.confirm = None;
+        }
+    }
+    (dirty, restored)
+}
+
+/// The last game run failed, or its program is missing: what happened, the log's end, and where to go next.
+fn failure_dialog(ctx: &egui::Context, f: &mut Option<failure::Failure>) {
+    let Some(x) = f.as_ref() else { return };
+    let mut close = false;
+    let r = egui::Modal::new(id("failure")).show(ctx, |ui| {
+        ui.set_max_width(600.0);
+        ui.label(RichText::new(x.title().to_uppercase()).family(cond()).size(22.0).color(RED_HI).extra_letter_spacing(1.5));
+        ui.label(x.explain());
+        if x.kind != failure::Kind::Crash {
+            ui.hyperlink_to("Antivirus false positives: what to do", failure::ANTIVIRUS_URL);
+        }
+        if !x.tail.is_empty() {
+            ui.add_space(4.0);
+            egui::Frame::new().fill(INK_3).inner_margin(8).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(200.0).stick_to_bottom(true).show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(RichText::new(x.tail.join("\n")).monospace().size(12.0));
+                });
+            });
+        }
+        ui.label(RichText::new(format!("Log: {}", x.log.display())).color(MUTED).size(12.0));
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Open the log folder").clicked() {
+                if x.log.is_file() { reveal(&x.log, true) } else { reveal(&log_dir(), false) }
+            }
+            if ui.button("Copy details").on_hover_text("For a bug report: version, system, what happened, the log's end").clicked() {
+                ui.ctx().copy_text(x.details());
+            }
+            if ui.button("Report a problem on GitHub").clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(failure::ISSUES_URL));
+            }
+            close = ui.button(caps("Close", 15.0)).clicked();
+        });
+    });
+    if close || r.should_close() {
+        *f = None;
     }
 }
 
@@ -2028,6 +2165,8 @@ fn run_watcher(exe: &str, args: &[String]) {
     let mut cmd = std::process::Command::new(exe);
     // the games' in-game menu offers "Back to the launcher", and its Quit exits with 3: the launcher stays closed
     cmd.args(args).stdout(std::process::Stdio::null()).env("PRM_LAUNCHER", "1");
+    // a copy of the saves and settings first; a failure is told after the game, it never stops it
+    let backup_warn = backup::run_all(&GameSettings::from_value(&load_game_doc(), &[]).save_dir, load_launcher().backup_keep as usize);
     if let Some(home) = std::env::var_os("PRM_GAME_HOME") {
         // 3DS: the runtime keeps settings.toml in %APPDATA%\zakuro (~/.config/zakuro) whatever --data says: give it ours.
         let _ = std::fs::create_dir_all(&home);
@@ -2064,13 +2203,18 @@ fn run_watcher(exe: &str, args: &[String]) {
         }
     }
     if !ok {
-        let code = status.map_or("?".into(), |s| s.code().map_or("signal".into(), |c| c.to_string()));
-        let tail = std::fs::read_to_string(&log_path).unwrap_or_default();
-        let tail: Vec<&str> = tail.lines().rev().take(8).collect();
-        let msg = format!("The game exited with code {code}.
-{}", tail.into_iter().rev().collect::<Vec<_>>().join("
-"));
-        let _ = std::fs::write(log_dir().join("last_error.txt"), msg);
+        let (kind, code) = match &status {
+            Ok(s) => (failure::Kind::Crash, failure::code_text(s.code())),
+            Err(e) => (failure::start_kind(e), e.to_string()),
+        };
+        let tail = failure::tail(&std::fs::read_to_string(&log_path).unwrap_or_default(), 12);
+        let _ = failure::Failure { kind, code, exe: exe.into(), log: log_path.clone(), tail }.save();
+    }
+    if !backup_warn.is_empty() {
+        let last = log_dir().join("last_error.txt");
+        let old = std::fs::read_to_string(&last).unwrap_or_default();
+        let sep = if old.is_empty() { "" } else { "\n" };
+        let _ = std::fs::write(&last, format!("{old}{sep}The backup before playing failed ({}); the game started anyway.", backup_warn.join("; ")));
     }
     if let Some(me) = update::relaunch_exe().filter(|_| !quit_all) {
         let _ = std::process::Command::new(me).spawn();
@@ -2213,7 +2357,8 @@ mod shots {
     }
 
     fn render(app: &mut App, ctx: &egui::Context, tex: &mut HashMap<egui::TextureId, egui::ColorImage>, size: egui::Vec2, out: &std::path::Path) {
-        let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+        // the clock moves half a second per pass, so fades (dialogs) finish
+        let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + 0.5), ..Default::default() };
         let mut canvas = Canvas { w: size.x as usize, h: size.y as usize, px: vec![[0.0; 4]; (size.x * size.y) as usize], tex: std::mem::take(tex) };
         let mut last = None;
         for _ in 0..4 {
@@ -2273,7 +2418,7 @@ mod shots {
         }
         cfg.disc_cache = stamp_cache;
         let settings = GameSettings::from_value(&Value::Null, &cfg.games[0].serials);
-        let mut app = App { page: Page::Library, sel: 0, covers: HashMap::new(), cfg, settings, doc: Value::Null, capture: None, hk_msg: None, dirty: false, error: None, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: None, frames: 0, focus_first: false, native: None, scanning: false, found: Vec::new(), scan_secs: None, play: Default::default(), tz: 0, confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false };
+        let mut app = App { page: Page::Library, sel: 0, covers: HashMap::new(), cfg, settings, doc: Value::Null, capture: None, hk_msg: None, dirty: false, error: None, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: None, frames: 0, focus_first: false, native: None, scanning: false, found: Vec::new(), scan_secs: None, play: Default::default(), tz: 0, confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false, failure: None, bk: BackupsView::default() };
         let mut tex = HashMap::new();
         let win = egui::vec2(960.0, 740.0);
         let tall = egui::vec2(960.0, 1500.0);
@@ -2354,6 +2499,32 @@ mod shots {
         render(&mut app, &ctx, &mut tex, egui::vec2(960.0, 3000.0), &dir.join("24-smt4-game-achievements.png"));
         app.page = Page::Library;
         render(&mut app, &ctx, &mut tex, win, &dir.join("25-library-header.png"));
+
+        // Backups: three of the Persona 2 saves over the last days, then Settings, a restore to confirm, and the failure dialogs
+        let p2 = game_settings_json().with_file_name("");
+        std::fs::create_dir_all(&p2).unwrap();
+        for (i, t) in [now - 3 * 86_400, now - 86_400, now - 3600].into_iter().enumerate() {
+            std::fs::write(p2.join("SLUS-01158-1.mcd"), vec![i as u8; 131_072]).unwrap();
+            std::fs::write(p2.join("SLUS-01158.state0"), vec![i as u8; 2_500_000]).unwrap();
+            for (set, _, roots) in backup::sets("") {
+                backup::backup_set(&backup::backups_dir().join(set), &roots, 5, t).unwrap();
+            }
+        }
+        app.page = Page::Settings;
+        render(&mut app, &ctx, &mut tex, egui::vec2(960.0, 1100.0), &dir.join("30-settings-backups.png"));
+        let first = app.bk.list.as_ref().unwrap().iter().find(|s| !s.1.is_empty()).map(|s| (s.0.clone(), s.1[1].clone())).unwrap();
+        app.bk.confirm = Some(first);
+        render(&mut app, &ctx, &mut tex, egui::vec2(960.0, 1100.0), &dir.join("31-backups-restore-confirm.png"));
+        app.bk.confirm = None;
+        app.page = Page::Library;
+        let tail = ["boot: SLUS-01158 (Persona 2: Eternal Punishment, USA)", "renderer: gpu, 2x", "memcard1: opened SLUS-01158-1.mcd", "audio: 48000 Hz, 2 ch", "native: loaded the recompiled code", "gpu: unsupported command 0xE7 at frame 18213", "fatal: access violation at 0x0045A1C0"];
+        app.failure = Some(failure::Failure { kind: failure::Kind::Crash, code: "0xC0000005".into(), exe: sdl.to_string_lossy().into_owned(), log: log_dir().join("personarm_sdl.log"), tail: tail.map(String::from).to_vec() });
+        render(&mut app, &ctx, &mut tex, win, &dir.join("32-failure-crash.png"));
+        app.failure = Some(failure::Failure::missing(&sdl.to_string_lossy()));
+        render(&mut app, &ctx, &mut tex, win, &dir.join("33-failure-missing.png"));
+        app.failure = Some(failure::Failure { kind: failure::Kind::Blocked, code: "Operation did not complete successfully because the file contains a virus or potentially unwanted software. (os error 225)".into(), exe: sdl.to_string_lossy().into_owned(), log: log_dir().join("personarm_sdl.log"), tail: Vec::new() });
+        render(&mut app, &ctx, &mut tex, win, &dir.join("34-failure-blocked.png"));
+        app.failure = None;
 
         if made_tool {
             let _ = std::fs::remove_file(&tool);
