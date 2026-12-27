@@ -184,7 +184,8 @@ mod tests {
     fn library_entries_map_to_games() {
         let games = crate::model::LauncherConfig::default().games;
         let ids: Vec<_> = games.iter().map(game_of).collect();
-        assert_eq!(ids, [Some("p2ep"), Some("p2is"), Some("smt4")]);
+        assert_eq!(ids[..3], [Some("p2ep"), Some("p2is"), Some("smt4")]);
+        assert!(ids[3..].iter().all(|g| *g == Some("smt4a"))); // IV: Apocalypse once the library lists it
         assert_eq!(save_dirs("smt4a", "").len(), 2); // US and EU title ids
         assert!(save_dirs("smt4", "")[0].ends_with("ctr/00040000000E5C00/data/user"));
         assert_eq!(save_dirs("p2ep", "D:/saves"), [PathBuf::from("D:/saves")]);
