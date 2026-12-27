@@ -1607,7 +1607,7 @@ impl App {
                     });
                 }
                 dirty |= hd_textures_section(ui, co, dir, ctr_title.as_deref().unwrap_or_default());
-                heading(ui, "ACHIEVEMENTS");
+                heading(ui, "ACHIEVEMENT TRACKING");
                 grid("ctr_ach").show(ui, |ui| {
                     grid_row(ui, "Achievements", |ui| {
                         dirty |= combo(ui, "ctr_ach", &mut co.achievements, ACH_MODES);
@@ -2383,6 +2383,10 @@ mod shots {
         render(&mut app, &ctx, &mut tex, egui::vec2(960.0, 3000.0), &dir.join("24-smt4-game-achievements.png"));
         app.page = Page::Library;
         render(&mut app, &ctx, &mut tex, win, &dir.join("25-library-header.png"));
+        app.cfg.ach_seen = achievements::newest(&app.ach);
+        render(&mut app, &ctx, &mut tex, win, &dir.join("25b-library-header-seen.png"));
+        app.page = Page::Settings;
+        render(&mut app, &ctx, &mut tex, tall, &dir.join("26-settings.png"));
 
         if made_tool {
             let _ = std::fs::remove_file(&tool);
