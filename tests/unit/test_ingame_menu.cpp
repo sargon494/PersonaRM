@@ -233,6 +233,17 @@ static void TestCtr() {
     CHECK(p.changed.back() == "enhancements" && p.cheats.find("[Hero EXP x3]\n*citra_enabled") != std::string::npos);
     CHECK(ctr::ReadEnhancements(p.cheats).exp == 3);
     frame(Nav({ui::Nav::kBack}));
+    CHECK(!Drew(m, "Camera"));  // only where the free camera works
+    p.camera = true;
+    m.Push("camera");
+    frame();
+    frame(Nav({ui::Nav::kOk}));
+    CHECK(!p.edit.camera.on && p.changed == std::vector<std::string>{"camera"});
+    frame(Nav({ui::Nav::kDown, ui::Nav::kRight}));
+    CHECK(p.edit.camera.stick == 125 && p.edit.camera.mouse == 100);
+    frame(Nav({ui::Nav::kBack}));
+    frame();
+    CHECK(Drew(m, "Camera"));
     m.Push("sound");
     frame();
     frame(Nav({ui::Nav::kLeft}));

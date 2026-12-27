@@ -92,14 +92,14 @@ void Sound(ui::Menu& m, CtrMenu& p) {
 }
 
 void CameraPage(ui::Menu& m, CtrMenu& p) {
-    m.Header("Camera", "Settings", "Right stick, or the mouse with its right button held");
+    m.Header("Camera", "Settings", "Right stick, or hold the right mouse button");
     CameraSettings& c = p.edit.camera;
     bool changed = m.Toggle("Free camera", &c.on);
     changed |= m.Slider("Stick sensitivity", &c.stick, 25, 300, 25, "%");
     changed |= m.Slider("Mouse sensitivity", &c.mouse, 25, 300, 25, "%");
     changed |= m.Toggle("Invert up and down", &c.invert_y);
     if (changed) p.changed.push_back("camera");
-    m.Note("While walking. Hold " + PadLabel(p.edit.cursor_pad) + " to move the touch cursor instead");
+    m.Note("Hold " + PadLabel(p.edit.cursor_pad) + ": right stick moves the cursor");
 }
 
 void EnhancementsPage(ui::Menu& m, CtrMenu& p) {
