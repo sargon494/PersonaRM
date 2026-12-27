@@ -14,6 +14,10 @@
 
 [Website](https://sargon494.github.io/PersonaRM/) · [Status](#status) · [Roadmap](#roadmap) · [Quick start](#quick-start) · [Building](#building-from-source) · [Documentation](#documentation) · [Contributing](#contributing)
 
+<a href="https://sargon494.github.io/PersonaRM/#film"><img src="site/assets/launcher-film.jpg" alt="The PersonaRM launcher: a library of four games" width="720" /></a>
+
+[▶ Watch the launcher in 30 seconds](https://sargon494.github.io/PersonaRM/#film)
+
 </div>
 
 ---
