@@ -70,7 +70,7 @@ impl Region {
 
 /// 3DS titles the launcher recognises: title id, name, region. Each is played from the library entry that lists it
 /// (SMT IV: US and Japan; IV: Apocalypse: US and Europe).
-const CTR_TITLES: [(&str, &str, Region); 4] = [
+pub const CTR_TITLES: [(&str, &str, Region); 4] = [
     ("00040000000E5C00", "Shin Megami Tensei IV", Region::Us),
     ("0004000000088A00", "Shin Megami Tensei IV", Region::Japan),
     ("000400000019A200", "Shin Megami Tensei IV: Apocalypse", Region::Us),
