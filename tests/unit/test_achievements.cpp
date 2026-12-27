@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 
 #include "achievements/achievements.h"
 #include "core/json_lite.h"
@@ -23,9 +24,12 @@ static std::string Read(const fs::path& p) {
 static void Write(const fs::path& p, const std::string& s) { std::ofstream(p, std::ios::binary) << s; }
 
 static std::vector<ach::Def> Defs() {
-    return {{"journey_begins", "A", "", "", false}, {"first_battle", "B", "", "", false}, {"first_save", "C", "", "", false},
-            {"play_1h", "D", "", "", false}, {"play_10h", "E", "", "", false}, {"first_victory", "F", "", "", false},
-            {"first_spend", "G", "", "", false}};
+    std::vector<ach::Def> d;
+    for (const char* id : {"journey_begins", "first_battle", "first_save", "play_1h", "play_10h", "first_victory", "first_spend",
+                           "level_5", "level_10", "level_25", "yen_50k", "yen_1m", "velvet_room", "macca_10k", "first_ally",
+                           "stock_6", "met_10", "tokyo"})
+        d.push_back({id, std::string(1, char('A' + d.size())), "", "", false});
+    return d;
 }
 
 static void TestShippedDefs() {
@@ -98,21 +102,70 @@ static void TestDetectors(const fs::path& dir) {
     ach::Tracker t;
     t.Open("p2ep", Defs(), dir / "det" / "achievements-p2ep.json");
     ach::P2Detector p2;
-    p2.Step(t, 0, false, 1);  // memory before the game starts (also the dungeon field's mode)
+    ach::P2State s;
+    p2.Step(t, s, 1);  // memory before the game starts (also the dungeon field's mode)
     CHECK(!t.Unlocked("journey_begins") && !t.Unlocked("first_battle"));
-    p2.Step(t, 1, false, 1);
-    CHECK(t.Unlocked("journey_begins") && !t.Unlocked("first_battle"));
-    p2.Step(t, 0x1002, true, 1);
-    CHECK(t.Unlocked("first_battle") && t.Unlocked("first_save"));
+    s.scene_mode = 1, s.exp = 40, s.level = 9, s.money = 49999;  // a save loaded: its EXP is no victory
+    p2.Step(t, s, 1);
+    CHECK(t.Unlocked("journey_begins") && !t.Unlocked("first_battle") && !t.Unlocked("first_victory") && !t.Unlocked("level_10"));
+    s.scene_mode = 0x1002, s.card_written = true;
+    p2.Step(t, s, 1);
+    CHECK(t.Unlocked("first_battle") && t.Unlocked("first_save") && !t.Unlocked("first_victory"));
+    s.scene_mode = 1, s.card_written = false;
+    p2.Step(t, s, 1);  // back in the field, the result screen not over yet
+    s.exp = 42, s.level = 10, s.money = 50000, s.area = 296;
+    p2.Step(t, s, 1);
+    CHECK(t.Unlocked("first_victory") && t.Unlocked("level_10") && !t.Unlocked("level_25") && t.Unlocked("yen_50k") && !t.Unlocked("yen_1m"));
+    CHECK(t.Unlocked("velvet_room"));
+    s.level = 200, s.money = 0xFFFFFFFFu;  // not a level or an amount the game holds: memory not set up yet
+    p2.Step(t, s, 1);
+    CHECK(!t.Unlocked("level_25") && !t.Unlocked("yen_1m"));
+
+    // SMT IV: a fake memory holding the save block
+    std::map<uint32_t, uint8_t> mem;
+    auto put = [&](uint32_t a, uint32_t v, int n) { for (int i = 0; i < n; ++i) mem[a + i] = uint8_t(v >> (8 * i)); };
+    const ach::ReadMem read = [&](uint32_t a, int n) {
+        uint32_t v = 0;
+        for (int i = 0; i < n; ++i) v |= uint32_t(mem.count(a + i) ? mem[a + i] : 0) << (8 * i);
+        return v;
+    };
+    ach::Tracker u;
+    u.Open("smt4", Defs(), dir / "det" / "achievements-smt4.json");
+    using D = ach::Smt4Detector;
     ach::Smt4Detector s4;
-    s4.Step(t, 0, 0, 1);
-    s4.Step(t, 31, 450, 1);  // a save loaded
-    s4.Step(t, 0, 0, 1), s4.Step(t, 31, 450, 1);  // the title reloads it
-    CHECK(!t.Unlocked("first_victory") && !t.Unlocked("first_spend"));
-    s4.Step(t, 31, 442, 1);  // paid a demon
-    CHECK(t.Unlocked("first_spend") && !t.Unlocked("first_victory"));
-    s4.Step(t, 38, 442, 1);  // a battle won
-    CHECK(t.Unlocked("first_victory"));
+    s4.Step(u, read, 1);
+    put(D::kHeroExp, 31, 4), put(D::kMacca, 450, 4), put(D::kHeroLevel, 4, 2);  // a save loaded
+    s4.Step(u, read, 1);
+    put(D::kHeroExp, 0, 4), put(D::kMacca, 0, 4), s4.Step(u, read, 1);  // the title reloads it
+    put(D::kHeroExp, 31, 4), put(D::kMacca, 450, 4), s4.Step(u, read, 1);
+    CHECK(!u.Unlocked("first_victory") && !u.Unlocked("first_spend") && !u.Unlocked("level_5") && !u.Unlocked("first_ally"));
+    put(D::kMacca, 442, 4), put(D::kStock + D::kDemonId, 109, 2);  // paid a demon, which joined
+    s4.Step(u, read, 1);
+    CHECK(u.Unlocked("first_spend") && !u.Unlocked("first_victory") && u.Unlocked("first_ally"));
+    put(D::kHeroExp, 38, 4), put(D::kHeroLevel, 5, 2);  // a battle won, a level gained
+    s4.Step(u, read, 1);
+    CHECK(u.Unlocked("first_victory") && u.Unlocked("level_5") && !u.Unlocked("level_10"));
+    for (uint32_t k = 1; k < 6; ++k) put(D::kStock + k * D::kStockStride + D::kDemonId, 200 + k, 2);
+    put(D::kAnalyzed, 0xFF, 1), put(D::kAnalyzed + 40, 0x81, 1);  // 10 kinds met
+    put(D::kMacca, 10000, 4);
+    s4.Step(u, read, 1);
+    CHECK(u.Unlocked("stock_6") && u.Unlocked("met_10") && u.Unlocked("macca_10k") && !u.Unlocked("tokyo"));
+    put(D::kFieldObject, 0x00500000, 4), put(0x00500000 + D::kFieldMap, 41, 4);
+    s4.Step(u, read, 1);
+    CHECK(u.Unlocked("tokyo"));
+
+    // IV: Apocalypse: the IV save bonus file
+    std::string bonus = "DDS4GAME" + std::string(0x88, '\0');
+    CHECK(!ach::Smt4aDetector::HasIvBonus("") && !ach::Smt4aDetector::HasIvBonus(bonus));
+    bonus[0x80] = '\x82';
+    CHECK(ach::Smt4aDetector::HasIvBonus(bonus) && !ach::Smt4aDetector::HasIvBonus("DDS4GAMX" + bonus.substr(8)));
+    ach::Tracker a;
+    a.Open("smt4a", {{"iv_legacy", "L", "", "", false}}, dir / "det" / "achievements-smt4a.json");
+    ach::Smt4aDetector s4a;
+    s4a.Step(a, false, 1);
+    CHECK(!a.Unlocked("iv_legacy"));
+    s4a.Step(a, true, 1);
+    CHECK(a.Unlocked("iv_legacy"));
 }
 
 static void TestToast() {

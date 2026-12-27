@@ -37,14 +37,20 @@ before a new one is written. The file is written at each unlock, once a minute o
 | Persona 2: Eternal Punishment (JP `SLPS-02785`, US `SLUS-01158`) | `general.save_dir` of settings.json when set, else the settings folder: `%APPDATA%\PersonaRM\PersonaRM\` (Linux `~/.local/share/PersonaRM/PersonaRM/`), the folder of its memory cards and save states | `achievements-p2ep.json` |
 | Persona 2: Innocent Sin (`SLPS-02100`, both images) | the same folder | `achievements-p2is.json` |
 | Shin Megami Tensei IV (USA, `00040000000E5C00`) | `<data>/user`, the folder of its saves: `%APPDATA%\PersonaRM\ctr\00040000000E5C00\data\user\` from the launcher (`--save-dir` wins when given) | `achievements-smt4.json` |
-| Shin Megami Tensei IV: Apocalypse | (not run yet: `smt4a.json` ships with no achievements) | `achievements-smt4a.json` |
+| Shin Megami Tensei IV: Apocalypse (USA `000400000019A200`, Europe `00040000001A6B00`) | `<data>/user` of its title id, as SMT IV | `achievements-smt4a.json` |
 
 ## Setting
 
 `"on"` (default), `"quiet"` (unlocked and written, no pop-up) or `"off"` (nothing tracked or written):
 
-- Persona 2: `general.achievements` in settings.json (docs/SETTINGS.md).
-- 3DS: top-level `achievements = "on"` in `<data>/../zakuro/settings.toml`, the file the launcher writes.
+- Persona 2: `general.achievements` in settings.json (docs/SETTINGS.md); the launcher's Settings page
+  ("Achievements": On / No pop-up / Off) and the in-game menu (Settings > Interface > Achievements).
+- 3DS: top-level `achievements = "on"` in `<data>/../zakuro/settings.toml`, the file the launcher writes; the launcher's
+  3DS game page (ACHIEVEMENTS, one setting for both 3DS games) and the pause menu (Settings > Achievements). The launcher
+  reads the pause menu's change back after the run, as it does the screens and controls.
+
+A change in either in-game menu applies at once: off stops tracking, on or quiet starts it (when the session may track,
+below) and only "on" shows the pop-up.
 
 Only a player's session unlocks anything: `personarm_sdl --hidden` and `personarm_ctr` without `--window` (or with
 `--hidden`), as tests and tools run them, track nothing unless the environment sets `PRM_ACHIEVEMENTS` (any value;

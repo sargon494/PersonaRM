@@ -3,6 +3,23 @@
   "achievements": [
     {"id": "first_victory", "title": "Baptism of Fire", "description": "Win a battle and earn experience.", "hidden": false, "icon": "battle"},
     {"id": "first_spend", "title": "Money Talks", "description": "Pay Macca for the first time, to a shop or a demon.", "hidden": false, "icon": "macca"},
+    {"id": "first_ally", "title": "Strength in Numbers", "description": "Have a demon join your stock.", "hidden": false, "icon": "demon"},
+    {"id": "stock_6", "title": "A Growing Company", "description": "Keep 6 demons in your stock at once.", "hidden": false, "icon": "demon"},
+    {"id": "stock_12", "title": "Legion", "description": "Keep 12 demons in your stock at once.", "hidden": false, "icon": "demon"},
+    {"id": "stock_24", "title": "Full House", "description": "Keep 24 demons in your stock at once.", "hidden": false, "icon": "demon"},
+    {"id": "met_10", "title": "Know Your Enemy", "description": "Meet 10 different kinds of demons in battle.", "hidden": false, "icon": "book"},
+    {"id": "met_50", "title": "Field Notes", "description": "Meet 50 different kinds of demons in battle.", "hidden": false, "icon": "book"},
+    {"id": "met_100", "title": "Walking Bestiary", "description": "Meet 100 different kinds of demons in battle.", "hidden": false, "icon": "book"},
+    {"id": "level_5", "title": "Samurai in Training", "description": "Raise the hero to level 5.", "hidden": false, "icon": "level"},
+    {"id": "level_10", "title": "Sworn Samurai", "description": "Raise the hero to level 10.", "hidden": false, "icon": "level"},
+    {"id": "level_25", "title": "Hardened Blade", "description": "Raise the hero to level 25.", "hidden": false, "icon": "level"},
+    {"id": "level_50", "title": "Demon Slayer", "description": "Raise the hero to level 50.", "hidden": false, "icon": "level"},
+    {"id": "level_75", "title": "Living Legend", "description": "Raise the hero to level 75.", "hidden": false, "icon": "level"},
+    {"id": "level_99", "title": "Peak of Humanity", "description": "Raise the hero to level 99.", "hidden": false, "icon": "level"},
+    {"id": "macca_10k", "title": "Coin Purse", "description": "Hold 10,000 Macca at once.", "hidden": false, "icon": "macca"},
+    {"id": "macca_100k", "title": "Merchant's Envy", "description": "Hold 100,000 Macca at once.", "hidden": false, "icon": "macca"},
+    {"id": "macca_1m", "title": "Hoard of the Underworld", "description": "Hold 1,000,000 Macca at once.", "hidden": false, "icon": "macca"},
+    {"id": "tokyo", "title": "Under a Stone Sky", "description": "Set foot in Tokyo.", "hidden": true, "icon": "field"},
     {"id": "play_1h", "title": "Settling In", "description": "Play for one hour.", "hidden": false, "icon": "clock"},
     {"id": "play_10h", "title": "Devoted", "description": "Play for ten hours.", "hidden": false, "icon": "clock"}
   ]

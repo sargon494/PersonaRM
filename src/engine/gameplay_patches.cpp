@@ -336,4 +336,14 @@ uint32_t SceneModeAddress(const std::string& image) {
          : SiteMatches(kIsRev1, image) ? 0x80079A18u : SiteMatches(kIsTr, image) ? 0x8007CAE8u : 0u;
 }
 
+P2StateAddrs P2StateAddresses(const std::string& image) {
+    // money: the US disc's from published cheat codes, the others at the same distance from the game state; the party
+    // records found in our own RAM dumps (HP / max HP, SP / max SP pairs every 0x54 bytes); the area word as --warp-map
+    if (SiteMatches("SLPS02785", image)) return {0x80081C88u, 0x80082E74u, 0x8007E33Eu};
+    if (SiteMatches("SLUS01158", image)) return {0x800833A8u, 0x80084594u, 0x8007FA5Eu};
+    if (SiteMatches(kIsRev1, image)) return {0x8007C358u, 0x8007D460u, 0x80079A94u};
+    if (SiteMatches(kIsTr, image)) return {0x8007F428u, 0x80080530u, 0x8007CB64u};
+    return {};
+}
+
 } // namespace personarm

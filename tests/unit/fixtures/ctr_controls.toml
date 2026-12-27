@@ -5,6 +5,7 @@ resolution = 3
 texture_packs = true
 dump_textures = false
 movie_filter = "sharp"
+achievements = "on"
 
 [keys]
 a = "Space"

@@ -63,6 +63,12 @@ void SettingsPage(ui::Menu& m, CtrMenu& p) {
     if (p.enhancements && m.Button("Enhancements")) m.Push("enhancements");
     if (m.Button("Controls")) m.Push("controls");
     if (m.Button("Controller")) m.Push("controller");
+    m.Section("");
+    static const char* const kModes[] = {"on", "quiet", "off"};
+    int a = 0;
+    for (int i = 0; i < 3; ++i) if (p.edit.achievements == kModes[i]) a = i;
+    if (m.Choice("Achievements", &a, {"ON", "NO POP-UP", "OFF"}, a == 2 ? "Nothing is tracked" : a == 1 ? "Tracked without the pop-up" : ""))
+        p.edit.achievements = kModes[a], p.changed.push_back("achievements");
 }
 
 void Screens(ui::Menu& m, CtrMenu& p) {

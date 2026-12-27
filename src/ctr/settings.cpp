@@ -159,7 +159,8 @@ std::string WriteSettings(const std::string& toml, const CtrSettings& s) {
     char volume[16];
     std::snprintf(volume, sizeof volume, "%g", double(s.volume));
     std::vector<std::pair<std::string, std::string>> top = {
-        {"layout", "\"" + s.layout + "\""}, {"top_shape", "\"" + s.top_shape + "\""}, {"volume", volume}, {"mute", s.mute ? "true" : "false"}};
+        {"layout", "\"" + s.layout + "\""}, {"top_shape", "\"" + s.top_shape + "\""}, {"volume", volume}, {"mute", s.mute ? "true" : "false"},
+        {"achievements", "\"" + s.achievements + "\""}};
     if (s.scale) top.emplace_back("scale", std::to_string(s.scale));
     std::vector<std::pair<std::string, std::string>> keys, pad;
     for (const CtrInput& i : kCtrInputs) {

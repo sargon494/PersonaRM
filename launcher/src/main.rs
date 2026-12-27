@@ -622,6 +622,9 @@ fn icon_line(ui: &mut egui::Ui, k: Icon, col: Color32, txt: &str) -> egui::Respo
     .response
 }
 
+/// The achievements setting's values (settings.json `general.achievements`, settings.toml `achievements`).
+const ACH_MODES: &[(&str, &str)] = &[("on", "On"), ("quiet", "No pop-up"), ("off", "Off")];
+
 fn combo(ui: &mut egui::Ui, id: &str, cur: &mut String, opts: &[(&str, &str)]) -> bool {
     let shown = opts.iter().find(|o| o.0 == cur).map_or(cur.as_str(), |o| o.1).to_string();
     let mut changed = false;
@@ -822,7 +825,7 @@ fn card(ui: &mut egui::Ui, i: usize, g: &Game, st: Status, cover: Option<&egui::
 
 /// Gear + "Settings" button (the gear is drawn: the embedded fonts have no gear glyph).
 fn gear_button(ui: &mut egui::Ui) -> bool {
-    header_button(ui, "SETTINGS", 124.0, |p, c, col| {
+    header_button(ui, "SETTINGS", 124.0, 0, |p, c, col| {
         for i in 0..8 {
             let a = i as f32 * std::f32::consts::FRAC_PI_4;
             let d = egui::vec2(a.cos(), a.sin());
@@ -832,8 +835,8 @@ fn gear_button(ui: &mut egui::Ui) -> bool {
     })
 }
 
-/// A header button: drawn glyph + condensed caps, the gear button's look.
-fn header_button(ui: &mut egui::Ui, label: &str, w: f32, glyph: impl FnOnce(&egui::Painter, egui::Pos2, Color32)) -> bool {
+/// A header button: drawn glyph + condensed caps, the gear button's look. `badge` > 0: a red count on its corner.
+fn header_button(ui: &mut egui::Ui, label: &str, w: f32, badge: usize, glyph: impl FnOnce(&egui::Painter, egui::Pos2, Color32)) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 38.0), egui::Sense::click());
     let t = anim(ui.ctx(), ("hdr", label), resp.hovered() || resp.has_focus(), 0.12);
     let col = mix(PAPER, RED_HI, t);
@@ -846,6 +849,13 @@ fn header_button(ui: &mut egui::Ui, label: &str, w: f32, glyph: impl FnOnce(&egu
     if resp.has_focus() {
         ring(p, rect);
     }
+    if badge > 0 {
+        let n = p.layout_no_wrap(if badge > 9 { "9+".into() } else { badge.to_string() }, egui::FontId::new(12.0, cond()), PAPER);
+        let c = rect.right_top() + egui::vec2(-2.0, 2.0);
+        p.circle_filled(c, 9.0f32.max(n.size().x / 2.0 + 4.0), RED);
+        p.galley(c - n.size() / 2.0, n, PAPER);
+    }
+    let resp = if badge > 0 { resp.on_hover_text(format!("{badge} new since you last looked")) } else { resp };
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -1085,6 +1095,10 @@ fn audio_general(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig
         });
         grid_row(ui, "", |ui| dirty |= ui.checkbox(&mut s.pause_on_focus_loss, "Pause when unfocused").changed());
         grid_row(ui, "", |ui| dirty |= ui.checkbox(&mut s.show_status_icons, "Show status icons (F1-F4, fast-forward)").changed());
+        grid_row(ui, "Achievements", |ui| {
+            dirty |= combo(ui, "p2_ach", &mut s.achievements, ACH_MODES);
+            hint(ui, "Persona 2. No pop-up: unlocked and listed here, nothing shown in the game. Off: nothing is tracked.");
+        });
         grid_row(ui, "", |ui| {
             dirty |= ui.checkbox(&mut s.native, "Native code (recompiled)").on_hover_text(
                 "Built from your own disc on this PC the first time you play (about a minute at most), then cached. Off = interpreter.").changed()
@@ -1293,6 +1307,13 @@ impl App {
     /// Opens the achievements page on `sel` (None = overview); Back returns to `back`.
     fn open_ach(&mut self, ctx: &egui::Context, sel: Option<&'static str>, back: Page) {
         self.load_ach();
+        let seen = achievements::newest(&self.ach);
+        if seen > self.cfg.ach_seen {  // the header badge goes once the page has shown them
+            self.cfg.ach_seen = seen;
+            if let Err(e) = save_launcher(&self.cfg) {
+                self.error = Some(format!("Could not save settings: {e}"));
+            }
+        }
         (self.ach_sel, self.ach_back, self.ach_overview) = (sel, back, false);
         self.error = None;
         self.go(ctx, Page::Achievements);
@@ -1586,6 +1607,13 @@ impl App {
                     });
                 }
                 dirty |= hd_textures_section(ui, co, dir, ctr_title.as_deref().unwrap_or_default());
+                heading(ui, "ACHIEVEMENTS");
+                grid("ctr_ach").show(ui, |ui| {
+                    grid_row(ui, "Achievements", |ui| {
+                        dirty |= combo(ui, "ctr_ach", &mut co.achievements, ACH_MODES);
+                        hint(ui, "Both 3DS games, Native engine. No pop-up: unlocked and listed, nothing shown in the game. Off: nothing is tracked.");
+                    });
+                });
                 heading(ui, "SOUND");
                 grid("ctr_sound").show(ui, |ui| {
                     grid_row(ui, "Sound", |ui| {
@@ -1901,7 +1929,8 @@ impl App {
                             if gear_button(ui) {
                                 { self.error = None; self.go(&ctx, Page::Settings); }
                             }
-                            if header_button(ui, "ACHIEVEMENTS", 150.0, |p, c, col| icon_s(p, c, Icon::Trophy, col, 1.3)) {
+                            let fresh = achievements::new_since(&self.ach, self.cfg.ach_seen);
+                            if header_button(ui, "ACHIEVEMENTS", 150.0, fresh, |p, c, col| icon_s(p, c, Icon::Trophy, col, 1.3)) {
                                 self.open_ach(&ctx, None, Page::Library);
                             }
                         } else if ui.add(egui::Button::new(caps("Back", 16.0))).on_hover_text("Esc").clicked() {

@@ -166,20 +166,53 @@ std::vector<ui::DrawCmd> Toaster::Frame(uint64_t now_ms, float w, float h) {
     return out;
 }
 
-void P2Detector::Step(Tracker& t, uint32_t scene_mode, bool card_written, int64_t now_s) {
-    // 1 = the town field (F0042 / F0161), 0x1002 = battle (gameplay_patches.h IsBattleScene). 0 is also the dungeon
-    // field, but memory holds it before the game starts, so it never counts.
-    if (scene_mode == 1) t.Unlock("journey_begins", now_s);
-    if ((scene_mode & 0xFFu) == 2u) t.Unlock("first_battle", now_s);
-    if (card_written) t.Unlock("first_save", now_s);
+void Thresholds(Tracker& t, uint64_t value, std::initializer_list<std::pair<uint64_t, const char*>> steps, int64_t now_s) {
+    for (const auto& [at, id] : steps)
+        if (value >= at) t.Unlock(id, now_s);
 }
 
-void Smt4Detector::Step(Tracker& t, uint32_t hero_exp, uint32_t now_macca, int64_t now_s) {
+void P2Detector::Step(Tracker& t, const P2State& s, int64_t now_s) {
+    // 1 = the town field (F0042 / F0161), 0x1002 = battle (gameplay_patches.h IsBattleScene). 0 is also the dungeon
+    // field, but memory holds it before the game starts, so it never counts.
+    if (s.scene_mode == 1) t.Unlock("journey_begins", now_s);
+    const bool battle = (s.scene_mode & 0xFFu) == 2u;
+    if (battle) t.Unlock("first_battle", now_s), fought = true;
+    if (s.card_written) t.Unlock("first_save", now_s);
+    if (s.exp != exp) {  // the result screen adds it after the battle; a loaded save changes it with no battle before
+        if (fought && s.exp > exp) t.Unlock("first_victory", now_s);
+        exp = s.exp, fought = battle;
+    }
+    if (s.level <= 99) Thresholds(t, s.level, {{10, "level_10"}, {25, "level_25"}, {50, "level_50"}, {75, "level_75"}, {99, "level_99"}}, now_s);
+    if (s.money <= 99999999u) Thresholds(t, s.money, {{50000, "yen_50k"}, {1000000, "yen_1m"}, {10000000, "yen_10m"}}, now_s);
+    if (s.area == 296) t.Unlock("velvet_room", now_s);  // Innocent Sin's Velvet Room (docs/INNOCENT_SIN.md)
+}
+
+void Smt4Detector::Step(Tracker& t, const ReadMem& read, int64_t now_s) {
     // EXP only grows by winning a battle; Macca drops when the hero pays (a shop, a demon's demand). A new game's first
     // battle (from 0 EXP) is not seen, the next one is.
+    const uint32_t hero_exp = read(kHeroExp, 4), now_macca = read(kMacca, 4), level = read(kHeroLevel, 2);
     if (exp && hero_exp > exp && hero_exp - exp < 1000000u) t.Unlock("first_victory", now_s);
     if (macca && now_macca && now_macca < macca) t.Unlock("first_spend", now_s);
     exp = hero_exp, macca = now_macca;
+    if (level <= 99) Thresholds(t, level, {{5, "level_5"}, {10, "level_10"}, {25, "level_25"}, {50, "level_50"}, {75, "level_75"}, {99, "level_99"}}, now_s);
+    if (now_macca <= 999999999u) Thresholds(t, now_macca, {{10000, "macca_10k"}, {100000, "macca_100k"}, {1000000, "macca_1m"}}, now_s);
+    uint32_t stock = 0, met = 0;
+    for (uint32_t k = 0; k < kStockSlots; ++k) stock += read(kStock + k * kStockStride + kDemonId, 2) != 0;
+    for (uint32_t i = 0; i < kAnalyzedBytes; i += 4) {
+        uint32_t w = read(kAnalyzed + i, 1) | read(kAnalyzed + i + 1, 1) << 8 | read(kAnalyzed + i + 2, 1) << 16 | read(kAnalyzed + i + 3, 1) << 24;
+        for (; w; w &= w - 1) ++met;
+    }
+    Thresholds(t, stock, {{1, "first_ally"}, {6, "stock_6"}, {12, "stock_12"}, {24, "stock_24"}}, now_s);
+    Thresholds(t, met, {{10, "met_10"}, {50, "met_50"}, {100, "met_100"}}, now_s);
+    if (const uint32_t field = read(kFieldObject, 4); field && read(field + kFieldMap, 4) == 41) t.Unlock("tokyo", now_s);
+}
+
+bool Smt4aDetector::HasIvBonus(const std::string& file) {
+    return file.size() >= 0x90 && !file.compare(0, 8, "DDS4GAME") && file[0x80] != 0;
+}
+
+void Smt4aDetector::Step(Tracker& t, bool iv_bonus, int64_t now_s) {
+    if (iv_bonus) t.Unlock("iv_legacy", now_s);
 }
 
 }  // namespace personarm::ach
