@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub const ISSUES_URL: &str = "https://github.com/sargon494/PersonaRM/issues";
-pub const ANTIVIRUS_URL: &str = "https://github.com/sargon494/PersonaRM#antivirus";
+pub const ANTIVIRUS_URL: &str = "https://github.com/sargon494/PersonaRM/blob/main/docs/RELEASES.md#my-antivirus-flagged-it";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Kind {

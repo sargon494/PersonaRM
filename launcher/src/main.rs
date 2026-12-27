@@ -195,6 +195,11 @@ struct App {
 
 impl App {
     fn start_update(&mut self, r: update::Release, ctx: &egui::Context) {
+        if !update::can_self_update(std::env::var_os("APPIMAGE").as_deref()) {
+            // an AppImage cannot replace itself: the banner stays and its button opens the downloads
+            ctx.open_url(egui::OpenUrl::new_tab(update::RELEASES_URL));
+            return;
+        }
         self.upd = Upd::Working;
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -1983,7 +1988,8 @@ impl App {
                         let txt = c.painter().layout_no_wrap(format!("Update available   v{}  to  {}", update::VERSION.trim_start_matches('v'), r.tag), egui::FontId::new(17.0, cond()), PAPER);
                         c.painter().galley(egui::pos2(br.min.x + 16.0, br.center().y - txt.size().y / 2.0), txt, PAPER);
                         let b = egui::Rect::from_center_size(egui::pos2(br.max.x - 52.0, br.center().y), egui::vec2(88.0, 28.0));
-                        if red_button(&mut c, b, id("upd"), "Update", 15.0, true).clicked() {
+                        let label = if update::can_self_update(std::env::var_os("APPIMAGE").as_deref()) { "Update" } else { "Releases" };
+                        if red_button(&mut c, b, id("upd"), label, 15.0, true).clicked() {
                             start = Some(r.clone());
                         }
                     }
