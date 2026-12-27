@@ -28,7 +28,9 @@ SDL3's GPU API (D3D12 / Vulkan / Metal) over OpenGL 3.3:
 Shaders: SDL_gpu takes backend bytecode (DXBC/DXIL, SPIR-V, MSL), not source. One HLSL source per shader
 (`kShaderVs`, `kShaderPs`, `kShaderDisplay` in `gpu_renderer.cpp`):
 
-- Windows (D3D12): compiled at run time with `d3dcompiler_47.dll` (shipped with Windows) to DXBC SM5.1.
+- Windows (D3D12): compiled at build time to DXBC SM5.1 by the Windows SDK's `fxc` (the same script, `-DFXC`),
+  so a start does not wait for it (the 3DS renderer's pixel shader took about 18 s at every start). Without `fxc`
+  CMake says so and the run compiles the HLSL with `d3dcompiler_47.dll` (shipped with Windows).
 - Linux (Vulkan): compiled at build time to SPIR-V by `glslangValidator` (apt `glslang-tools`):
   `cmake/gpu_spirv.cmake` extracts the same strings and writes `build/generated/gpu_spirv/gpu_spirv.h`
   (never committed). Without the tool CMake says so and the GPU renderer is unavailable.
