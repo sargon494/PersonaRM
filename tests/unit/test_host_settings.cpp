@@ -314,6 +314,24 @@ int main() {
         CHECK(ParseHostArgs(4, ok, fo) && ApplyCli(DefaultSettings(), fo, "").video.fmv_quality == "original");
         CHECK(!ParseHostArgs(4, bad, fo) && ApplyCli(fq, HostOptions{}, "").video.fmv_quality == "original");
     }
+    // video.texture_filter and video.true_color: settings, round trip, flags.
+    CHECK(DefaultSettings().video.texture_filter == "off" && !DefaultSettings().video.true_color);
+    {
+        const Settings tf = ParseSettings(R"({"video":{"texture_filter":"smooth_mip","true_color":true}})", &w);
+        CHECK(tf.video.texture_filter == "smooth_mip" && tf.video.true_color && w.empty());
+        const Settings rt = ParseSettings(DumpSettings(tf), &w);
+        CHECK(rt.video.texture_filter == "smooth_mip" && rt.video.true_color && w.empty());
+        CHECK(ParseSettings(R"({"video":{"texture_filter":"linear"}})", &w).video.texture_filter == "off" && w.size() == 1);
+        w.clear();
+        const char* ok[] = {"p", "d.cue", "--texture-filter", "smooth", "--true-color"};
+        const char* bad[] = {"p", "d.cue", "--texture-filter", "bilinear"};
+        HostOptions fo;
+        CHECK(ParseHostArgs(5, ok, fo));
+        const Settings cli = ApplyCli(DefaultSettings(), fo, "");
+        CHECK(cli.video.texture_filter == "smooth" && cli.video.true_color);
+        HostOptions bo;
+        CHECK(!ParseHostArgs(4, bad, bo));
+    }
     Rect fr = FmvSourceRect("off", 320, 240, 16, 9);
     CHECK(fr.x == 0 && fr.y == 0 && fr.w == 320 && fr.h == 240);
     fr = FmvSourceRect("stretch", 320, 240, 16, 9);

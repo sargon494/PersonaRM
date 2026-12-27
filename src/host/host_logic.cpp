@@ -198,6 +198,7 @@ bool ParseHostArgs(int argc, const char* const* argv, HostOptions& o) {
         else if (is("--skip-fmv")) o.skip_fmv = true;
         else if (is("--fast-loading")) o.fast_loading = true;
         else if (is("--pgxp")) o.pgxp = true;
+        else if (is("--true-color")) o.true_color = true;
         else if (is("--save-settings")) o.save_settings = true;
         else if (a[0] != '-') {
             if (!o.disc.empty()) return false;
@@ -240,6 +241,10 @@ bool ParseHostArgs(int argc, const char* const* argv, HostOptions& o) {
             else if (is("--fmv-quality")) {
                 if (std::strcmp(v, "original") && std::strcmp(v, "enhanced")) return false;
                 o.fmv_quality = v;
+            }
+            else if (is("--texture-filter")) {
+                if (std::strcmp(v, "off") && std::strcmp(v, "smooth") && std::strcmp(v, "smooth_mip")) return false;
+                o.texture_filter = v;
             }
             else if (is("--glyphs")) {
                 if (GlyphLayout(v, "ps4").empty() && std::strcmp(v, "off")) return false;

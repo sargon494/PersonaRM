@@ -77,6 +77,10 @@ static void Usage() {
                          "                       from the connected gamepad), playstation, xbox, nintendo or off (original)\n"
                          "  --pgxp               PGXP-style vertex precision (video.pgxp): sub-pixel 3D vertices and\n"
                          "                       perspective-correct textures (gpu); at 2x or more only (docs/PGXP.md)\n"
+                         "  --true-color         24-bit colour without dithering (video.true_color): gpu renderer at 2x or\n"
+                         "                       more; display only\n"
+                         "  --texture-filter M   3D textures at 2x or more (video.texture_filter): off (default, original),\n"
+                         "                       smooth, or smooth_mip (also averaged in the distance); display only\n"
                          "  --dump-dir D --dump-from F --dump-to G   every presented picture of frames F..G as PNG\n"
                          "  --texture-dump D     write every VRAM texture the game samples as <HASH>_<bits>bit_<WxH>.png into D\n"
                          "  --mods D             mods: D/<mod>/textures/<HASH>.png, D/<mod>/files/Fnnnn.BIN (+ manifest.json priority/serial)\n"
@@ -338,6 +342,13 @@ int main(int argc, char** argv) {
     } else if (cfg.video.pgxp) {
         std::printf("[video] pgxp ignored: it needs --resolution-scale 2 or more\n");
     }
+    // video.texture_filter: display only, the high-resolution picture's 3D textures (1x: the original pixels).
+    const std::string& tf = cfg.video.texture_filter;
+    const int tex_filter = scale < 2 ? 0 : tf == "smooth_mip" ? Ps1Gpu::kFilterMip : tf == "smooth" ? Ps1Gpu::kFilterSmooth : 0;
+    if (tex_filter) engine.SetTextureFilter(tex_filter), std::printf("[video] texture filter %s\n", tf.c_str());
+    else if (tf != "off") std::printf("[video] texture filter ignored: it needs --resolution-scale 2 or more\n");
+    if (cfg.video.true_color && use_gpu && scale > 1) gpu_renderer.SetTrueColor(true), std::printf("[video] true colour\n");
+    else if (cfg.video.true_color) std::printf("[video] true colour ignored: it needs --renderer gpu at 2x or more\n");
     const bool widescreen = win_aw * 3 != win_ah * 4;
     if (widescreen) {
         engine.SetWidescreen(4 * win_ah, 3 * win_aw);
@@ -420,6 +431,7 @@ int main(int argc, char** argv) {
     std::vector<uint32_t> cmd_log;
     if (interp_hz) engine.GetGpu().SetCommandLog(&cmd_log), engine.TrackProjections(true);
     interp.Scratch().SetPrecisionReplay(pgxp);  // the replays draw the logged precise vertices
+    interp.Scratch().SetTextureFilter(tex_filter, nullptr);  // by the logged 3D tags
     uint64_t run_ns = 0, interp_ns = 0, interp_frames = 0, last_hash = 0, gpu_ns = 0, wall_t0 = SDL_GetTicksNS();
     uint32_t gpu_draws = 0;  // most draw calls in one picture this second
     uint64_t last_present_ns = 0;
@@ -501,6 +513,7 @@ int main(int argc, char** argv) {
         cmd_log.clear();
         interp = interp::FrameInterpolator();
         interp.Scratch().SetPrecisionReplay(pgxp);
+        interp.Scratch().SetTextureFilter(tex_filter, nullptr);
         next = SDL_GetTicksNS();
         std::fprintf(stderr, "[state] frame %llu\n", (unsigned long long)engine.GetFrameCount());
         notify("loaded " + slot_name());
@@ -752,6 +765,7 @@ int main(int argc, char** argv) {
                     cmd_log.clear();
                     interp = interp::FrameInterpolator();
                     interp.Scratch().SetPrecisionReplay(pgxp);
+                    interp.Scratch().SetTextureFilter(tex_filter, nullptr);
                     notify("reset");
                     menu.Close();
                 } else notify("could not reset: " + err);

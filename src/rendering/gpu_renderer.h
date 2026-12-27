@@ -62,10 +62,15 @@ public:
                 bool semi) override;
     void OnSqueeze(const int32_t* x, int n, const float* exact, float dy) override;
     void OnPrecise(const float* x, const float* y, const float* w, int n) override;
+    void OnTextureFilter(int mode) override;
     void OnFlip(const Ps1Gpu& gpu) override;
     /// HD texture replacement (--mods): textured primitives sampling a replaced upload draw from its HD
     /// image (rendering/vram_texture_hook.h). Null = off.
     void SetTextureHook(VramTextureHook* hook) { m_hook = hook; }
+    /// True colour (video.true_color): primitives are drawn with their full 8-bit colour, without the PS1's 15-bit
+    /// floor and dithering, semi-transparency blended at that precision, and the picture shown with all 8 bits.
+    /// Display only (the 1x VRAM is unchanged); uploads and the mask bit as before. Scale 2 or more.
+    void SetTrueColor(bool on) { m_true = on && m_s > 1; }
 
 private:
     struct Vtx {
@@ -148,6 +153,7 @@ private:
     int32_t m_draw_hd = -1;                    // HD texture of the primitive being emitted
     bool m_dirty[2][16][32] = {};   // per set: 32x32 blocks of the 1x VRAM newer than the GPU's 1x texture
     uint32_t m_last_draws = 0;
+    bool m_true = false;
 };
 
 } // namespace personarm
