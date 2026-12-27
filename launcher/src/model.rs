@@ -432,7 +432,7 @@ pub struct GameSettings {
     pub fmv_fill: String,
     /// `video.fmv_quality`: movie picture, original | enhanced (display-only decode, docs/MOVIES.md).
     pub fmv_quality: String,
-    /// `video.pgxp`: precise 3D vertices (GPU renderer at 2x or more).
+    /// `video.pgxp`: precise 3D vertices (2x or more).
     pub pgxp: bool,
     /// `video.vsync`: one picture per refresh, no tearing; with frame interpolation it paces to the monitor.
     pub vsync: bool,

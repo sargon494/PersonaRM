@@ -549,6 +549,97 @@ static void TestPreciseGpuAndReplay() {
     std::printf("  precise gpu/replay ok\n");
 }
 
+// PGXP in the software renderer's scaled pass: a precise polygon is rasterized at its sub-pixel position (centred
+// on the native pixel, as the GPU renderer does); the 1x VRAM the game sees stays native.
+static void TestPreciseSoftwareScaled() {
+    Widescreen2D t(1, 1);
+    t.EnablePrecise(true);
+    const uint32_t v[3] = {XY(10, 10), XY(40, 10), XY(10, 40)};
+    for (int i = 0; i < 3; ++i) t.NoteProjected(v[i]), t.NotePrecise(v[i], (int64_t(10 + 30 * (i == 1)) << 16) + 0xC000, (int64_t(10 + 30 * (i == 2)) << 16) + 0x2000, 100 + i);
+    Ps1Gpu plain, g;
+    g.SetProjectionTracker(&t), g.SetPrecision(&t);
+    for (Ps1Gpu* p : {&plain, &g}) {
+        p->SetResolutionScale(4);
+        for (uint32_t w : {0xE3000000u, 0xE4000000u | 319 | 239 << 10, 0xE5000000u | 5 | 3 << 11}) p->WriteGP0(w);
+        for (uint32_t w : {0x20FFFFFFu, v[0], v[1], v[2]}) p->WriteGP0(w);
+    }
+    assert(plain.GetVram() == g.GetVram());
+    const auto px = [](const Ps1Gpu& p, int x, int y) { return p.GetScaledVram()[size_t(y) * 1024 * 4 + size_t(x)]; };
+    // Left edge: native x 15 -> 60 fine px; precise 15.75 -> (15.75 - 0.5) * 4 = 61.
+    assert(px(plain, 60, 80) != 0 && px(g, 60, 80) == 0 && px(g, 61, 80) != 0);
+    std::printf("  precise software scaled ok\n");
+}
+
+// PGXP + widescreen: a character sprite placed from its shadow's whole-pixel centre moves by that centre's sub-pixel
+// offset in the high-resolution picture (squeezed exact X and the Y offset to the listener, the software scaled
+// pass); the 1x VRAM stays native.
+struct SpriteShiftSpy : GpuDrawListener {
+    float ex0 = 0, dy = 0;
+    void OnGp0(const Ps1Gpu&, const uint32_t*, size_t) override {}
+    void OnVramWrite(const Ps1Gpu&, uint32_t, uint32_t, uint32_t, uint32_t) override {}
+    void OnSqueeze(const int32_t*, int, const float* e, float d) override {
+        if (e) ex0 = e[0], dy = d;
+    }
+};
+
+static void TestPreciseSpriteOnShadow() {
+    const uint32_t c = XY(120, 100), ring[3] = {XY(110, 104), XY(130, 104), XY(120, 108)};
+    Widescreen2D plain_t(3, 4), t(3, 4);
+    t.EnablePrecise(true);
+    for (Widescreen2D* w : {&plain_t, &t}) {
+        w->NoteProjected(c);
+        for (uint32_t r : ring) w->NoteProjected(r);
+    }
+    t.NotePrecise(c, (int64_t(120) << 16) + 0xC000, (int64_t(100) << 16) + 0x4000, 500);
+    for (uint32_t r : ring) t.NotePrecise(r, int64_t(r & 0xFFFF) << 16, int64_t(r >> 16) << 16, 500);
+    Ps1Gpu plain, g;
+    SpriteShiftSpy spy;
+    plain.SetWidescreen2D(&plain_t), g.SetWidescreen2D(&t), g.SetPrecision(&t), g.SetDrawListener(&spy);
+    for (Ps1Gpu* p : {&plain, &g}) {
+        p->SetResolutionScale(4);
+        for (uint32_t w : {0xE3000000u, 0xE4000000u | 319 | 239 << 10, 0xE5000000u}) p->WriteGP0(w);
+        p->WriteGP0(0xA0000000u), p->WriteGP0(XY(512, 0)), p->WriteGP0(XY(16, 32));  // a white 16x32 texture
+        for (int i = 0; i < 16 * 32 / 2; ++i) p->WriteGP0(0x7FFF7FFFu);
+        for (uint32_t w : {0x20FFFFFFu, c, ring[0], ring[1], 0x20FFFFFFu, c, ring[1], ring[2]}) p->WriteGP0(w);  // shadow fan
+        // the sprite, 112..128 x 70..102 (raw textured quad, 15-bit texpage at x 512)
+        for (uint32_t w : {0x2D808080u, XY(112, 70), 0u, XY(128, 70), 0x0108000Fu, XY(112, 102), 31u << 8, XY(128, 102), 15u | 31u << 8})
+            p->WriteGP0(w);
+    }
+    assert(plain.GetVram() == g.GetVram());
+    // Squeezed around the centre 120: 112 -> 114; + (0.75 - 0.5) -> 114.25. Y: 0.25 - 0.5.
+    assert(spy.ex0 == 114.25f && spy.dy == -0.25f);
+    const auto px = [](const Ps1Gpu& p, int x, int y) { return p.GetScaledVram()[size_t(y) * 1024 * 4 + size_t(x)]; };
+    assert(px(plain, 456, 340) != 0 && px(g, 456, 340) == 0 && px(g, 457, 340) != 0);  // left edge 456 -> 457
+    assert(px(plain, 460, 279) == 0 && px(g, 460, 279) != 0);                           // top edge 280 -> 279
+    std::printf("  precise sprite on shadow ok\n");
+}
+
+// PGXP for characters: a sprite piece (axis-aligned 2D quad) over a precise shadow fan moves with the fan centre's
+// sub-pixel point (placed at its SXY plus whole pixels); a quad with no fan below stays native; 1x VRAM is unchanged.
+static void TestPreciseSprite() {
+    Widescreen2D t(1, 1);
+    t.EnablePrecise(true);
+    const uint32_t c = XY(100, 120), r[3] = {XY(110, 120), XY(100, 110), XY(90, 120)};
+    t.NoteProjected(c), t.NotePrecise(c, (int64_t(100) << 16) + 0x4000, (int64_t(120) << 16) + 0xC000, 500);  // 100.25, 120.75
+    for (uint32_t w : r) t.NoteProjected(w), t.NotePrecise(w, int64_t(w & 0xFFFF) << 16, int64_t(w >> 16) << 16, 500);
+    Ps1Gpu plain, g;
+    PreciseSpy spy;
+    g.SetProjectionTracker(&t), g.SetPrecision(&t), g.SetDrawListener(&spy);
+    for (Ps1Gpu* p : {&plain, &g}) {
+        for (uint32_t w : {0xE3000000u, 0xE4000000u | 319 | 239 << 10, 0xE5000000u | 5 | 3 << 11}) p->WriteGP0(w);
+        for (uint32_t w : {0x30808080u, c, 0x808080u, r[0], 0x808080u, r[1]}) p->WriteGP0(w);  // the shadow fan
+        for (uint32_t w : {0x30808080u, c, 0x808080u, r[1], 0x808080u, r[2]}) p->WriteGP0(w);
+        // body piece 90..110 x 60..110, textured quad (uv 0..20 x 0..50)
+        for (uint32_t w : {0x2C808080u, XY(90, 60), 0u, XY(110, 60), 20u, XY(90, 110), 50u << 8, XY(110, 110), 20u | 50u << 8}) p->WriteGP0(w);
+        // far from the fan: native
+        for (uint32_t w : {0x2C808080u, XY(250, 10), 0u, XY(260, 10), 10u, XY(250, 20), 10u << 8, XY(260, 20), 10u | 10u << 8}) p->WriteGP0(w);
+    }
+    assert(plain.GetVram() == g.GetVram());
+    assert(spy.calls == 3 && spy.n == 4);  // two fan triangles, the body piece
+    assert(spy.x[0] == 95.25f && spy.y[0] == 63.75f && spy.x[3] == 115.25f && spy.y[3] == 113.75f && spy.w[0] == 0.f);
+    std::printf("  precise sprite ok\n");
+}
+
 // PGXP in interpolated pictures: the precise positions are lerped unrounded by their precise motion.
 static void TestPreciseLerp() {
     auto frame = [](std::vector<uint32_t>& c, int x, double fx) {
@@ -575,6 +666,9 @@ int main() {
     std::printf("frame_interp tests\n");
     TestPreciseStore();
     TestPreciseGpuAndReplay();
+    TestPreciseSoftwareScaled();
+    TestPreciseSpriteOnShadow();
+    TestPreciseSprite();
     TestPreciseLerp();
     TestMatchAndLerp();
     TestUntexturedAndRects();

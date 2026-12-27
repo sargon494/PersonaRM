@@ -24,16 +24,22 @@ vertices that use them, and let the GPU renderer draw with them.
    of 65536 entries (8 probed slots per key, a new key takes a free or the oldest one) keyed like
    `Projected()` (the 11-bit X / Y of the vertex word), kept for the same `kKeepFrames` frames. A lookup
    is refused when the depth is 0 or the precise point is not inside the word's pixel (SXY saturated, or
-   a stale entry of another vertex): the vertex is then native. Two vertices of one frame in the same
-   pixel at clearly different depths (more than 1/32 apart: the near and far edge of a pillar or door
-   frame lining up) are both kept; `PrecisePolygon` gives such a vertex the candidate whose depth is
-   nearest the mean of the polygon's other vertices, and depth 0 (unknown) only when every vertex of
-   the polygon is ambiguous.
+   a stale entry of another vertex): the vertex is then native. Up to 4 vertices of one frame in the same
+   pixel are kept as candidates, each with the numbers of the GTE commands that projected it (the three
+   corners of one RTPT share one). `PrecisePolygon` gives such a vertex the candidate projected by the same
+   commands as the polygon's unambiguous vertices (the nearest ones otherwise), then the one whose depth is
+   nearest theirs, and depth 0 (unknown) only when every vertex of the polygon is ambiguous. Dense models
+   put several vertices in one pixel at nearly the same depth (the IS field's motorbike, EP desk items):
+   newest-wins gave their polygons another vertex's point, a jump of up to a pixel whenever the order in
+   which the game projected them changed.
 3. **GPU** (`Ps1Gpu::DrawPolygon`, `Widescreen2D::PrecisePolygon`): a polygon whose every vertex is
    known goes to the draw listener's `OnPrecise` with its precise VRAM-space positions (drawing offset
-   applied) and depths. Never 2D: sprites, rectangles, lines, text and squeezed widescreen 2D keep their
-   integer vertices (they have no GTE vertex, or not all of them). The CPU rasterizer (the emulated 1x
-   VRAM) is unchanged.
+   applied) and depths. 2D keeps its integer vertices (rectangles, lines, text, widescreen HUD: no GTE
+   vertex), except a character's sprite pieces (see 7): an unsqueezed piece (4:3, or widescreen in
+   fallback) within a character's height above a shadow fan of the same picture is drawn at its vertex
+   words plus the fraction of that fan centre's precise point, depth 0 (affine), and is logged for
+   `--interp` like any precise polygon (`Ps1Gpu::SpriteShift`). The CPU rasterizer (the emulated 1x VRAM)
+   is unchanged.
 4. **GPU renderer** (`GpuRenderer::OnPrecise` / `FlushPending`): such a polygon is drawn with float
    positions and clip w = SZ3, so the hardware interpolates UV and colour perspective-correctly, instead of
    the exact integer lerp (`kExact`) of native polygons. With a vertex of unknown depth the polygon keeps
@@ -49,10 +55,24 @@ vertices that use them, and let the GPU renderer draw with them.
    (`SetPrecisionReplay`) hands them to the renderer, so synthesized pictures are not snapped either.
 6. **Widescreen**: the GTE widens X before OFX is added, so the precise X is already widened; 3D is never
    squeezed, and a squeezed 2D primitive never takes precise positions.
+7. **Characters on their shadow** (squeezed pieces: widescreen, not with `--interp`; unsqueezed ones: see 3): character sprites are 2D quads
+   the game places from the whole-pixel SXY of their shadow's centre (the GTE fan the widescreen classifier
+   anchors them on), so with precise 3D around them they hopped a whole PS1 pixel at a time. The tracker
+   keeps the shadow centre's sub-pixel offset, and a scene sprite on it is moved by that offset (less the
+   half pixel precise 3D is drawn up-left by) in the high-resolution picture: the GPU renderer's exact
+   squeezed X plus a Y offset (`OnSqueeze`), and the software scaled pass. 1x VRAM unchanged.
 
-Where it applies: `--renderer gpu` at `--resolution-scale` 2 or more (or `auto`). The software renderer
-and 1x ignore it (logged as `[video] pgxp ignored`): at 1x the picture has no sub-pixels to show, and
-the software scaled rasterizer stays native.
+Debug: `PRM_PGXP_WHY=<file>` writes one line per polygon that falls back to native: frame, command,
+vertex count, then per vertex `x,y,reason,dx,dy` (vertex word; reason 0 precise, 1 never projected, 2
+evicted, 3 too old, 4 SZ3 0, 5 saturated, 6 precise point outside the word's pixel, dx/dy its offset).
+In the EP Kismet office and the IS field walk nearly all fallbacks are the 2D character quads (reason 1/3);
+3D polygons fall back only on load frames.
+
+Where it applies: `--resolution-scale` 2 or more (or `auto`). 1x ignores it (logged as `[video] pgxp
+ignored`): at 1x the picture has no sub-pixels to show, and the 1x VRAM is what the game reads back.
+The software renderer's scaled pass (2x to 4x) draws a precise polygon at its precise position in
+1/scale px, centred on the native pixel like the GPU renderer, with affine UV and colour (no
+perspective correction there); its 1x VRAM stays native.
 
 ## Settings
 

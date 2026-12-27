@@ -31,7 +31,8 @@ public:
     /// Widescreen: the polygon / rectangle of the last OnGp0 is drawn squeezed, with these VRAM-space X
     /// coordinates (polygon: one per vertex; rectangle: left edge and right edge + 1). exact: for a scene sprite
     /// (a character's pieces), the same X unrounded (cx + (x - cx) * num / den), else null.
-    virtual void OnSqueeze(const int32_t* /*x*/, int /*n*/, const float* /*exact*/) {}
+    /// dy: with exact, a sub-pixel Y offset for it too (PGXP sprite on its shadow; 0 otherwise).
+    virtual void OnSqueeze(const int32_t* /*x*/, int /*n*/, const float* /*exact*/, float /*dy*/ = 0) {}
     /// PGXP (Ps1Gpu::SetPrecision): the polygon of the last OnGp0 has these precise VRAM-space positions
     /// (drawing offset applied) and depths w (SZ3; 0: unknown), one per vertex. Only GTE-projected polygons
     /// whose every vertex is known; never for squeezed 2D.
@@ -250,6 +251,11 @@ private:
     int m_prec_n = 0, m_prec_left = 0;  // replay: vertices of the precise entry being read, its words left
     bool m_prec_ready = false;          // replay: a whole precise entry for the next polygon
     uint32_t m_prec_words[12] = {};
+    // PGXP: this picture's character shadows (fan centre word, its precise point), for SpriteShift
+    struct SpriteFan { uint32_t word; float x, y; };
+    std::vector<SpriteFan> m_sprite_fans;
+    uint32_t m_fan_prev = 0xFFFFFFFFu;  // first vertex of the last precise triangle
+    bool SpriteShift(const uint32_t* xy, float& dx, float& dy) const;
     GpuDrawListener* m_listener = nullptr;
     void LogWords(const uint32_t* w, size_t n) {
         m_cmd_log->push_back(static_cast<uint32_t>(n));

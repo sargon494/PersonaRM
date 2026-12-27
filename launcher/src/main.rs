@@ -1017,7 +1017,7 @@ fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> boo
         });
         grid_row(ui, "Precise 3D", |ui| {
             dirty |= ui.checkbox(&mut s.pgxp, "PGXP").changed();
-            hint(ui, "Steadier 3D: no wobble or swimming textures when the camera moves. GPU renderer at 2x or more.");
+            hint(ui, "Steadier 3D: no wobble or swimming textures when the camera moves. Resolution 2x or more.");
         });
         grid_row(ui, "VSync", |ui| {
             dirty |= ui.checkbox(&mut s.vsync, "Sync to the monitor").changed();

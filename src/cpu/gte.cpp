@@ -323,7 +323,7 @@ void Gte::Rtp(int n, bool last) {
     PushSxy(sx >> 16, sy >> 16);
     if (m_tracker) {
         m_tracker->NoteProjected(m_data[14]);
-        if (m_tracker->PreciseOn()) m_tracker->NotePrecise(m_data[14], sx, sy, m_data[19]);  // PGXP (display only)
+        if (m_tracker->PreciseOn()) m_tracker->NotePrecise(m_data[14], sx, sy, m_data[19], uint32_t(m_projections - n));  // PGXP (display only)
     }
     if (last) {
         const int64_t dq = SetMac0(q * static_cast<int16_t>(m_ctrl[27]) + static_cast<int32_t>(m_ctrl[28]));
