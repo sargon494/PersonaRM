@@ -415,7 +415,7 @@ bool Runtime::FsRequest(const std::string& service, uint32_t sub, uint32_t cmd) 
         Trace("fs: OpenArchive 0x%08X %s -> 0x%08X", id, root.c_str(), r);
         if (r) { result(r); return true; }
         const uint64_t h = next_archive++;
-        archives[h] = {id, root};
+        archives[h] = {id == kOtherSaveData && root == folder(kSaveData, {}) ? kSaveData : id, root};  // its own: writable
         set(0, IpcHeader(cmd, 3, 0)); set(1, 0); set(2, uint32_t(h)); set(3, uint32_t(h >> 32));
         return true;
     }
