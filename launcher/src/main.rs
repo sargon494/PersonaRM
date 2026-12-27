@@ -923,8 +923,20 @@ fn ctr_controls_section(ui: &mut egui::Ui, co: &mut CtrOptions, cap: &mut Option
         ui.label(RichText::new("KEYBOARD").family(cond()).color(MUTED).size(13.0).extra_letter_spacing(2.0));
         ui.label(RichText::new("CONTROLLER").family(cond()).color(MUTED).size(13.0).extra_letter_spacing(2.0));
         ui.end_row();
-        for (input, label, _, default_pad) in CTR_INPUTS {
+        for &(input, label, default_key, default_pad) in ctr_all() {
             ui.label(label);
+            if default_key.is_empty() {
+                ui.label(RichText::new("Mouse: left button").color(MUTED));
+                let mut b = co.button(input);
+                if combo(ui, &format!("ctr_pad_{input}"), &mut b, &CTR_PAD_BUTTONS) && b != co.button(input) {
+                    match co.bind_ctr_pad(input, &b) {
+                        Ok(()) => (*msg, dirty) = (None, true),
+                        Err(e) => *msg = Some(e),
+                    }
+                }
+                ui.end_row();
+                continue;
+            }
             let waiting = *cap == Some(input);
             let shown = if waiting { "press a key...".to_string() } else { ctr_key_label(&co.key(input)).unwrap_or_default() };
             if ui.add(egui::Button::new(shown).min_size(egui::vec2(170.0, 0.0)).selected(waiting)).clicked() {
@@ -944,16 +956,14 @@ fn ctr_controls_section(ui: &mut egui::Ui, co: &mut CtrOptions, cap: &mut Option
             }
             ui.end_row();
         }
-        ui.label("Touch screen");
-        ui.label(RichText::new("Left mouse button").color(MUTED));
-        ui.label(RichText::new("on the bottom screen").color(MUTED));
-        ui.end_row();
     });
+    hint(ui, "Touch screen: click the bottom screen with the mouse. Native engine: also move a cursor there with the right stick and touch with the button above, or use a controller's touchpad.");
+    hint(ui, "Fast-forward (Native engine): hold the key or button; the game runs faster, without sound.");
     if let Some(m) = msg.as_deref() {
         icon_line(ui, Icon::Cross, RED_HI, m);
     }
     for (a, b) in co.ctr_conflicts() {
-        let name = |n: &str| CTR_INPUTS.iter().find(|i| i.0 == n).map_or("", |i| i.1);
+        let name = |n: &str| ctr_all().find(|i| i.0 == n).map_or("", |i| i.1);
         icon_line(ui, Icon::Cross, RED_HI, &format!("{} and {} share a key or button: change one", name(a), name(b)));
     }
     if ui.button("Reset to defaults").clicked() {
@@ -967,6 +977,13 @@ fn ctr_controls_section(ui: &mut egui::Ui, co: &mut CtrOptions, cap: &mut Option
             ui.label(first);
             hint(ui, second);
             hint(ui, "Both: F9 / F10 change the screens, F11 is fullscreen.");
+        });
+        grid_row(ui, "Fast-forward speed", |ui| {
+            dirty |= ui.horizontal(|ui| [2u32, 3, 4, 8, 16].map(|n| ui.selectable_value(&mut co.ff_max, n, format!("{n}x")).changed()).contains(&true)).inner;
+            hint(ui, "Native engine: up to this many times the normal speed while fast-forward is held, if the PC keeps up.");
+        });
+        grid_row(ui, "Controller unplugged", |ui| {
+            ui.label("Native engine: the game pauses until it is back, or until you press a key or button.");
         });
     });
     if let Some(input) = *cap {

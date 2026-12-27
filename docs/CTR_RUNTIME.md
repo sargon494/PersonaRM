@@ -426,6 +426,15 @@ options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr
   ends. `resolution` (1-8, default 3) is the internal resolution the GPU renderer draws at (`--resolution`), and
   `native_renderer` (`gpu`, the default, or `software`) picks the renderer (`--renderer`; Classic's own `renderer`
   key is left to it), docs/CTR_GPU.md.
+- **settings.toml's `[native]` table** (the window only; Classic does not read it): `fast_forward_max` (2-16,
+  default 4), `fast_forward_key` (default `Tab`) and `fast_forward_pad` (default `RightTrigger2`, R2 / RT): while
+  either is held the window paces up to that many frames per console frame, shows one picture in that many and drops
+  the sound (never played pitched up). Only the host's pacing changes: the emulated frames, and with `--fixed-clock`
+  the clock, are the same. `touch_pad` (default `RightThumb`, R3): the right stick moves a cursor over the bottom
+  screen (a cross, hidden two seconds after its last use) and that button touches there; a finger on a controller's
+  touchpad (DualShock 4, DualSense) touches its spot; the mouse's left button still touches as before and wins over
+  both. A controller in use that is unplugged pauses the game with a note in the corner, until a controller is
+  plugged in or a key or button is pressed. The launcher's 3DS Controls section sets these keys.
 - **`<data>/cheats/<TITLEID>.txt`** (Citra's format): the cheats that are on run once a frame before the frame, as
   Classic runs them. The launcher's enhancements are such cheats: each writes its control byte (`0x004EFF00`-`05`),
   which the overrides prepare compiled in (`games/smt4/overrides`) read, so Widescreen 16:9 / 21:9, Hero and Demon

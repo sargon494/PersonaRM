@@ -137,16 +137,19 @@ pub struct CtrOptions {
     pub dump_textures: bool,
     /// How Native's GPU renderer enlarges the movies (settings.toml's `movie_filter`): "sharp", "smooth" or "off".
     pub movie_filter: String,
-    /// The controls, both engines: input of `CTR_INPUTS` -> keyboard code ("KeyW") / controller button ("South").
+    /// The controls, both engines: input of `CTR_INPUTS` -> keyboard code ("KeyW") / controller button ("South");
+    /// also Native's window inputs, `CTR_HOST_INPUTS`.
     pub keys: BTreeMap<String, String>,
     pub pad: BTreeMap<String, String>,
+    /// Native: held fast-forward's speed, 2-16 times the console's (settings.toml's [native] fast_forward_max).
+    pub ff_max: u32,
 }
 
 impl Default for CtrOptions {
     fn default() -> Self {
-        let keys = CTR_INPUTS.iter().map(|i| (i.0.to_string(), i.2.to_string())).collect();
-        let pad = CTR_INPUTS.iter().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
-        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), keys, pad }
+        let keys = ctr_all().filter(|i| !i.2.is_empty()).map(|i| (i.0.to_string(), i.2.to_string())).collect();
+        let pad = ctr_all().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
+        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), keys, pad, ff_max: 4 }
     }
 }
 
@@ -162,6 +165,17 @@ pub const CTR_INPUTS: [(&str, &str, &str, &str); 16] = [
     ("circle_up", "Circle pad up", "KeyW", ""), ("circle_down", "Circle pad down", "KeyS", ""),
     ("circle_left", "Circle pad left", "KeyA", ""), ("circle_right", "Circle pad right", "KeyD", ""),
 ];
+
+/// Native's window inputs, as `CTR_INPUTS` ("" = none): settings.toml's [native] table, which Classic does not read.
+pub const CTR_HOST_INPUTS: [(&str, &str, &str, &str); 2] = [
+    ("fast_forward", "Fast-forward (hold)", "Tab", "RightTrigger2"),
+    ("touch", "Touch at the cursor", "", "RightThumb"),
+];
+
+/// The console's inputs, then Native's window ones.
+pub fn ctr_all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str, &'static str)> {
+    CTR_INPUTS.iter().chain(CTR_HOST_INPUTS.iter())
+}
 
 /// Keys the games' windows keep: Esc the menu, F9 / F10 the screens, F11 fullscreen; F1 pause, F5 / F8 states (Classic).
 pub const CTR_RESERVED_KEYS: [&str; 7] = ["Escape", "F1", "F5", "F8", "F9", "F10", "F11"];
@@ -210,11 +224,11 @@ pub fn ctr_key_label(code: &str) -> Option<String> {
 impl CtrOptions {
     /// An input's key or button, its default when the saved one is missing or not one the runtimes take.
     pub fn key(&self, input: &str) -> String {
-        let d = CTR_INPUTS.iter().find(|i| i.0 == input).map_or("", |i| i.2);
+        let d = ctr_all().find(|i| i.0 == input).map_or("", |i| i.2);
         self.keys.get(input).filter(|k| ctr_key_label(k).is_some()).map_or(d, |k| k.as_str()).to_string()
     }
     pub fn button(&self, input: &str) -> String {
-        let d = CTR_INPUTS.iter().find(|i| i.0 == input).map_or("", |i| i.3);
+        let d = ctr_all().find(|i| i.0 == input).map_or("", |i| i.3);
         self.pad.get(input).filter(|b| !d.is_empty() && CTR_PAD_BUTTONS.iter().any(|p| p.0 == b.as_str())).map_or(d, |b| b.as_str()).to_string()
     }
 
@@ -226,10 +240,10 @@ impl CtrOptions {
             return Err(format!("{label} is kept by the game window (menu, screens, fullscreen)"));
         }
         let old = self.key(input);
-        if !CTR_INPUTS.iter().any(|i| i.0 == input) {
+        if !ctr_all().any(|i| i.0 == input && !i.2.is_empty()) {
             return Err("unknown input".into());
         }
-        if let Some(other) = CTR_INPUTS.iter().find(|i| i.0 != input && self.key(i.0) == code) {
+        if let Some(other) = ctr_all().find(|i| i.0 != input && self.key(i.0) == code) {
             self.keys.insert(other.0.into(), old);
         }
         self.keys.insert(input.into(), code.into());
@@ -241,11 +255,11 @@ impl CtrOptions {
         if !CTR_PAD_BUTTONS.iter().any(|p| p.0 == button) {
             return Err(format!("{button} opens the menu or is not a button"));
         }
-        if !CTR_INPUTS.iter().any(|i| i.0 == input && !i.3.is_empty()) {
+        if !ctr_all().any(|i| i.0 == input && !i.3.is_empty()) {
             return Err("that input is on the left stick".into());
         }
         let old = self.button(input);
-        if let Some(other) = CTR_INPUTS.iter().find(|i| i.0 != input && !i.3.is_empty() && self.button(i.0) == button) {
+        if let Some(other) = ctr_all().find(|i| i.0 != input && !i.3.is_empty() && self.button(i.0) == button) {
             self.pad.insert(other.0.into(), old);
         }
         self.pad.insert(input.into(), button.into());
@@ -255,9 +269,10 @@ impl CtrOptions {
     /// Inputs that share a key or a button (a hand-edited launcher.json): (input, input).
     pub fn ctr_conflicts(&self) -> Vec<(&'static str, &'static str)> {
         let mut out = Vec::new();
-        for (n, a) in CTR_INPUTS.iter().enumerate() {
-            for b in &CTR_INPUTS[n + 1..] {
-                if self.key(a.0) == self.key(b.0) || (!a.3.is_empty() && !b.3.is_empty() && self.button(a.0) == self.button(b.0)) {
+        let all: Vec<_> = ctr_all().collect();
+        for (n, a) in all.iter().enumerate() {
+            for b in &all[n + 1..] {
+                if (!a.2.is_empty() && self.key(a.0) == self.key(b.0)) || (!a.3.is_empty() && !b.3.is_empty() && self.button(a.0) == self.button(b.0)) {
                     out.push((a.0, b.0));
                 }
             }
@@ -907,6 +922,16 @@ pub fn ctr_controls(o: &CtrOptions) -> (Vec<(&'static str, String)>, Vec<(&'stat
     (keys, pad)
 }
 
+/// Native's window inputs and fast-forward speed, settings.toml's [native] lines.
+pub fn ctr_native(o: &CtrOptions) -> Vec<(&'static str, String)> {
+    vec![
+        ("fast_forward_max", o.ff_max.clamp(2, 16).to_string()),
+        ("fast_forward_key", format!("\"{}\"", o.key("fast_forward"))),
+        ("fast_forward_pad", format!("\"{}\"", o.button("fast_forward"))),
+        ("touch_pad", format!("\"{}\"", o.button("touch"))),
+    ]
+}
+
 /// Sets top-level `key = value` lines of a TOML text, keeping every other line as it is: a key is replaced
 /// where it is, else added before the first [table] (top-level keys must come before it).
 pub fn toml_set(text: &str, kv: &[(&str, String)]) -> String {
@@ -991,7 +1016,7 @@ pub fn ctr_apply(home: &std::path::Path, o: &CtrOptions) -> std::io::Result<()> 
     std::fs::create_dir_all(home.join("zakuro"))?;
     let text = toml_set(&std::fs::read_to_string(&settings).unwrap_or_default(), &ctr_settings(o));
     let (keys, pad) = ctr_controls(o);
-    std::fs::write(&settings, toml_set_in(&toml_set_in(&text, "keys", &keys), "pad", &pad))?;
+    std::fs::write(&settings, toml_set_in(&toml_set_in(&toml_set_in(&text, "keys", &keys), "pad", &pad), "native", &ctr_native(o)))?;
     let title = home.file_name().unwrap_or_default().to_string_lossy();
     if title != SMT4_TITLE {
         return Ok(());
@@ -1575,8 +1600,19 @@ mod tests {
         // new players move with W A S D; no key or button is on two inputs, none is one the windows keep
         assert_eq!(["circle_up", "circle_left", "circle_down", "circle_right"].map(|i| o.key(i)), ["KeyW", "KeyA", "KeyS", "KeyD"]);
         assert!(o.ctr_conflicts().is_empty());
-        assert!(CTR_INPUTS.iter().all(|i| ctr_key_label(i.2).is_some() && !CTR_RESERVED_KEYS.contains(&i.2)));
-        assert!(CTR_INPUTS.iter().all(|i| i.3.is_empty() || CTR_PAD_BUTTONS.iter().any(|p| p.0 == i.3)));
+        assert!(ctr_all().all(|i| (i.0 == "touch" || ctr_key_label(i.2).is_some()) && !CTR_RESERVED_KEYS.contains(&i.2)));
+        assert!(ctr_all().all(|i| i.3.is_empty() || CTR_PAD_BUTTONS.iter().any(|p| p.0 == i.3)));
+        // Native's window inputs: fast-forward on Tab / R2, touch on R3 with no key; they swap with the console's too
+        assert_eq!((o.key("fast_forward"), o.button("fast_forward"), o.key("touch"), o.button("touch")), ("Tab".into(), "RightTrigger2".into(), String::new(), "RightThumb".into()));
+        assert!(o.bind_ctr_key("touch", "KeyT").is_err());
+        let mut h = o.clone();
+        h.bind_ctr_pad("touch", "South").unwrap();
+        assert_eq!((h.button("touch"), h.button("a")), ("South".to_string(), "RightThumb".to_string()));
+        h.bind_ctr_key("fast_forward", "KeyL").unwrap();
+        assert_eq!((h.key("fast_forward"), h.key("a")), ("KeyL".to_string(), "Tab".to_string()));
+        assert!(h.ctr_conflicts().is_empty());
+        h.keys.insert("b".into(), "KeyL".into());
+        assert_eq!(h.ctr_conflicts(), [("b", "fast_forward")]);
         // the windows' keys are refused, nothing changes
         for k in ["Escape", "F9", "F10", "F11"] {
             assert!(o.bind_ctr_key("a", k).is_err());
@@ -1618,6 +1654,8 @@ mod tests {
         let mut o = CtrOptions::default();
         o.bind_ctr_key("a", "Space").unwrap();
         o.bind_ctr_pad("a", "North").unwrap();
+        o.bind_ctr_key("fast_forward", "KeyF").unwrap();
+        o.ff_max = 8;
         ctr_apply(&home, &o).unwrap();
         let out = std::fs::read_to_string(&file).unwrap();
         assert_eq!(out, include_str!("../../tests/unit/fixtures/ctr_controls.toml").replace("\r\n", "\n"));
