@@ -135,6 +135,8 @@ pub struct CtrOptions {
     pub hd_textures: bool,
     /// Developer: Native writes each texture it draws to `<data>/dump/textures` (settings.toml's `dump_textures`).
     pub dump_textures: bool,
+    /// How Native's GPU renderer enlarges the movies (settings.toml's `movie_filter`): "sharp", "smooth" or "off".
+    pub movie_filter: String,
     /// The controls, both engines: input of `CTR_INPUTS` -> keyboard code ("KeyW") / controller button ("South").
     pub keys: BTreeMap<String, String>,
     pub pad: BTreeMap<String, String>,
@@ -144,7 +146,7 @@ impl Default for CtrOptions {
     fn default() -> Self {
         let keys = CTR_INPUTS.iter().map(|i| (i.0.to_string(), i.2.to_string())).collect();
         let pad = CTR_INPUTS.iter().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
-        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, keys, pad }
+        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), keys, pad }
     }
 }
 
@@ -839,6 +841,7 @@ pub fn ctr_settings(o: &CtrOptions) -> Vec<(&'static str, String)> {
         ("resolution", o.resolution.clamp(1, 8).to_string()),
         ("texture_packs", o.hd_textures.to_string()),
         ("dump_textures", o.dump_textures.to_string()),
+        ("movie_filter", format!("\"{}\"", o.movie_filter)),
     ]
 }
 
@@ -1488,7 +1491,7 @@ mod tests {
     fn ctr_settings_follow_widescreen() {
         let mut o = CtrOptions::default();
         assert_eq!(ctr_settings(&o)[..3], [("layout", "\"stacked\"".to_string()), ("top_shape", "\"console\"".into()), ("resolution", "3".into())]);
-        assert_eq!(ctr_settings(&o)[3..], [("texture_packs", "true".to_string()), ("dump_textures", "false".into())]);
+        assert_eq!(ctr_settings(&o)[3..], [("texture_packs", "true".to_string()), ("dump_textures", "false".into()), ("movie_filter", "\"sharp\"".into())]);
         o.widescreen = "16:9".into();
         assert_eq!(ctr_settings(&o)[..2], [("layout", "\"top_only\"".to_string()), ("top_shape", "\"wide16x9\"".into())]);
         o.layout = "side_by_side".into();
@@ -1657,7 +1660,7 @@ mod tests {
         let o = CtrOptions { widescreen: "21:9".into(), easy_recruit: true, ..Default::default() };
         ctr_apply(&home, &o).unwrap();
         let toml = std::fs::read_to_string(home.join("zakuro").join("settings.toml")).unwrap();
-        assert!(toml.contains("show_fps = true\nconsole_id = 7\nlayout = \"top_only\"\ntop_shape = \"wide21x9\"\nresolution = 3\ntexture_packs = true\ndump_textures = false\n\n[keys]"));
+        assert!(toml.contains("show_fps = true\nconsole_id = 7\nlayout = \"top_only\"\ntop_shape = \"wide21x9\"\nresolution = 3\ntexture_packs = true\ndump_textures = false\nmovie_filter = \"sharp\"\n\n[keys]"));
         let cheats = std::fs::read_to_string(home.join("data").join("cheats").join(format!("{SMT4_TITLE}.txt"))).unwrap();
         assert!(cheats.contains("[Widescreen 21:9]") && cheats.contains("[Easy Recruit]"));
         // the report: logs and settings, never the saves

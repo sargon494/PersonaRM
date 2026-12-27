@@ -127,6 +127,7 @@ void Pica::Reset() {
     for (auto& f : fixed_) { f[0] = f[1] = f[2] = 0; f[3] = 1; }
     fixed_count_ = immediate_count_ = 0;
     strip_count_ = strip_slot_ = list_count_ = 0;
+    for (Movie& m : movies_) m = Movie();
 }
 
 void Pica::RunList(uint32_t paddr, uint32_t size) {
@@ -520,6 +521,17 @@ void Pica::Triangle(const Vertex& a, const Vertex& b, const Vertex& c) {
     }
 }
 
+void Pica::MoviePicture(uint32_t paddr, uint32_t format, int w, int h) {
+    Movie* slot = &movies_[0];
+    for (Movie& m : movies_) {
+        if (m.paddr == paddr) { slot = &m; break; }
+        if (!m.w) slot = &m;
+    }
+    if (slot->paddr != paddr && slot->w)  // all four taken by other addresses: the oldest goes
+        std::move(movies_ + 1, movies_ + 4, movies_), slot = &movies_[3];
+    *slot = Movie{paddr, format, w, h};
+}
+
 Pica::Texture Pica::Bind(int unit) {
     const uint32_t* r = kTexRegs[unit];
     Texture t;
@@ -533,6 +545,8 @@ Pica::Texture Pica::Bind(int unit) {
     if (!t.w || !t.h || !bits) return t;
     if ((t.params >> 28 & 7) && !(unit == 0 && (t.params >> 28 & 7) == 3)) ++stats.unknown;  // cube, shadow: sampled as 2D
     const uint32_t paddr = (regs[r[3]] & 0x0FFFFFFF) << 3, bytes = uint32_t(t.w) * uint32_t(t.h) * uint32_t(bits) / 8;
+    for (const Movie& m : movies_)
+        if (m.w && m.paddr == paddr && m.format == format && m.w <= t.w && m.h <= t.h) t.movie_w = m.w, t.movie_h = m.h;
     if (backend && backend->DrawnTexture(paddr, format, &t)) return t;
     SyncMemory(paddr, bytes);  // a texture the host GPU drew
     const uint8_t* data = host_(paddr, bytes);

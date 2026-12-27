@@ -1306,6 +1306,10 @@ impl App {
                         });
                         hint(ui, "Times the console's resolution the 3D is drawn at. 3x is the default; higher costs more GPU.");
                     });
+                    grid_row(ui, "Movies", |ui| {
+                        dirty |= combo(ui, "ctr_movies", &mut co.movie_filter, &[("sharp", "Sharp"), ("smooth", "Smooth"), ("off", "Off (square pixels)")]);
+                        hint(ui, "The movies are small pictures enlarged to the internal resolution. Sharp: smooth with crisp edges. Native engine, GPU renderer.");
+                    });
                 });
                 heading(ui, "ENHANCEMENTS");
                 hint(ui, "All off by default. They apply at the next PLAY; no new preparation is needed.");

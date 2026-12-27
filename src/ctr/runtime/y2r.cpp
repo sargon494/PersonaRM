@@ -185,6 +185,7 @@ void Runtime::Y2rRun() {
         mem.Write(address, out.data() + at, uint32_t(std::min(transfer, out.size() - at)));
         address += uint32_t(transfer) + s.out.gap;
     }
+    if (s.tiled && pica) pica->MoviePicture(mem.PhysicalOf(s.out.address), s.output_format, int(width), int(lines));
 }
 
 } // namespace personarm::ctr

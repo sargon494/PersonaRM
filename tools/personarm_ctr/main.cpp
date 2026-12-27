@@ -10,6 +10,7 @@
 //   --renderer: draw on the host GPU (default, settings.toml's native_renderer; software when no GPU device can be
 //   made) or in software; --resolution: the GPU's internal resolution, 1-8 times the console's (settings.toml's
 //   resolution, else 3). Frame dumps are at the console's resolution either way.
+//   --movie-filter off|smooth|sharp: how the GPU renderer enlarges movie pictures (settings.toml's movie_filter, else sharp).
 //   --textures: HD texture packs, <dir>/<TITLEID>/ (default the folder Classic reads, <data>/mods/<TITLEID>/textures,
 //   else <data>/load/textures; none when settings.toml says texture_packs = false); --dump-textures writes each texture
 //   the game draws there in the same form (settings.toml's dump_textures: <data>/dump/textures; docs/CTR_GPU.md,
@@ -223,7 +224,7 @@ static std::string ReadText(const fs::path& p) {
 // cheats (the enhancements among them) from <data>/cheats/<TITLEID>.txt, the files the launcher writes for Classic
 // too (src/ctr/settings.h). Frame dumps are the window's picture at the console's resolution.
 static int Run(int argc, char** argv) {
-    std::string native, trace, script_path, save_dir, data, wav, texture_dir, pack_dir, renderer;
+    std::string native, trace, script_path, save_dir, data, wav, texture_dir, pack_dir, renderer, movie_filter;
     int resolution = 0;  // the GPU's internal resolution, 0: settings.toml's
     long frames = -1;  // headless 600, a window until it is closed
     int scale = 0;     // window size, times the screens' layout (settings.toml's, else 2)
@@ -260,6 +261,7 @@ static int Run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--dump-textures") && i + 1 < argc) texture_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--textures") && i + 1 < argc) pack_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--renderer") && i + 1 < argc && (!std::strcmp(argv[i + 1], "gpu") || !std::strcmp(argv[i + 1], "software"))) renderer = argv[++i];
+        else if (!std::strcmp(argv[i], "--movie-filter") && i + 1 < argc) movie_filter = argv[++i];
         else if (!std::strcmp(argv[i], "--resolution") && i + 1 < argc) resolution = std::clamp(std::atoi(argv[++i]), 1, 8);
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
@@ -282,6 +284,7 @@ static int Run(int argc, char** argv) {
     if (!scale) scale = settings.scale ? settings.scale : 2;
     if (renderer.empty()) renderer = settings.renderer;
     if (!resolution) resolution = settings.resolution;
+    if (movie_filter.empty()) movie_filter = settings.movie_filter;
     mute = mute || settings.mute;
     std::string layout = settings.layout;
     ScreenLayout screens = LayoutScreens(layout, settings.top_shape);
@@ -367,6 +370,7 @@ static int Run(int argc, char** argv) {
 #ifdef PRM_CTR_WINDOW
     personarm::ctr::gpu::PicaGpu gpu;  // --renderer gpu
     bool use_gpu = renderer == "gpu";
+    gpu.movie_filter = movie_filter == "off" ? 0 : movie_filter == "smooth" ? 1 : 2;
     if (use_gpu) {
         std::string why;
         if (!window && !SDL_InitSubSystem(SDL_INIT_VIDEO)) why = SDL_GetError();
@@ -378,6 +382,7 @@ static int Run(int argc, char** argv) {
 #else
     if (renderer == "gpu") std::fprintf(stderr, "renderer: software (a build without SDL3)\n");
     (void)resolution;
+    (void)movie_filter;
 #endif
     AudioOut sound;
     if (!sound.Open(wav, mute, settings.volume)) { std::cerr << "cannot write " << wav << "\n"; return 1; }

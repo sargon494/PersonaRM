@@ -76,7 +76,31 @@ int4 Texel(Texture2D<float4> t, int x, int y, uint border, int m) {
     if (x < 0 || y < 0) return Unpack(border);
     return int4(t.Load(int3(x, y, m)) * 255.0 + 0.5);
 }
+// a movie picture (PicaGpu::movie_filter), pw x ph texels from the texture's first in memory (p.z, p.w bits 16-30;
+// upright, its bottom-left corner):
+// Catmull-Rom over 4x4 texels (p.z bit 31) or bilinear, in floats, never reading past the picture's edge
+float4 CatmullRom(float f) {
+    float f2 = f * f, f3 = f2 * f;
+    return float4(-f3 + 2 * f2 - f, 3 * f3 - 5 * f2 + 2, -3 * f3 + 4 * f2 + f, f3 - f2) * 0.5;
+}
+int4 Movie(Texture2D<float4> t, uint4 p, float2 st) {
+    int w = int(p.z & 0xFFFFu), h = int(p.w & 0xFFFFu), pw = int((p.z >> 16) & 0x7FFFu), ph = int((p.w >> 16) & 0x7FFFu);
+    float u = st.x * w - 0.5, v = st.y * h - 0.5;
+    int x0 = int(floor(u)), y0 = int(floor(v));
+    float fx = u - x0, fy = v - y0;
+    bool cubic = (p.z >> 31) != 0u;
+    float4 wx = cubic ? CatmullRom(fx) : float4(0, 1 - fx, fx, 0), wy = cubic ? CatmullRom(fy) : float4(0, 1 - fy, fy, 0);
+    float4 c = float4(0, 0, 0, 0);
+    [unroll] for (int j = 0; j < 4; ++j) {
+        int y = clamp(y0 - 1 + j, h - ph, h - 1);
+        float4 row = float4(0, 0, 0, 0);
+        [unroll] for (int i = 0; i < 4; ++i) row += t.Load(int3(clamp(x0 - 1 + i, 0, pw - 1), y, 0)) * wx[i];
+        c += row * wy[j];
+    }
+    return int4(saturate(c) * 255.0 + 0.5);
+}
 int4 Sample(Texture2D<float4> t, uint4 p, float2 st) {
+    if ((p.z >> 16) != 0u) return Movie(t, p, st);
     int w = int(p.z), h = int(p.w);
     if (w == 0) return int4(0, 0, 0, 0);
     // an HD pack's replacement has mipmaps (made on the GPU): the level the pixel's footprint asks for, so a big
@@ -884,6 +908,9 @@ void PicaGpu::NewState(Pica& p) {
     const bool lit = CombinersReadLighting(regs) && lighting.Read(regs);
     FragState st;
     ReadFragState(regs, p.fog_table(), tex, lit ? &lighting : nullptr, &st);
+    for (int u = 0; u < 3; ++u)  // a movie picture: its size and the filter, for the shader's Movie
+        if (movie_filter && tex[u].movie_w && st.tex[u][2])
+            st.tex[u][2] |= uint32_t(tex[u].movie_w) << 16 | uint32_t(movie_filter == 2) << 31, st.tex[u][3] |= uint32_t(tex[u].movie_h) << 16;
 
     const Color format = BufferFormat(regs[kColorFormat] >> 16);
     const uint32_t color_addr = (regs[kColorAddr] & 0x0FFFFFFF) << 3, depth_addr = (regs[kDepthAddr] & 0x0FFFFFFF) << 3;
