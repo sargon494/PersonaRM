@@ -47,6 +47,26 @@ option(PRM_WITH_SDL3 "Build the personarm_sdl window/input/audio host (SDL3)" OF
 add_subdirectory(src)
 add_subdirectory(tools)
 
+# Windows: version info in every shipped executable (Explorer > Properties > Details; files without it
+# look more suspicious to antivirus heuristics). release.yml passes -DPRM_VERSION from the tag.
+set(PRM_VERSION "${PROJECT_VERSION}" CACHE STRING "Version stamped into the Windows executables (e.g. 0.4.2)")
+if(WIN32)
+    enable_language(RC)
+    string(REGEX MATCHALL "[0-9]+" _prm_v "${PRM_VERSION}.0.0.0")
+    list(SUBLIST _prm_v 0 4 _prm_v)
+    list(JOIN _prm_v "," PRM_VERSION_COMMAS)
+    foreach(_prm_pair "personarm_sdl|PersonaRM game" "personarm_native|PersonaRM native code builder"
+                      "personarm_ctr|PersonaRM 3DS code builder" "personarm|PersonaRM developer harness")
+        string(REPLACE "|" ";" _prm_pair "${_prm_pair}")
+        list(GET _prm_pair 0 PRM_EXE)
+        list(GET _prm_pair 1 PRM_EXE_DESC)
+        if(TARGET ${PRM_EXE})
+            configure_file(packaging/windows/version.rc.in ${CMAKE_BINARY_DIR}/version/${PRM_EXE}.rc @ONLY)
+            target_sources(${PRM_EXE} PRIVATE ${CMAKE_BINARY_DIR}/version/${PRM_EXE}.rc)
+        endif()
+    endforeach()
+endif()
+
 if(BUILD_TESTS)
     enable_testing()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
