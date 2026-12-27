@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "ctr/audio/dsp_hle.h"
+#include "ctr/camera.h"
 #include "ctr/gpu/pica.h"
 #include "ctr/runtime/abi.h"
 #include "ctr/runtime/memory.h"
@@ -50,6 +51,7 @@ struct Library {
     void* handle = nullptr;  // the loaded DLL / .so, null for a table given directly (tests)
     uint32_t abi = 0, generation = 0, count = 0;
     const Entry* entries = nullptr;
+    void (**camera_hook)(Context*, uint32_t address) = nullptr;  // SMT IV: what kCodePatches' smt4_camera calls
     std::vector<std::pair<uint32_t, Code>> cache = std::vector<std::pair<uint32_t, Code>>(65536, {~0u, nullptr});
     Code Lookup(uint32_t address);
     /// The function whose code holds `address` (the nearest entry at or below it, in the same instruction set):
@@ -73,8 +75,13 @@ struct HidInput {
     float circle_x = 0, circle_y = 0;
     bool touch = false;
     uint16_t touch_x = 0, touch_y = 0;
+    // scripts only, for the free camera (camera.h), not a console input: the right stick, right and up positive; the mouse
+    float stick_x = 0, stick_y = 0;
+    bool looking = false;
+    float mouse_x = 0, mouse_y = 0;
 };
-/// --input-script: a line "<frame> <A+START...|touch x y|circle x y> [<frames held, default 5>]", # comments.
+/// --input-script: a line "<frame> <A+START...|touch x y|circle x y|stick x y|mouse x y> [<frames held, default 5>]",
+/// # comments. stick and mouse (motion each frame) are the free camera's.
 struct ScriptedInput { uint64_t frame = 0, frames = 5; HidInput input; };
 /// False at the first bad line, numbered in *bad_line.
 bool ParseInputScript(const std::string& text, std::vector<ScriptedInput>* out, size_t* bad_line);
@@ -156,6 +163,8 @@ public:
     uint64_t cpu_ns = 0, gpu_ns = 0;  // host time spent in the game's code and in the GPU, for the run's summary
     uint64_t clock_ms = 0;     // the console's clock at boot, ms since 1900; 0 takes the local time (set before Load)
     uint64_t title_id = 0, code_hash = 0;  // the game Load loaded and its code (FNV-1a 64), which a save state must match
+
+    FreeCamera camera;  // SMT IV's right stick and mouse: the frontend calls Frame before each RunFrame
 
     // kernel (kernel.cpp)
     std::vector<Object> objects;

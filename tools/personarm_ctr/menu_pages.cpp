@@ -63,6 +63,7 @@ void SettingsPage(ui::Menu& m, CtrMenu& p) {
     if (p.enhancements && m.Button("Enhancements")) m.Push("enhancements");
     if (m.Button("Controls")) m.Push("controls");
     if (m.Button("Controller")) m.Push("controller");
+    if (p.camera && m.Button("Camera")) m.Push("camera");
 }
 
 void Screens(ui::Menu& m, CtrMenu& p) {
@@ -88,6 +89,17 @@ void Sound(ui::Menu& m, CtrMenu& p) {
     int v = int(std::lround(p.edit.volume * 100));
     if (m.Slider("Volume", &v, 0, 100, 5, "%")) p.edit.volume = float(v) / 100, p.changed.push_back("volume");
     if (m.Toggle("Mute", &p.edit.mute)) p.changed.push_back("volume");
+}
+
+void CameraPage(ui::Menu& m, CtrMenu& p) {
+    m.Header("Camera", "Settings", "Right stick, or the mouse with its right button held");
+    CameraSettings& c = p.edit.camera;
+    bool changed = m.Toggle("Free camera", &c.on);
+    changed |= m.Slider("Stick sensitivity", &c.stick, 25, 300, 25, "%");
+    changed |= m.Slider("Mouse sensitivity", &c.mouse, 25, 300, 25, "%");
+    changed |= m.Toggle("Invert up and down", &c.invert_y);
+    if (changed) p.changed.push_back("camera");
+    m.Note("While walking. Hold " + PadLabel(p.edit.cursor_pad) + " to move the touch cursor instead");
 }
 
 void EnhancementsPage(ui::Menu& m, CtrMenu& p) {
@@ -182,6 +194,7 @@ void BuildCtrMenu(ui::Menu& m, CtrMenu& p) {
     else if (page == "screens") Screens(m, p);
     else if (page == "sound") Sound(m, p);
     else if (page == "enhancements") EnhancementsPage(m, p);
+    else if (page == "camera") CameraPage(m, p);
     else if (page == "controls") Bindings(m, p, false);
     else if (page == "controller") Bindings(m, p, true);
     else Paused(m, p);

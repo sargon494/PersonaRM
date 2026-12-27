@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "ctr/camera.h"
+
 namespace personarm::ctr {
 
 class Memory;
@@ -43,10 +45,13 @@ struct CtrSettings {
     std::string fast_forward_key = "Tab";         // held to fast-forward: a key code, a controller button
     std::string fast_forward_pad = "RightTrigger2";
     std::string touch_pad = "RightThumb";         // the button that touches the bottom screen at the stick's cursor
+    std::string cursor_pad = "LeftTrigger2";      // held in the field: the right stick moves the cursor, not the camera
+    CameraSettings camera;                        // SMT IV's free camera
     CtrSettings();
 };
 
-/// The controller's cursor on the bottom screen (320x240): the right stick moves it, a button touches there. It is
+/// The controller's cursor on the bottom screen (320x240): the right stick moves it (in the field, where the stick is
+/// the camera's, with settings' cursor_pad held), a button touches there. It is
 /// shown while used and hides after two seconds without use.
 struct TouchCursor {
     float x = 160, y = 120;
@@ -58,7 +63,7 @@ struct TouchCursor {
 
 /// What the window reads besides the console's buttons (tools/personarm_ctr/sdl_input.cpp, SdlHostRead).
 struct SdlHostInput {
-    bool fast_forward = false, tap = false;
+    bool fast_forward = false, tap = false, cursor = false;  // cursor: settings' cursor_pad held
     float stick_x = 0, stick_y = 0;          // the right stick, -1..1, y down
     bool finger = false;                      // a finger on a controller's touchpad, at 0..1
     float finger_x = 0, finger_y = 0;

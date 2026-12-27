@@ -110,6 +110,11 @@ CtrSettings ParseSettings(const std::string& toml) {
             else if (key == "fast_forward_key" && KeyScancode(v)) s.fast_forward_key = v;
             else if (key == "fast_forward_pad" && !v.empty()) s.fast_forward_pad = v;
             else if (key == "touch_pad" && !v.empty()) s.touch_pad = v;
+            else if (key == "cursor_pad" && !v.empty()) s.cursor_pad = v;
+            else if (key == "free_camera") s.camera.on = v != "false";
+            else if (key == "camera_stick" && number) s.camera.stick = std::clamp(int(n), 25, 300);
+            else if (key == "camera_mouse" && number) s.camera.mouse = std::clamp(int(n), 25, 300);
+            else if (key == "camera_invert_y") s.camera.invert_y = v == "true";
             continue;
         }
         if (!table.empty()) continue;
@@ -184,7 +189,10 @@ std::string WriteSettings(const std::string& toml, const CtrSettings& s) {
         if (s.keys.count(i.name)) keys.emplace_back(i.name, "\"" + s.keys.at(i.name) + "\"");
         if (*i.pad && s.pad.count(i.name)) pad.emplace_back(i.name, "\"" + s.pad.at(i.name) + "\"");
     }
-    return TomlSet(TomlSet(TomlSet(toml, "", top), "keys", keys), "pad", pad);
+    const std::vector<std::pair<std::string, std::string>> native = {  // what the menu changes of that table
+        {"free_camera", s.camera.on ? "true" : "false"}, {"camera_stick", std::to_string(s.camera.stick)},
+        {"camera_mouse", std::to_string(s.camera.mouse)}, {"camera_invert_y", s.camera.invert_y ? "true" : "false"}};
+    return TomlSet(TomlSet(TomlSet(TomlSet(toml, "", top), "keys", keys), "pad", pad), "native", native);
 }
 
 std::string MergeCheats(const std::string& text, const std::vector<std::string>& managed,

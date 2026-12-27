@@ -55,6 +55,15 @@ static void TestControls() {
     CHECK(s.layout == "stacked" && s.keys.at("a") == "Space" && s.pad.at("a") == "North" && s.pad.at("y") == "South");
     CHECK(!s.keys.count("zl"));  // Classic's own, not an input here
     CHECK(s.fast_forward_max == 8 && s.fast_forward_key == "KeyF" && s.fast_forward_pad == "RightTrigger2" && s.touch_pad == "RightThumb");
+    CHECK(s.cursor_pad == "LeftTrigger2" && s.camera.on && s.camera.stick == 150 && s.camera.mouse == 100 && s.camera.invert_y);
+    CHECK(d.camera.on && d.camera.stick == 100 && !d.camera.invert_y);
+    const CtrSettings cam = ParseSettings("free_camera = false\n[native]\ncamera_stick = 9999\ncamera_mouse = 1\n");
+    CHECK(cam.camera.on && cam.camera.stick == 300 && cam.camera.mouse == 25 && !ParseSettings("[native]\nfree_camera = false\n").camera.on);
+    // what the pause menu writes reads back the same, the launcher's own lines of the table kept
+    CtrSettings off = s;
+    off.camera = {false, 75, 225, false};
+    const CtrSettings again = ParseSettings(WriteSettings("[native]\nfast_forward_max = 8\n", off));
+    CHECK(!again.camera.on && again.camera.stick == 75 && again.camera.mouse == 225 && !again.camera.invert_y && again.fast_forward_max == 8);
     for (const CtrInput& i : kCtrInputs) {
         if (!std::strcmp(i.name, "a")) continue;
         CHECK(s.keys.at(i.name) == i.key);

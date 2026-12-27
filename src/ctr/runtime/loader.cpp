@@ -66,6 +66,7 @@ bool OpenLibrary(const std::string& path, Library* lib, std::string* err) {
     lib->generation = generation ? *generation : 0;
     lib->count = *count;
     lib->entries = entries;
+    lib->camera_hook = static_cast<void (**)(Context*, uint32_t)>(Symbol(h, "smt4_camera_hook"));
     // shortcut: an older generation (3dsrecomp makes 3 now) runs as it is; prepare again to upgrade (milestone 6)
     return true;
 }
@@ -78,6 +79,9 @@ bool Runtime::Load(Cartridge* cart, std::string* err) {
     title_id = x.program_id;
     code_hash = 0xCBF29CE484222325ull;
     for (uint8_t b : code) code_hash = (code_hash ^ b) * 0x100000001B3ull;
+    camera.available = library.camera_hook && code_hash == kCameraCodeHash;
+    if (camera.available)
+        *library.camera_hook = [](Context* ctx, uint32_t at) { auto* rt = static_cast<Runtime*>(ctx->user); rt->camera.Step(rt->mem, at); };
 
     // the config page and the shared page, read-only, in AXI WRAM
     uint8_t* config = mem.HostOf(kAxiPaddr);
