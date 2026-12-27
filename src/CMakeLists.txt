@@ -189,7 +189,7 @@ target_compile_features(personarm_ui PUBLIC cxx_std_17)
 add_library(personarm_achievements STATIC achievements/achievements.cpp achievements/achievements.h)
 target_link_libraries(personarm_achievements PUBLIC personarm_ui personarm_core)
 
-add_library(personarm_ctr_lib STATIC ctr/cartridge.cpp ctr/cartridge.h ctr/prepare.cpp ctr/prepare.h ctr/settings.cpp ctr/settings.h ${CMAKE_CURRENT_BINARY_DIR}/ctr_recomp_h.cpp
+add_library(personarm_ctr_lib STATIC ctr/cartridge.cpp ctr/cartridge.h ctr/prepare.cpp ctr/prepare.h ctr/settings.cpp ctr/settings.h ctr/camera.cpp ctr/camera.h ${CMAKE_CURRENT_BINARY_DIR}/ctr_recomp_h.cpp
     ctr/runtime/abi.h ctr/runtime/memory.h ctr/runtime/memory.cpp ctr/runtime/runtime.h ctr/runtime/kernel.cpp
     ctr/runtime/services.cpp ctr/runtime/fs.cpp ctr/runtime/hid.cpp ctr/runtime/y2r.cpp ctr/runtime/loader.cpp ctr/runtime/interpreter.h ctr/runtime/interpreter.cpp
     ctr/runtime/dsp.cpp ctr/audio/dsp_hle.h ctr/audio/dsp_hle.cpp

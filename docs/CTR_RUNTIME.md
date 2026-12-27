@@ -237,7 +237,7 @@ What the release and the player's PC do now, still on Zakuro:
   (`CompileGameCode`, one `TCCState`, `-nostdlib`, TinyCC serialises compiles within a process anyway) into
   `<dir>/smt4.dll` (`.so`), with our own `src/ctr/recomp.h` written over the generated one (same layout and
   `RECOMP_ABI 4`, no libc headers: `stdint.h`, `string.h`, `math.h`, `time.h` are it too; plain loads and stores;
-  the `__builtin_bswap32` / `__builtin_clz` shim; `sqrtf`/`sqrt` as `sqrtss`/`sqrtsd`), the five `kCodePatches`
+  the `__builtin_bswap32` / `__builtin_clz` shim; `sqrtf`/`sqrt` as `sqrtss`/`sqrtsd`), the nine `kCodePatches`
   applied in memory, and a little support code (`memcpy`/`memset`/`memmove`, `__chkstk` and the DLL entry on Win64;
   the overrides' `GetTickCount64` is imported from kernel32, `clock_gettime` resolves from the runtime's C library on
   Linux). The C (194 MiB) is deleted afterwards unless `--keep-c`. The key in `<dir>/smt4.key` is a SHA-256 of the
@@ -434,12 +434,43 @@ options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr
   screen (a cross, hidden two seconds after its last use) and that button touches there; a finger on a controller's
   touchpad (DualShock 4, DualSense) touches its spot; the mouse's left button still touches as before and wins over
   both. A controller in use that is unplugged pauses the game with a note in the corner, until a controller is
-  plugged in or a key or button is pressed. The launcher's 3DS Controls section sets these keys.
+  plugged in or a key or button is pressed. The launcher's 3DS Controls section sets these keys. The free camera's
+  (`free_camera`, `camera_stick`, `camera_mouse`, `camera_invert_y`, `cursor_pad`) are below.
 - **`<data>/cheats/<TITLEID>.txt`** (Citra's format): the cheats that are on run once a frame before the frame, as
   Classic runs them. The launcher's enhancements are such cheats: each writes its control byte (`0x004EFF00`-`05`),
   which the overrides prepare compiled in (`games/smt4/overrides`) read, so Widescreen 16:9 / 21:9, Hero and Demon
   EXP, Macca and Easy Recruit work as on Classic. Only plain writes (code types 0, 1 and 2) run; a cheat with other
   lines is skipped with a message.
+
+### Free camera
+
+SMT IV USA 1.0 only: the right stick, or the mouse while its right button is held, turns and tilts the field camera
+(`src/ctr/camera.{h,cpp}`, adapted from the rig of mido, THIRD_PARTY_NOTICES.md; `unit_test_ctr_camera`).
+
+- **How.** The game orbits the player at a yaw angle, tests that position against the walls and eases the view to it.
+  Four `kCodePatches` call `smt4_camera`, which calls the pointer `smt4_camera_hook` the library exports: at the start
+  and end of the field's controls (0x002D1DA0, 0x002D27EC), the end of the smaller character controller's
+  (0x00264638) and the camera's placing (0x00276CAC). The hook adds the turn to the yaw, where L and R add theirs, and
+  the tilt as the height the game adds on slopes, inside the game's own limits. Orbit, walls, easing and the walking
+  direction stay the game's. They are calls at instructions rather than around the functions, because a function can
+  stop midway for its budget and go on later; the interpreter's loop calls the same hook at the same addresses.
+- **When.** Only while the field's controls run and nothing locks them (the three flags the game itself checks), so
+  not in battles, menus or scenes. Without camera input nothing is written to the game's memory, and with the option
+  off never. The runtime sets the pointer only when the code's hash is that version's (`kCameraCodeHash`); on any
+  other game or version the camera and its menu page do not exist.
+- **Controls.** 165 degrees a second to turn and 85 to tilt at full deflection and 100%, dead zone 0.18; a mouse
+  count is 0.12 degrees. B, which centres the view, also levels it. In the field the right stick is the camera's and
+  `cursor_pad` (default `LeftTrigger2`) held gives it to the touch cursor; everywhere else, and with the camera off,
+  it is the cursor's. The pointer is captured only while the right button is held, and is back when it is let go, a
+  menu opens, the window loses focus or the field's controls stop.
+- **Preparation.** The patches are part of the library, so the first PLAY after the update prepares it again by itself.
+- Input scripts take `stick x y` and `mouse x y` (motion each frame), to test it headless.
+
+Checked headless on a save in Naraku (USA): turning, tilting to both limits beside a wall, walking after a turn, a
+battle and its return, the game's menu. The whole machine after 300 frames of walking, L and R is byte-identical
+without camera input, with the option off and the stick held, and with a library without the hooks; so is it in a
+battle and in the menu with the stick held or not. The same turn all interpreted (61 million instructions) draws the
+same pictures as compiled. Not met yet in the game: the smaller character controller (unit test only).
 
 Checked headless (USA, `--fixed-clock`, the title menu script of the section above, 2,400 frames): with the
 Widescreen 16:9 cheat the opening's 3D notice is drawn with a wider view (628 more triangles over the run, frames from

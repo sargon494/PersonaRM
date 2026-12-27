@@ -46,6 +46,7 @@ PauseMenu::PauseMenu(SDL_Renderer* r, const CtrSettings& s, std::string settings
     page_.how = "Native engine: running its recompiled code";
     page_.from_launcher = std::getenv("PRM_LAUNCHER") != nullptr;
     page_.enhancements = title && title->enhancements;
+    page_.camera = rt && rt->camera.available;
     page_.edit = s;
     page_.started_shape = s.top_shape;
     saved_layout_ = s.layout;

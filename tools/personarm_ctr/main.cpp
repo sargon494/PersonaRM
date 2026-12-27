@@ -429,6 +429,8 @@ static int Run(int argc, char** argv) {
     Uint64 t_run = 0, t_draw = 0, t_present = 0, t_delay = 0, t_from = SDL_GetTicksNS(), frames_from = 0, lates = 0;
     personarm::ctr::gpu::Stats was = rt->Gpu().stats;
     TouchCursor cursor;     // the controller's touch: right stick and settings' touch_pad
+    bool look = false;      // the free camera's mouse: the right button held in the field, the pointer hidden meanwhile
+    float look_x = 0, look_y = 0;  // its motion since the last frame
     bool pad_lost = false;  // a controller in use was unplugged: paused until one comes back or a key or button is pressed
 #endif
     if (skip_pictures) rt->Gpu().skip_picture = PerFrame(*rt, [n = 0]() mutable { return ++n % 2 == 0; });
@@ -456,10 +458,19 @@ static int Run(int argc, char** argv) {
 #endif
         ApplyCheats(cheats, rt->mem);  // once a frame, as Classic does
 #ifdef PRM_CTR_WINDOW
+        const CameraSettings camera = menu.Camera();
+        {   // the free camera's mouse: the pointer is back as soon as the button is let go, a menu opens, the window
+            // loses focus or the field's controls stop
+            const bool want = window && camera.on && rt->camera.Field() && !paused && !menu.Blocking() &&
+                              (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
+            if (want != look) SDL_SetWindowRelativeMouseMode(win, look = want), look_x = look_y = 0;
+            if (look) rt->hid_input.looking = true, rt->hid_input.mouse_x = look_x, rt->hid_input.mouse_y = look_y;
+            look_x = look_y = 0;
+        }
         if (window && !menu.Blocking()) {  // the left mouse button on the bottom screen, wherever the layout puts it, touches it
             const Rect& b = screens.bottom;
             float mx = 0, my = 0, x = 0, y = 0;
-            if (b.w > 0 && (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK) && SDL_RenderCoordinatesFromWindow(ren, mx, my, &x, &y) &&
+            if (!look && b.w > 0 && (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK) && SDL_RenderCoordinatesFromWindow(ren, mx, my, &x, &y) &&
                 x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) {
                 rt->hid_input.touch = true;
                 rt->hid_input.touch_x = uint16_t((x - b.x) * 320 / b.w);
@@ -467,7 +478,10 @@ static int Run(int argc, char** argv) {
             }
             // else the controller's: a finger on its touchpad, or the touch button at the right stick's cursor
             const SdlHostInput host = pads && !paused ? SdlHostRead() : SdlHostInput();
-            const bool tap = cursor.Step(host.stick_x, host.stick_y, host.tap);
+            // in the field the right stick is the camera's, unless the cursor's button is held
+            const bool turns = camera.on && rt->camera.Field() && !host.cursor;
+            if (turns && (host.stick_x || host.stick_y)) rt->hid_input.stick_x = host.stick_x, rt->hid_input.stick_y = -host.stick_y;
+            const bool tap = cursor.Step(turns ? 0 : host.stick_x, turns ? 0 : host.stick_y, host.tap);
             if (!rt->hid_input.touch && (host.finger || tap)) {
                 rt->hid_input.touch = true;
                 rt->hid_input.touch_x = uint16_t(host.finger ? std::min(host.finger_x * 320, 319.0f) : cursor.x);
@@ -477,7 +491,13 @@ static int Run(int argc, char** argv) {
         } else {
             ff = false;
         }
+#else
+        const CameraSettings camera = settings.camera;
 #endif
+        if (!paused) {
+            const HidInput& in = rt->hid_input;
+            rt->camera.Frame(camera, {in.stick_x, in.stick_y, in.looking, in.mouse_x, in.mouse_y, (in.buttons & kHidB) != 0});
+        }
         if (fast_until) rt->Gpu().skip_draws = long(rt->frames) < fast_until;
         if (fast_until && long(rt->frames) == fast_until) drawn_from = std::chrono::steady_clock::now();
         const auto ran_from = std::chrono::steady_clock::now();
@@ -530,6 +550,7 @@ static int Run(int argc, char** argv) {
             };
             for (SDL_Event e; SDL_PollEvent(&e);) {
                 if (e.type == SDL_EVENT_QUIT) quit = true;
+                if (e.type == SDL_EVENT_MOUSE_MOTION && look) look_x += e.motion.xrel, look_y += e.motion.yrel;
                 if (const int plugged = SdlInputEvent(e)) pad_lost = plugged < 0;
                 else if (pad_lost && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN)) {
                     pad_lost = false;  // played on without it

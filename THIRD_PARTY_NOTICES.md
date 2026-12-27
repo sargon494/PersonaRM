@@ -41,6 +41,9 @@ release archive.
   crate and its `Cargo.lock`), the enhancements in `games/smt4/overrides` (widescreen, EXP and Macca multipliers,
   easy recruit), their code patches (`kCodePatches` in `src/ctr/prepare.cpp`) and their cheat codes (`smt4_cheats`
   in `launcher/src/model.rs`) are adapted from it.
+- **mido**, the framework of SMT4A Recomp, Copyright (c) 2026 SMT4A Recomp contributors: the free camera of
+  `src/ctr/camera.cpp` (and the synthetic cases of its unit test) is adapted from its camera rig, itself adapted
+  from devberry-m's Masakado camera (github.com/K1ngst0m/Masakado, pull request 14).
 
 ```
 MIT License

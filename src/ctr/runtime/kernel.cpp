@@ -540,6 +540,7 @@ void Runtime::RunCode(uint64_t deadline) {
         const uint32_t pc = ctx.r[15], next = pc + (ctx.thumb ? 2 : 4), link = next | ctx.thumb;
         ++interpreted;
         --ctx.budget;
+        camera.Step(mem, pc);  // the hooks of kCodePatches, where that code is interpreted
         if (!InterpretOne(&ctx, &err)) { Stop(err); break; }
         if (ctx.exit == EXIT_SVC) break;
         jumped = ctx.r[14] == link && ctx.r[15] != next;  // bl / blx

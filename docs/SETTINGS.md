@@ -295,6 +295,18 @@ in this file. Native's renderer keys, also on `personarm_ctr run`'s command line
 | `resolution` | 1..8 | 3 | same as `--resolution`; the launcher's Internal resolution. Times the console's resolution the GPU renderer draws at; the software renderer draws at 1x. Frame dumps are at the console's resolution either way |
 | `movie_filter` | `sharp`, `smooth`, `off` | `sharp` | same as `--movie-filter`; the launcher's Movies. How the GPU renderer enlarges the movies (y2r:u's pictures) to the internal resolution: Catmull-Rom, bilinear, or the game's own nearest sampling (square pixels). Drawing only. See [CTR_GPU.md](CTR_GPU.md), "Movies" |
 
+The free camera (USA release; the launcher's Camera section and the pause menu's Settings > Camera), in the
+`[native]` table, read by Native only. While walking, the right stick turns and tilts the camera, and so does the
+mouse while its right button is held:
+
+| Key | Values | Default | Notes |
+|-----|--------|---------|-------|
+| `free_camera` | `true`, `false` | `true` | off: the right stick only moves the touch cursor and nothing is changed in the game. On by default because nothing changes either until the stick or the mouse is used |
+| `camera_stick` | 25..300 | 100 | stick speed in %; 100 turns 165 degrees a second at full deflection (the console's L and R: about 90) |
+| `camera_mouse` | 25..300 | 100 | mouse speed in %; 100 is 3,000 counts for a whole turn |
+| `camera_invert_y` | `true`, `false` | `false` | up and down swapped, stick and mouse |
+| `cursor_pad` | a controller button | `LeftTrigger2` | held while walking, the right stick moves the touch cursor instead of the camera (`touch_pad`, R3, touches there). In menus and battles the stick is always the cursor's |
+
 Save states and Reset on Native (docs/CTR_RUNTIME.md, "Save states and Reset"): F5 saves the whole machine to the
 current slot, F8 loads it, F6 / F7 pick slot 1-4 (fixed keys, not in the `[keys]` table), and the pause menu has
 Reset and the same slots. Files go to `<save dir>/states/slotN.state`, the save dir being `--save-dir`, else

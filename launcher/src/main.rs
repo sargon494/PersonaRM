@@ -941,7 +941,7 @@ fn ctr_controls_section(ui: &mut egui::Ui, co: &mut CtrOptions, cap: &mut Option
         for &(input, label, default_key, default_pad) in ctr_all() {
             ui.label(label);
             if default_key.is_empty() {
-                ui.label(RichText::new("Mouse: left button").color(MUTED));
+                ui.label(RichText::new(if input == "touch" { "Mouse: left button" } else { "-" }).color(MUTED));
                 let mut b = co.button(input);
                 if combo(ui, &format!("ctr_pad_{input}"), &mut b, &CTR_PAD_BUTTONS) && b != co.button(input) {
                     match co.bind_ctr_pad(input, &b) {
@@ -972,7 +972,7 @@ fn ctr_controls_section(ui: &mut egui::Ui, co: &mut CtrOptions, cap: &mut Option
             ui.end_row();
         }
     });
-    hint(ui, "Touch screen: click the bottom screen with the mouse. Native engine: also move a cursor there with the right stick and touch with the button above, or use a controller's touchpad.");
+    hint(ui, "Touch screen: click the bottom screen with the mouse. Native engine: also move a cursor there with the right stick and touch with the button above, or use a controller's touchpad. While walking the right stick turns the camera (Shin Megami Tensei IV, US): hold the button above to move the cursor instead.");
     hint(ui, "Fast-forward (Native engine): hold the key or button; the game runs faster, without sound.");
     if let Some(m) = msg.as_deref() {
         icon_line(ui, Icon::Cross, RED_HI, m);
@@ -1625,6 +1625,19 @@ impl App {
                         hint(ui, "The same switch as under Settings: it mutes every game.");
                     });
                 });
+                if ctr_title.as_deref() == Some(SMT4_TITLE) {
+                    heading(ui, "CAMERA");
+                    grid("ctr_camera").show(ui, |ui| {
+                        grid_row(ui, "Free camera", |ui| {
+                            dirty |= ui.checkbox(&mut co.free_camera, "Turn and tilt the camera while walking").changed();
+                            hint(ui, "Native engine: with the right stick, or with the mouse while its right button is held. B centres the view as usual.");
+                        });
+                        for (label, v) in [("Stick sensitivity", &mut co.camera_stick), ("Mouse sensitivity", &mut co.camera_mouse)] {
+                            grid_row(ui, label, |ui| dirty |= ui.add(egui::Slider::new(v, 25..=300).step_by(25.0).suffix("%")).changed());
+                        }
+                        grid_row(ui, "Up and down", |ui| dirty |= ui.checkbox(&mut co.camera_invert_y, "Inverted").changed());
+                    });
+                }
                 dirty |= ctr_controls_section(ui, co, cap, hk_msg);
                 heading(ui, "FILES");
                 grid("ctr_files").show(ui, |ui| {

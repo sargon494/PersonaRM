@@ -44,7 +44,7 @@ std::vector<Bind> g_binds;
 int g_circle[4] = {};  // scancodes of the circle pad's up, down, left, right
 std::vector<SDL_Gamepad*> g_pads;
 bool g_open = false;
-int g_ff_key = 0, g_ff_pad = -1, g_touch_pad = -1;  // the window's own inputs ([native])
+int g_ff_key = 0, g_ff_pad = -1, g_touch_pad = -1, g_cursor_pad = -1;  // the window's own inputs ([native])
 } // namespace
 
 bool SdlInputOpen(const CtrSettings& s) {
@@ -60,6 +60,7 @@ bool SdlInputOpen(const CtrSettings& s) {
     g_ff_key = KeyScancode(s.fast_forward_key);
     g_ff_pad = SdlPadButton(s.fast_forward_pad);
     g_touch_pad = SdlPadButton(s.touch_pad);
+    g_cursor_pad = SdlPadButton(s.cursor_pad);
     if (g_open) return true;
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) return false;
     int n = 0;
@@ -94,8 +95,8 @@ HidInput SdlInputRead() {
     return in;
 }
 
-// After SdlInputRead in the same frame (its events pumped): fast-forward held, the right stick and the touch button
-// for the touch cursor, and a finger on a controller's touchpad (DualShock 4, DualSense) as a touch of its own.
+// After SdlInputRead in the same frame (its events pumped): fast-forward held, the right stick (the
+// camera's or the touch cursor's), the buttons of that cursor, and a finger on a controller's touchpad (DualShock 4, DualSense) as a touch of its own.
 SdlHostInput SdlHostRead() {
     SdlHostInput in;
     if (!g_open) return in;
@@ -105,6 +106,7 @@ SdlHostInput SdlHostRead() {
     for (SDL_Gamepad* g : g_pads) {
         in.fast_forward |= SdlPadDown(g, g_ff_pad);
         in.tap |= SdlPadDown(g, g_touch_pad);
+        in.cursor |= SdlPadDown(g, g_cursor_pad);
         const float x = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX) / 32767.0f, y = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) / 32767.0f;
         if (x * x + y * y > in.stick_x * in.stick_x + in.stick_y * in.stick_y) in.stick_x = x, in.stick_y = y;
         bool down = false;
