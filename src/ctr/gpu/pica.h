@@ -329,6 +329,11 @@ public:
     void SyncMemory(uint32_t addr, uint32_t size);
     void Invalidate(uint32_t addr, uint32_t size);  // decoded textures over these bytes are compared again
 
+    /// y2r:u wrote a movie picture, w x h in `format` (as a texture's), at `paddr`, for a host GPU to enlarge smoothly
+    /// (MovieAt). Drawing only; not part of a save state.
+    void MoviePicture(uint32_t paddr, uint32_t format, int w, int h);
+    /// Whether texture unit `unit`'s texture starts with such a picture (at its address, in its format, no larger): its size.
+    bool MovieAt(int unit, int* w, int* h) const;
     /// Memory [addr, addr + size) was written outside the GPU's engines (DMA): copies of it are out of date.
     void Wrote(uint32_t addr, uint32_t size) { if (backend) backend->Written(addr, size); Invalidate(addr, size); }
     /// Guest memory, as the GPU reaches it.
@@ -358,6 +363,8 @@ private:
     /// and the other engines write memory only between lists) and after a draw wrote over them.
     struct Decoded { std::vector<uint8_t> raw; std::vector<uint32_t> texels; uint32_t paddr = 0; uint64_t checked = 0, id = 0; const Replacement* hd = nullptr; };
     std::unordered_map<uint64_t, Decoded> decoded_;
+    struct Movie { uint32_t paddr = 0, format = 0; int w = 0, h = 0; };
+    Movie movies_[4];  // the last pictures y2r:u wrote, one per address (games double-buffer)
     uint64_t generation_ = 1;
     struct Pool;
     bool skipping_ = false;  // the picture being drawn is skipped (skip_picture)

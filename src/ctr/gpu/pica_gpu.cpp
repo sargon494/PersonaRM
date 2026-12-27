@@ -64,6 +64,29 @@ bool Compare(uint f, float a, float b) {
     return f == 1u || (f == 2u && a == b) || (f == 3u && a != b) || (f == 4u && a < b) || (f == 5u && a <= b) || (f == 6u && a > b) ||
            (f == 7u && a >= b);
 }
+// a movie picture (PicaGpu::movie_filter), pw x ph texels from the texture's first in memory (p.z, p.w bits 16-30;
+// upright, its bottom-left corner):
+// Catmull-Rom over 4x4 texels (p.z bit 31) or bilinear, in floats, never reading past the picture's edge
+float4 CatmullRom(float f) {
+    float f2 = f * f, f3 = f2 * f;
+    return float4(-f3 + 2 * f2 - f, 3 * f3 - 5 * f2 + 2, -3 * f3 + 4 * f2 + f, f3 - f2) * 0.5;
+}
+int4 Movie(Texture2D<float4> t, uint4 p, float2 st) {
+    int w = int(p.z & 0xFFFFu), h = int(p.w & 0xFFFFu), pw = int((p.z >> 16) & 0x7FFFu), ph = int((p.w >> 16) & 0x7FFFu);
+    float u = st.x * w - 0.5, v = st.y * h - 0.5;
+    int x0 = int(floor(u)), y0 = int(floor(v));
+    float fx = u - x0, fy = v - y0;
+    bool cubic = (p.z >> 31) != 0u;
+    float4 wx = cubic ? CatmullRom(fx) : float4(0, 1 - fx, fx, 0), wy = cubic ? CatmullRom(fy) : float4(0, 1 - fy, fy, 0);
+    float4 c = float4(0, 0, 0, 0);
+    [unroll] for (int j = 0; j < 4; ++j) {
+        int y = clamp(y0 - 1 + j, h - ph, h - 1);
+        float4 row = float4(0, 0, 0, 0);
+        [unroll] for (int i = 0; i < 4; ++i) row += t.Load(int3(clamp(x0 - 1 + i, 0, pw - 1), y, 0)) * wx[i];
+        c += row * wy[j];
+    }
+    return int4(saturate(c) * 255.0 + 0.5);
+}
 // a coordinate through its wrap mode; -1 off a texture clamped to the border
 int Wrap(int i, int size, uint mode) {
     mode &= 3u;
@@ -106,6 +129,7 @@ int4 SampleLevel(Texture2D<float4> t, uint4 p, float2 st, int face, int m, bool 
 // face >= 0: of that cube face (six stacked from +x down); z >= 0: a shadow texture's texels tested against z.
 // l: texl (LOD register, levels, log2 of console pixels to ours, an HD pack's own mips); lod_on: 2D, as the software
 int4 Sample(Texture2D<float4> t, uint4 p, uint4 l, float2 st, int face, int z, bool lod_on) {
+    if ((p.z >> 16) != 0u) return Movie(t, p, st);
     int w = int(p.z), h = int(p.w);
     if (w == 0) return int4(0, 0, 0, 0);
     // the footprint, before any branch on the pixel (derivatives)
@@ -951,6 +975,10 @@ void PicaGpu::NewState(Pica& p) {
     FragState st;
     ReadFragState(regs, p.fog_table(), tex, lit ? &lighting : nullptr, &st, scale_);
 
+    int mw = 0, mh = 0;
+    for (int u = 0; u < 3; ++u)  // a movie picture: its size and the filter, for the shader's Movie
+        if (movie_filter && st.tex[u][2] && p.MovieAt(u, &mw, &mh))
+            st.tex[u][2] |= uint32_t(mw) << 16 | uint32_t(movie_filter == 2) << 31, st.tex[u][3] |= uint32_t(mh) << 16;
     const Color format = BufferFormat(regs[kColorFormat] >> 16);
     const uint32_t color_addr = (regs[kColorAddr] & 0x0FFFFFFF) << 3, depth_addr = (regs[kDepthAddr] & 0x0FFFFFFF) << 3;
     const uint32_t dcm = regs[kDepthColorMask], depth_format = regs[kDepthFormat] & 3;

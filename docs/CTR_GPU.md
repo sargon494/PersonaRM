@@ -228,6 +228,26 @@ seen; depth buffers are never read back; a buffer drawn over in another shape ke
 texture copy's buffer is only as tall as the copy; a draw using the constant color both as a blend factor and as
 constant alpha gets one of them; display transfers with cropping and texture uploads go through memory.
 
+## Movies
+
+SMT IV and IV: Apocalypse play their movies through `y2r:u`: each picture is converted to a 400x240 RGB8 tiled
+texture (in a 512x256 one) in FCRAM, and the game draws it as one textured quad with **nearest** sampling, 1:1 on the
+console. At an internal resolution of 4x that quad covers 1600x960 pixels, so each movie pixel became a 4x4 block.
+`Runtime::Y2rRun` now tells Pica where it wrote a tiled picture (`Pica::MoviePicture`: address, format, size; the last
+four addresses); a texture bound at that address, in that format and no smaller is marked (`BoundTexture::movie_w/h`)
+and the GPU renderer samples it with `movie_filter` (`Movie` in the pixel shader): **sharp** Catmull-Rom over 4x4
+texels (the default), **smooth** bilinear, **off** the game's own sampling. Both read only the picture's texels (the
+rest of the texture is never written), so the edges stay clean. Nothing else is touched: subtitles and the bottom
+screen are other textures, and the game's state and sound are the same bytes whatever the setting (Apocalypse's
+opening, 900 frames, `--dump-audio` compared). The software renderer draws at 1x, where the quad is 1:1, so it has
+nothing to enlarge.
+
+Measured at 4x (`--hidden --scale 4` dumps; the mean step between neighbouring pixels of the top screen, inside the
+4x4 cells against across them): off 0 / 6-14 (blocks), smooth and sharp 1.3-3.5 / 1.6-4.3 (ratio 1.1-1.2, no
+blocks), on both titles' movies (IV: the movie after the name, the opening; Apocalypse: the opening, frames
+276-812 with a save present). The shader costs 16 texel reads per movie pixel; the movies' GPU time stayed within the
+run-to-run noise of a busy PC.
+
 ## Texture packs
 
 HD texture packs in the format 3DS players already use (Citra's custom textures, as Azahar keeps them), so a pack

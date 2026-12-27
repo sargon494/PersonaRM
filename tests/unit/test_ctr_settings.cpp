@@ -32,6 +32,9 @@ static void TestSettings() {
     CHECK(d.texture_packs && !d.dump_textures);
     const CtrSettings hd = ParseSettings("texture_packs = false\ndump_textures = true\n");
     CHECK(!hd.texture_packs && hd.dump_textures);
+    // movies: sharp unless the file names another filter
+    CHECK(d.movie_filter == "sharp" && ParseSettings("movie_filter = \"off\"\n").movie_filter == "off");
+    CHECK(ParseSettings("movie_filter = \"smooth\"\n").movie_filter == "smooth" && ParseSettings("movie_filter = \"blur\"\n").movie_filter == "sharp");
 }
 
 static void TestControls() {

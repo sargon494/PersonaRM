@@ -104,6 +104,9 @@ public:
     Counters counters;
     /// Bytes of decoded textures kept on the GPU before the least recently drawn go (HD packs are the big ones).
     uint64_t texture_budget = 1ull << 30;
+    /// How a movie picture (y2r:u's, BoundTexture::movie_w) is enlarged to the internal resolution: 0 as the game
+    /// samples it (square pixels), 1 bilinear, 2 Catmull-Rom (smooth with crisp edges). Drawing only.
+    int movie_filter = 2;
 
 private:
     struct GpuVertex { float pos[4], color[4], uv01[4], uv2[4], quat[4], view[4]; };  // uv2: set 2, set 0's w, 1/w; view.w: z/w

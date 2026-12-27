@@ -126,6 +126,24 @@ void Pica::Reset() {
     for (auto& f : fixed_) { f[0] = f[1] = f[2] = 0; f[3] = 1; }
     fixed_count_ = immediate_count_ = 0;
     strip_count_ = strip_slot_ = list_count_ = 0;
+    for (Movie& m : movies_) m = Movie();
+}
+
+void Pica::MoviePicture(uint32_t paddr, uint32_t format, int w, int h) {
+    // oldest first: this address's earlier picture and the empty slots go, then the oldest when all four are taken
+    Movie* end = std::remove_if(movies_, movies_ + 4, [&](const Movie& m) { return !m.w || m.paddr == paddr; });
+    if (end == movies_ + 4) end = std::move(movies_ + 1, movies_ + 4, movies_);
+    *end = Movie{paddr, format, w, h};
+    std::fill(end + 1, movies_ + 4, Movie());
+}
+
+bool Pica::MovieAt(int unit, int* w, int* h) const {
+    const uint32_t* r = kTexRegs[unit];
+    const uint32_t size = regs[r[1]], paddr = (regs[r[3]] & 0x0FFFFFFF) << 3, format = regs[r[4]] & 0xF;
+    for (const Movie& m : movies_)
+        if (m.w && m.paddr == paddr && m.format == format && m.w <= int(size >> 16 & 0x7FF) && m.h <= int(size & 0x7FF))
+            return *w = m.w, *h = m.h, true;
+    return false;
 }
 
 void Pica::RunList(uint32_t paddr, uint32_t size) {
