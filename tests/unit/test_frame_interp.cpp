@@ -549,6 +549,27 @@ static void TestPreciseGpuAndReplay() {
     std::printf("  precise gpu/replay ok\n");
 }
 
+// PGXP in the software renderer's scaled pass: a precise polygon is rasterized at its sub-pixel position (centred
+// on the native pixel, as the GPU renderer does); the 1x VRAM the game sees stays native.
+static void TestPreciseSoftwareScaled() {
+    Widescreen2D t(1, 1);
+    t.EnablePrecise(true);
+    const uint32_t v[3] = {XY(10, 10), XY(40, 10), XY(10, 40)};
+    for (int i = 0; i < 3; ++i) t.NoteProjected(v[i]), t.NotePrecise(v[i], (int64_t(10 + 30 * (i == 1)) << 16) + 0xC000, (int64_t(10 + 30 * (i == 2)) << 16) + 0x2000, 100 + i);
+    Ps1Gpu plain, g;
+    g.SetProjectionTracker(&t), g.SetPrecision(&t);
+    for (Ps1Gpu* p : {&plain, &g}) {
+        p->SetResolutionScale(4);
+        for (uint32_t w : {0xE3000000u, 0xE4000000u | 319 | 239 << 10, 0xE5000000u | 5 | 3 << 11}) p->WriteGP0(w);
+        for (uint32_t w : {0x20FFFFFFu, v[0], v[1], v[2]}) p->WriteGP0(w);
+    }
+    assert(plain.GetVram() == g.GetVram());
+    const auto px = [](const Ps1Gpu& p, int x, int y) { return p.GetScaledVram()[size_t(y) * 1024 * 4 + size_t(x)]; };
+    // Left edge: native x 15 -> 60 fine px; precise 15.75 -> (15.75 - 0.5) * 4 = 61.
+    assert(px(plain, 60, 80) != 0 && px(g, 60, 80) == 0 && px(g, 61, 80) != 0);
+    std::printf("  precise software scaled ok\n");
+}
+
 // PGXP in interpolated pictures: the precise positions are lerped unrounded by their precise motion.
 static void TestPreciseLerp() {
     auto frame = [](std::vector<uint32_t>& c, int x, double fx) {
@@ -575,6 +596,7 @@ int main() {
     std::printf("frame_interp tests\n");
     TestPreciseStore();
     TestPreciseGpuAndReplay();
+    TestPreciseSoftwareScaled();
     TestPreciseLerp();
     TestMatchAndLerp();
     TestUntexturedAndRects();

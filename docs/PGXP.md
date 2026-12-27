@@ -50,9 +50,11 @@ vertices that use them, and let the GPU renderer draw with them.
 6. **Widescreen**: the GTE widens X before OFX is added, so the precise X is already widened; 3D is never
    squeezed, and a squeezed 2D primitive never takes precise positions.
 
-Where it applies: `--renderer gpu` at `--resolution-scale` 2 or more (or `auto`). The software renderer
-and 1x ignore it (logged as `[video] pgxp ignored`): at 1x the picture has no sub-pixels to show, and
-the software scaled rasterizer stays native.
+Where it applies: `--resolution-scale` 2 or more (or `auto`). 1x ignores it (logged as `[video] pgxp
+ignored`): at 1x the picture has no sub-pixels to show, and the 1x VRAM is what the game reads back.
+The software renderer's scaled pass (2x to 4x) draws a precise polygon at its precise position in
+1/scale px, centred on the native pixel like the GPU renderer, with affine UV and colour (no
+perspective correction there); its 1x VRAM stays native.
 
 ## Settings
 

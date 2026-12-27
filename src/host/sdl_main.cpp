@@ -75,7 +75,7 @@ static void Usage() {
                          "  --glyphs G           the games' button icons as controller buttons (input.glyphs): auto (default,\n"
                          "                       from the connected gamepad), playstation, xbox, nintendo or off (original)\n"
                          "  --pgxp               PGXP-style vertex precision (video.pgxp): sub-pixel 3D vertices and\n"
-                         "                       perspective-correct textures; gpu renderer at 2x or more only (docs/PGXP.md)\n"
+                         "                       perspective-correct textures (gpu); at 2x or more only (docs/PGXP.md)\n"
                          "  --dump-dir D --dump-from F --dump-to G   every presented picture of frames F..G as PNG\n"
                          "  --texture-dump D     write every VRAM texture the game samples as <HASH>_<bits>bit_<WxH>.png into D\n"
                          "  --mods D             mods: D/<mod>/textures/<HASH>.png, D/<mod>/files/Fnnnn.BIN (+ manifest.json priority/serial)\n"
@@ -330,12 +330,12 @@ int main(int argc, char** argv) {
         if (use_gpu && !game.mods.empty()) gpu_renderer.SetTextureHook(&texture_hook);  // HD textures at s x
     }
     engine.GetGpu().SetResolutionScale(uint32_t(use_gpu ? 1 : scale));
-    const bool pgxp = cfg.video.pgxp && use_gpu && scale > 1;  // scale 0 (auto) was resolved above
+    const bool pgxp = cfg.video.pgxp && scale > 1;  // scale 0 (auto) was resolved above; 1x: no sub-pixels to show
     if (pgxp) {
         engine.SetPrecision(true);
         std::printf("[video] pgxp on\n");
     } else if (cfg.video.pgxp) {
-        std::printf("[video] pgxp ignored: it needs --renderer gpu at --resolution-scale 2 or more\n");
+        std::printf("[video] pgxp ignored: it needs --resolution-scale 2 or more\n");
     }
     const bool widescreen = win_aw * 3 != win_ah * 4;
     if (widescreen) {

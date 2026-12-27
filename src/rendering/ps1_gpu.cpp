@@ -641,9 +641,9 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
             f.hud = m_sq_hud;
         }
     }
-    if (precise && m_listener) {
+    if (precise) {
         for (int i = 0; i < n; ++i) gx[i] += float(m_drawing.offset_x), gy[i] += float(m_drawing.offset_y);
-        m_listener->OnPrecise(gx, gy, gw, n);
+        if (m_listener) m_listener->OnPrecise(gx, gy, gw, n);
     }
 
     // psx-spx "GPU Render Polygon Commands": a quad is drawn as triangles (v0,v1,v2) and (v1,v2,v3).
@@ -663,6 +663,9 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
             // UV to the nearest texel, flooring the shifted fine UV picks the same texel at block corners
             // (up to 1/512 s of a texel at exact ties).
             hv[i].x *= s, hv[i].y *= s;
+            // PGXP: the GTE's sub-pixel position in 1/s px, centred on the native pixel as the GPU renderer does
+            // (SXY floors), so a precise polygon meets native ones and sprites where they expect it.
+            if (precise) hv[i].x = int32_t(std::lround((gx[i] - 0.5f) * float(s))), hv[i].y = int32_t(std::lround((gy[i] - 0.5f) * float(s)));
             hv[i].u = hv[i].u * s * kSubUv + s * kSubUv / 2, hv[i].v = hv[i].v * s * kSubUv + s * kSubUv / 2;
         }
         const Target hi{m_vram_hi.data(), s};
