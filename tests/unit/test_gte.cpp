@@ -471,6 +471,27 @@ void TestPreciseTable() {
     CHECK_EQ(t.PrecisePolygon(all_b, 3, px, py, pw) && pw[0] == 1990.f, true);
 }
 
+// PGXP: a dense model (the IS field's motorbike) projects several vertices into one pixel at nearly the same
+// depth. Each polygon takes the candidate projected with its other vertices, not the newest (another vertex's
+// point: a jump of up to a pixel whenever the drawing order changed).
+void TestPreciseSameDepth() {
+    personarm::Widescreen2D t(1, 1);
+    t.EnablePrecise(true);
+    const uint32_t p = 226u | 65u << 16, a = 230u | 60u << 16, b = 231u | 70u << 16, c = 220u | 62u << 16, d = 222u | 71u << 16;
+    auto note = [&](uint32_t xy, double x, double y, uint32_t z, uint32_t g) { t.NotePrecise(xy, int64_t(x * 65536), int64_t(y * 65536), z, g); };
+    note(a, 230.5, 60.5, 3040, 1), note(b, 231.5, 70.5, 3045, 1), note(p, 226.30, 65.34, 3035, 1);  // polygon 1's RTPT
+    note(c, 220.5, 62.5, 3050, 4), note(d, 222.5, 71.5, 3040, 4), note(p, 226.98, 65.53, 3027, 4);  // polygon 2's RTPT
+    note(p, 226.30, 65.34, 3035, 7);  // polygon 1's vertex again (another polygon of the mesh): no new candidate
+    float px[4], py[4], pw[4];
+    const uint32_t poly1[3] = {a, b, p}, poly2[3] = {c, d, p};
+    CHECK_EQ(t.PrecisePolygon(poly1, 3, px, py, pw), true);
+    CHECK_EQ(px[2] > 226.29f && px[2] < 226.31f, true);
+    CHECK_EQ(t.PrecisePolygon(poly2, 3, px, py, pw), true);
+    CHECK_EQ(px[2] > 226.97f && px[2] < 226.99f, true);
+    float x, y, w;
+    CHECK_EQ(t.Precise(p, x, y, w) && x > 226.29f && x < 226.31f, true);  // a lone lookup: the newest
+}
+
 } // namespace
 
 int main() {
@@ -484,6 +505,7 @@ int main() {
     TestColor();
     TestWidescreen();
     TestPrecise();
+    TestPreciseSameDepth();
     TestPreciseTable();
     if (g_failures) {
         std::printf("%d GTE check(s) failed\n", g_failures);

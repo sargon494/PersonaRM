@@ -51,53 +51,74 @@ public:
     /// before SXY rounds it to whole pixels, and its depth, for the GPU renderer to draw with. Off by default.
     void EnablePrecise(bool on) { m_prec.assign(on ? kPrecSlots : 0, PrecEntry{}); }
     bool PreciseOn() const { return !m_prec.empty(); }
-    /// RTPS/RTPT: the SXY word, MAC0 of X and Y (16.16, before SXY's shift and saturation) and SZ3.
-    void NotePrecise(uint32_t sxy, int64_t mx, int64_t my, uint32_t sz) {
+    /// RTPS/RTPT: the SXY word, MAC0 of X and Y (16.16, before SXY's shift and saturation), SZ3 and the
+    /// command's number (the vertices of one RTPT share it; default: a number of its own).
+    void NotePrecise(uint32_t sxy, int64_t mx, int64_t my, uint32_t sz, uint32_t group = 0) {
         const uint32_t k = Key(sxy);
         PrecEntry& e = m_prec[Find(k)];
         // float rounds x.99999 up to the next whole pixel, outside the word's pixel: keep it inside
         const auto fl = [](int64_t m) { const float f = float(double(m) / 65536.0); return f >= float((m >> 16) + 1) ? std::nextafter(f, -1e9f) : f; };
         const float x = fl(mx), y = fl(my), w = sz ? float(sz) : -1.f;
-        const auto near = [w](float d) { return std::fabs(d - w) <= d / 32; };  // the same vertex (or one corner of two meshes)
-        // Two vertices of one frame rounding to the same pixel at clearly different depths (the near and far
-        // edge of a pillar lining up): the newest two are kept, PrecisePolygon picks the one that fits.
-        if (e.gen != m_gen || e.key != k) {
-            e = {k, m_gen, x, y, w};
-        } else if (w > 0 && e.w2 > 0 && near(e.w2) && !near(e.w)) {
-            e.x2 = x, e.y2 = y, e.w2 = w;
-        } else {
-            if (w > 0 && e.w > 0 && !near(e.w)) e.x2 = e.x, e.y2 = e.y, e.w2 = e.w;
-            e.x = x, e.y = y, e.w = w;
+        if (!group) group = ++m_prec_auto | 0x80000000u;
+        if (e.gen != m_gen || e.key != k) e.key = k, e.gen = m_gen, e.n = 0;
+        // The same vertex again (re-projected for another polygon, or one corner of two meshes): it adds the
+        // command to its recent ones and takes the newest value. Another vertex rounding to this pixel is a
+        // candidate of its own (a dense model has several at nearly the same depth: newest-wins gave its
+        // polygons another vertex's point, a jump of up to a pixel whenever the drawing order changed).
+        int i = 0;
+        while (i < e.n && !(std::fabs(e.c[i].x - x) < 1.f / 64 && std::fabs(e.c[i].y - y) < 1.f / 64 && (w < 0) == (e.c[i].w < 0) &&
+                            std::fabs(e.c[i].w - w) <= e.c[i].w / 32))
+            ++i;
+        PrecCand c{x, y, w, {group}, 1};
+        if (i < e.n) {
+            c.g = e.c[i].g, c.ng = e.c[i].ng;
+            if (c.g[(c.ng - 1) % kPrecGroups] != group) c.g[c.ng++ % kPrecGroups] = group;
         }
+        if (i == e.n && e.n == kPrecCands) i = 0;  // full: the oldest goes
+        else if (i == e.n) ++e.n;
+        for (; i + 1 < e.n; ++i) e.c[i] = e.c[i + 1];  // newest last
+        e.c[e.n - 1] = c;
     }
     /// The precise position (vertex-word space: GP0 X / Y, drawing offset not applied) and depth of a GP0
-    /// vertex word the GTE produced in the last kKeepFrames frames (the newest, when two vertices of a frame
-    /// share the pixel). False when unknown, SZ3 is 0, or the precise point is not inside the word's pixel
-    /// (SXY saturated, or another vertex rounded there).
+    /// vertex word the GTE produced in the last kKeepFrames frames (the newest, when several vertices of a
+    /// frame share the pixel). False when unknown, SZ3 is 0, or the precise point is not inside the word's
+    /// pixel (SXY saturated, or another vertex rounded there).
     bool Precise(uint32_t xy, float& x, float& y, float& w) const {
         const PrecEntry* e = Live(xy);
-        if (!e || e->w < 0 || !Inside(xy, e->x, e->y)) return false;
-        x = e->x, y = e->y, w = e->w;
+        if (!e || !Usable(xy, e->c[e->n - 1])) return false;
+        x = e->c[e->n - 1].x, y = e->c[e->n - 1].y, w = e->c[e->n - 1].w;
         return true;
     }
-    /// Every vertex of a polygon (n words), or false. A vertex with two candidates (two vertices of the frame
-    /// in its pixel) takes the one whose depth is nearest the mean of the polygon's unambiguous vertices
-    /// (the other's depth would bend the texture); with none of those, its depth is 0 (unknown: affine).
+    /// Every vertex of a polygon (n words), or false. A vertex with several candidates (vertices of the frame
+    /// in its pixel) takes the one projected by the same GTE commands as the polygon's unambiguous vertices
+    /// (an RTPT projects a triangle's three corners; the nearest commands otherwise), then the one whose depth
+    /// is nearest theirs (another would bend the texture); with no unambiguous vertex, the newest with depth 0
+    /// (unknown: affine).
     bool PrecisePolygon(const uint32_t* xy, int n, float* x, float* y, float* w) const {
+        const PrecEntry* e[4];
         bool alt[4] = {};
         float ref = 0;
         int nref = 0;
         for (int i = 0; i < n; ++i) {
             if (!Precise(xy[i], x[i], y[i], w[i])) return false;
-            const PrecEntry* e = Live(xy[i]);
-            alt[i] = e->w2 > 0 && Inside(xy[i], e->x2, e->y2);
+            e[i] = Live(xy[i]);
+            for (int j = 0; j + 1 < e[i]->n; ++j) alt[i] |= Usable(xy[i], e[i]->c[j]);
             if (!alt[i]) ref += w[i], ++nref;
         }
         for (int i = 0; i < n; ++i) {
             if (!alt[i]) continue;
-            const PrecEntry* e = Live(xy[i]);
-            if (!nref) w[i] = 0;
-            else if (std::fabs(e->w2 - ref / float(nref)) < std::fabs(w[i] - ref / float(nref))) x[i] = e->x2, y[i] = e->y2, w[i] = e->w2;
+            if (!nref) { w[i] = 0; continue; }
+            uint64_t best_d = UINT64_MAX;
+            float best_z = 0;
+            for (int j = 0; j < e[i]->n; ++j) {
+                const PrecCand& c = e[i]->c[j];
+                if (!Usable(xy[i], c)) continue;
+                uint64_t d = 0;
+                for (int r = 0; r < n; ++r)
+                    if (!alt[r]) d += Apart(c, e[r]->c[e[r]->n - 1]);
+                const float z = std::fabs(c.w - ref / float(nref));
+                if (d < best_d || (d == best_d && z < best_z)) best_d = d, best_z = z, x[i] = c.x, y[i] = c.y, w[i] = c.w;
+            }
         }
         return true;
     }
@@ -117,9 +138,10 @@ public:
             }
             return 1;
         }
-        if (e->w < 0) return 4;
-        dx = e->x - float(int32_t((xy & 0x7FF) << 21) >> 21), dy = e->y - float(int32_t(((xy >> 16) & 0x7FF) << 21) >> 21);
-        return std::fabs(e->x) >= 1023.f || std::fabs(e->y) >= 1023.f ? 5 : 6;
+        const PrecCand& c = e->c[e->n - 1];
+        if (c.w < 0) return 4;
+        dx = c.x - float(int32_t((xy & 0x7FF) << 21) >> 21), dy = c.y - float(int32_t(((xy >> 16) & 0x7FF) << 21) >> 21);
+        return std::fabs(c.x) >= 1023.f || std::fabs(c.y) >= 1023.f ? 5 : 6;
     }
     uint64_t FrameCount() const { return m_frames; }
     /// Once per emulated frame (VBlank).
@@ -337,15 +359,26 @@ private:
     // Precise vertices: a hash table probing kPrecWays slots. Direct-mapped, two live vertices hashing to one
     // slot (a few per frame) lost one's precision: its polygons fell back to native next to precise
     // neighbours, a crack / tile misalignment of up to half a pixel along their shared edges.
-    struct PrecEntry { uint32_t key = 0; uint16_t gen = 0; float x = 0, y = 0, w = 0, x2 = 0, y2 = 0, w2 = 0; };  // 2: the other candidate
+    static constexpr int kPrecCands = 4, kPrecGroups = 4;
+    struct PrecCand { float x = 0, y = 0, w = 0; std::array<uint32_t, kPrecGroups> g{}; uint32_t ng = 0; };  // g: its last commands
+    /// How far apart two vertices were projected: the closest pair of their recent commands (0: the same RTPT).
+    static uint32_t Apart(const PrecCand& a, const PrecCand& b) {
+        uint32_t d = UINT32_MAX;
+        for (uint32_t i = 0; i < std::min<uint32_t>(a.ng, kPrecGroups); ++i)
+            for (uint32_t j = 0; j < std::min<uint32_t>(b.ng, kPrecGroups); ++j)
+                d = std::min(d, a.g[i] > b.g[j] ? a.g[i] - b.g[j] : b.g[j] - a.g[i]);
+        return d;
+    }
+    struct PrecEntry { uint32_t key = 0; uint16_t gen = 0; uint8_t n = 0; PrecCand c[kPrecCands]; };  // newest last
     static constexpr uint32_t kPrecSlots = 1u << 16, kPrecWays = 8;
     static uint32_t Slot(uint32_t key) { return (key * 2654435761u) >> 16; }
     const PrecEntry* Live(uint32_t xy) const {
         if (m_prec.empty()) return nullptr;
         const uint32_t k = Key(xy);
         const PrecEntry& e = m_prec[Find(k)];
-        return e.gen == 0 || e.key != k || uint16_t(m_gen - e.gen) > Keep() ? nullptr : &e;
+        return e.gen == 0 || e.n == 0 || e.key != k || uint16_t(m_gen - e.gen) > Keep() ? nullptr : &e;
     }
+    static bool Usable(uint32_t xy, const PrecCand& c) { return c.w >= 0 && Inside(xy, c.x, c.y); }
     static bool Inside(uint32_t xy, float x, float y) {
         const float ix = float(int32_t((xy & 0x7FF) << 21) >> 21), iy = float(int32_t(((xy >> 16) & 0x7FF) << 21) >> 21);
         return x >= ix && x < ix + 1 && y >= iy && y < iy + 1;
@@ -445,6 +478,7 @@ private:
     std::unordered_map<uint32_t, uint16_t> m_bg;   // texture -> generation last drawn as background
     std::unordered_set<uint32_t> m_hud;            // textures drawn as HUD (not back in the 3D's area)
     std::vector<PrecEntry> m_prec;  // empty = precision off
+    uint32_t m_prec_auto = 0;       // NotePrecise without a command number
 };
 
 } // namespace personarm
