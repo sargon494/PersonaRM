@@ -160,8 +160,6 @@ public:
     /// pixels; dithering uses the 1x pattern (scaled). Enabling it upscales the current VRAM.
     void SetResolutionScale(uint32_t scale);
     uint32_t GetResolutionScale() const { return m_scale; }
-    /// video.dither false: no dithering in the scaled mirror (display only; the 1x VRAM keeps the hardware dither).
-    void SetScaledDither(bool on) { m_hi_dither = on; }
     /// Widescreen: squeeze 2D primitives (no GTE vertex) while a 3D scene is up (rendering/widescreen_2d.h).
     /// Null = off (default): drawing is unchanged.
     void SetWidescreen2D(Widescreen2D* ws) { m_ws2d = ws; }
@@ -291,7 +289,6 @@ private:
     std::vector<uint16_t> m_vram;
     std::vector<uint8_t> m_drawn, m_flip_drawn;  // TrackDrawn
     uint32_t m_scale = 1;
-    bool m_hi_dither = true;
     std::vector<uint16_t> m_vram_hi;  // display-only scaled mirror (SetResolutionScale)
 
     // Display & Drawing state

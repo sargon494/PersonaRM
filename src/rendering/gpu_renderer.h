@@ -66,8 +66,6 @@ public:
     /// HD texture replacement (--mods): textured primitives sampling a replaced upload draw from its HD
     /// image (rendering/vram_texture_hook.h). Null = off.
     void SetTextureHook(VramTextureHook* hook) { m_hook = hook; }
-    /// video.dither false: no dithering at 2x or more (the screen-fixed pattern crawls over moving scenery).
-    void SetDither(bool on) { m_dither = on; }
 
 private:
     struct Vtx {
@@ -119,7 +117,6 @@ private:
 
     Ps1Gpu* m_attached = nullptr;
     uint32_t m_s = 1;
-    bool m_dither = true;
     GpuDrawingArea m_area;
     SDL_GPUDevice* m_dev = nullptr;
     bool m_shared = false;      // m_dev belongs to the window's renderer

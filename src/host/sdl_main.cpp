@@ -76,8 +76,6 @@ static void Usage() {
                          "                       from the connected gamepad), playstation, xbox, nintendo or off (original)\n"
                          "  --pgxp               PGXP-style vertex precision (video.pgxp): sub-pixel 3D vertices and\n"
                          "                       perspective-correct textures (gpu); at 2x or more only (docs/PGXP.md)\n"
-                         "  --no-dither          no dithering at 2x or more (video.dither false): no dot pattern crawling\n"
-                         "                       over moving scenery, some colour banding; display only\n"
                          "  --dump-dir D --dump-from F --dump-to G   every presented picture of frames F..G as PNG\n"
                          "  --texture-dump D     write every VRAM texture the game samples as <HASH>_<bits>bit_<WxH>.png into D\n"
                          "  --mods D             mods: D/<mod>/textures/<HASH>.png, D/<mod>/files/Fnnnn.BIN (+ manifest.json priority/serial)\n"
@@ -332,8 +330,6 @@ int main(int argc, char** argv) {
         if (use_gpu && !game.mods.empty()) gpu_renderer.SetTextureHook(&texture_hook);  // HD textures at s x
     }
     engine.GetGpu().SetResolutionScale(uint32_t(use_gpu ? 1 : scale));
-    engine.GetGpu().SetScaledDither(cfg.video.dither);
-    gpu_renderer.SetDither(cfg.video.dither);
     const bool pgxp = cfg.video.pgxp && scale > 1;  // scale 0 (auto) was resolved above; 1x: no sub-pixels to show
     if (pgxp) {
         engine.SetPrecision(true);

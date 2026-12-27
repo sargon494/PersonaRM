@@ -198,7 +198,6 @@ bool ParseHostArgs(int argc, const char* const* argv, HostOptions& o) {
         else if (is("--skip-fmv")) o.skip_fmv = true;
         else if (is("--fast-loading")) o.fast_loading = true;
         else if (is("--pgxp")) o.pgxp = true;
-        else if (is("--no-dither")) o.no_dither = true;
         else if (is("--save-settings")) o.save_settings = true;
         else if (a[0] != '-') {
             if (!o.disc.empty()) return false;

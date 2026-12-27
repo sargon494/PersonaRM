@@ -37,8 +37,7 @@ can read and write the same file. Implementation: `src/host/settings.{h,cpp}`.
     "widescreen_edges": "off",
     "fmv_fill": "off",
     "fmv_quality": "enhanced",
-    "pgxp": false,
-    "dither": true
+    "pgxp": false
   },
   "audio": { "master_volume": 100, "mute": false },
   "general": { "pause_on_focus_loss": true, "language": "ja", "save_dir": "" },
@@ -93,7 +92,6 @@ blocked presents, if faster an occasional vblank repeats a picture); vsync adds 
 | `fmv_quality` | `original`, `enhanced` | `enhanced` | same as `--fmv-quality`. `enhanced`: movies are shown from a second, display-only decode of the game's MDEC data (float IDCT, smooth 4:2:0 chroma, light deblocking, Catmull-Rom upscale to the window); `original`: the PS1 picture, exactly as before. The game, VRAM, save states and frame dumps are the same either way. Both renderers, `fmv_fill`, interpolation and `--screenshot`. See [MOVIES.md](MOVIES.md) |
 | `fmv_fill` | `off`, `zoom`, `stretch` | `off` | same as `--fmv-fill`. With `widescreen` on: movies (24 bpp frames) keep 4:3 with side bars (`off`), fill the window width with the top and bottom cropped (`zoom`; keeps letterboxed pictures and subtitles when they fit) or are stretched to W:H (`stretch`). Other screens are not affected. See [WIDESCREEN.md](WIDESCREEN.md#movies-videofmv_fill) |
 | `pgxp` | `true`, `false` | `false` | same as `--pgxp`. PGXP-style vertex precision: 3D vertices at the GTE's sub-pixel positions and perspective-correct textures, so scenery no longer wobbles when the camera moves. Display only. `resolution_scale` 2 or more (or `auto`), either renderer (perspective-correct textures with `gpu` only); ignored at 1x (log line). See [PGXP.md](PGXP.md) |
-| `dither` | `true`, `false` | `true` | `false` (or `--no-dither`): no dithering in the high-resolution picture (`resolution_scale` 2 or more, either renderer). The PS1's 4×4 dither pattern is fixed to the screen, so at high resolution it crawls over surfaces and small objects while the camera moves; off removes that at the cost of some colour banding on smooth gradients. Display only: the 1x VRAM the game reads keeps the hardware dither. Launcher: Video, "Dithering" |
 
 ### audio
 
@@ -272,7 +270,7 @@ Default keys in `personarm_sdl` (rebindable, see [Hotkeys](#hotkeys); gamepad: h
 ## Command line
 
 Existing flags keep working and win over the file. New: `--settings F`, `--save-settings`,
-`--window-mode M`, `--window-scale N`, `--volume N`, `--mute`, `--pgxp`, `--no-dither`, `--widescreen-edges E`, `--fmv-fill F`, `--fmv-quality Q`.
+`--window-mode M`, `--window-scale N`, `--volume N`, `--mute`, `--pgxp`, `--widescreen-edges E`, `--fmv-fill F`, `--fmv-quality Q`.
 
 ### Recording your play: `--record-input <file>`
 

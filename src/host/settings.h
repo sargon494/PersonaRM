@@ -31,7 +31,6 @@ struct VideoSettings {
     std::string fmv_fill = "off";          // off | zoom | stretch: movies in a widescreen window, docs/WIDESCREEN.md
     std::string fmv_quality = "enhanced";  // original | enhanced: display-only movie decode and upscale, docs/MOVIES.md
     bool pgxp = false;                     // PGXP-style vertex precision (2x or more), docs/PGXP.md
-    bool dither = true;                    // false: no dithering at 2x or more (display only), docs/SETTINGS.md
 };
 /// --interp value behind fps_target: 90, 120... (above 60), kFpsDisplay (the display's rate), else 0 (off).
 inline int InterpHz(const VideoSettings& v) { return v.fps_target > 60 || v.fps_target == kFpsDisplay ? v.fps_target : 0; }

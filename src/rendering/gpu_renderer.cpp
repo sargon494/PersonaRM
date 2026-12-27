@@ -447,7 +447,7 @@ void GpuRenderer::Polygon(const Ps1Gpu& gpu, uint8_t cmd, const uint32_t* w) {
     }
     p.hd_tex = -1;
     if (tex && m_hook) LookupHd(tp, gpu.GetTexWindow(), u0, u1, v0, v1);
-    const bool dither = (m_dither || m_s == 1) && ((tp >> 9) & 1) && (gouraud || (tex && !raw));
+    const bool dither = ((tp >> 9) & 1) && (gouraud || (tex && !raw));
     p.attr[0] = tp, p.attr[1] = clut, p.attr[2] = gpu.GetTexWindow();
     p.attr[3] = (tex ? kTex : 0) | (raw ? kRaw : 0) | (dither ? kDither : 0) | (gpu.GetMaskSet() ? kMaskSet : 0) | m_s << 8;
     if (tex && m_s > 1) {  // as the CPU's scaled pass (1x: no clamp, as the 1x raster)
