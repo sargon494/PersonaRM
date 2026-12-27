@@ -38,3 +38,9 @@ up = "DPadUp"
 down = "DPadDown"
 left = "DPadLeft"
 right = "DPadRight"
+
+[native]
+fast_forward_max = 8
+fast_forward_key = "KeyF"
+fast_forward_pad = "RightTrigger2"
+touch_pad = "RightThumb"

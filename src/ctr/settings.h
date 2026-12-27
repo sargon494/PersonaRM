@@ -38,7 +38,30 @@ struct CtrSettings {
     std::string movie_filter = "sharp";  // Native, GPU renderer: movies enlarged as off (square pixels), smooth or sharp
     std::string achievements = "on";     // on, quiet (no pop-up) or off (docs/ACHIEVEMENTS.md)
     std::map<std::string, std::string> keys, pad;  // input name -> key code / button; the defaults unless the file says
+    // Native's window only, settings.toml's [native] table (Classic does not read it)
+    int fast_forward_max = 4;                     // held fast-forward's speed, 2-16 times the console's
+    std::string fast_forward_key = "Tab";         // held to fast-forward: a key code, a controller button
+    std::string fast_forward_pad = "RightTrigger2";
+    std::string touch_pad = "RightThumb";         // the button that touches the bottom screen at the stick's cursor
     CtrSettings();
+};
+
+/// The controller's cursor on the bottom screen (320x240): the right stick moves it, a button touches there. It is
+/// shown while used and hides after two seconds without use.
+struct TouchCursor {
+    float x = 160, y = 120;
+    int idle = 1 << 20;  // frames since it was last moved or tapped
+    /// One frame: the stick (-1..1, y down) and whether the tap button is held. True when it touches at (x, y).
+    bool Step(float stick_x, float stick_y, bool tap);
+    bool Shown() const { return idle < 120; }
+};
+
+/// What the window reads besides the console's buttons (tools/personarm_ctr/sdl_input.cpp, SdlHostRead).
+struct SdlHostInput {
+    bool fast_forward = false, tap = false;
+    float stick_x = 0, stick_y = 0;          // the right stick, -1..1, y down
+    bool finger = false;                      // a finger on a controller's touchpad, at 0..1
+    float finger_x = 0, finger_y = 0;
 };
 
 /// The keys above from a settings.toml's top level (before its first [table]) and its [keys] and [pad] tables;

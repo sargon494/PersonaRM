@@ -105,6 +105,13 @@ CtrSettings ParseSettings(const std::string& toml) {
             if (to.count(key) && !v.empty()) to[key] = v;
             continue;
         }
+        if (table == "native") {
+            if (key == "fast_forward_max" && number) s.fast_forward_max = std::clamp(int(n), 2, 16);
+            else if (key == "fast_forward_key" && KeyScancode(v)) s.fast_forward_key = v;
+            else if (key == "fast_forward_pad" && !v.empty()) s.fast_forward_pad = v;
+            else if (key == "touch_pad" && !v.empty()) s.touch_pad = v;
+            continue;
+        }
         if (!table.empty()) continue;
         if (key == "layout") s.layout = v;
         else if (key == "top_shape") s.top_shape = v;
@@ -119,6 +126,17 @@ CtrSettings ParseSettings(const std::string& toml) {
         else if (key == "achievements" && (v == "on" || v == "quiet" || v == "off")) s.achievements = v;
     }
     return s;
+}
+
+bool TouchCursor::Step(float stick_x, float stick_y, bool tap) {
+    const float m = std::sqrt(stick_x * stick_x + stick_y * stick_y), dead = 0.2f;
+    if (m > dead) {  // up to 6 pixels a frame, slower near the dead zone for fine aim
+        const float k = 6.0f * (std::min(m, 1.0f) - dead) / (1.0f - dead) / m;
+        x = std::clamp(x + stick_x * k, 0.0f, 319.0f);
+        y = std::clamp(y + stick_y * k, 0.0f, 239.0f);
+    }
+    idle = m > dead || tap ? 0 : std::min(idle + 1, 1 << 20);
+    return tap;
 }
 
 std::string TomlSet(const std::string& text, const std::string& table, const std::vector<std::pair<std::string, std::string>>& kv) {
