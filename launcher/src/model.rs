@@ -143,13 +143,19 @@ pub struct CtrOptions {
     pub pad: BTreeMap<String, String>,
     /// Native: held fast-forward's speed, 2-16 times the console's (settings.toml's [native] fast_forward_max).
     pub ff_max: u32,
+    /// Native, SMT IV: the free camera on the right stick and the mouse, its sensitivities in % (25-300) and up/down
+    /// swapped (settings.toml's [native] free_camera, camera_stick, camera_mouse, camera_invert_y).
+    pub free_camera: bool,
+    pub camera_stick: u32,
+    pub camera_mouse: u32,
+    pub camera_invert_y: bool,
 }
 
 impl Default for CtrOptions {
     fn default() -> Self {
         let keys = ctr_all().filter(|i| !i.2.is_empty()).map(|i| (i.0.to_string(), i.2.to_string())).collect();
         let pad = ctr_all().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
-        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), keys, pad, ff_max: 4 }
+        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), keys, pad, ff_max: 4, free_camera: true, camera_stick: 100, camera_mouse: 100, camera_invert_y: false }
     }
 }
 
@@ -167,9 +173,10 @@ pub const CTR_INPUTS: [(&str, &str, &str, &str); 16] = [
 ];
 
 /// Native's window inputs, as `CTR_INPUTS` ("" = none): settings.toml's [native] table, which Classic does not read.
-pub const CTR_HOST_INPUTS: [(&str, &str, &str, &str); 2] = [
+pub const CTR_HOST_INPUTS: [(&str, &str, &str, &str); 3] = [
     ("fast_forward", "Fast-forward (hold)", "Tab", "RightTrigger2"),
     ("touch", "Touch at the cursor", "", "RightThumb"),
+    ("cursor", "Right stick moves the cursor (hold)", "", "LeftTrigger2"),
 ];
 
 /// The console's inputs, then Native's window ones.
@@ -922,13 +929,18 @@ pub fn ctr_controls(o: &CtrOptions) -> (Vec<(&'static str, String)>, Vec<(&'stat
     (keys, pad)
 }
 
-/// Native's window inputs and fast-forward speed, settings.toml's [native] lines.
+/// Native's window inputs, fast-forward speed and free camera, settings.toml's [native] lines.
 pub fn ctr_native(o: &CtrOptions) -> Vec<(&'static str, String)> {
     vec![
         ("fast_forward_max", o.ff_max.clamp(2, 16).to_string()),
         ("fast_forward_key", format!("\"{}\"", o.key("fast_forward"))),
         ("fast_forward_pad", format!("\"{}\"", o.button("fast_forward"))),
         ("touch_pad", format!("\"{}\"", o.button("touch"))),
+        ("cursor_pad", format!("\"{}\"", o.button("cursor"))),
+        ("free_camera", o.free_camera.to_string()),
+        ("camera_stick", o.camera_stick.clamp(25, 300).to_string()),
+        ("camera_mouse", o.camera_mouse.clamp(25, 300).to_string()),
+        ("camera_invert_y", o.camera_invert_y.to_string()),
     ]
 }
 
@@ -1061,6 +1073,13 @@ pub fn ctr_read_back(home: &std::path::Path, o: &mut CtrOptions, scale: &mut u32
             "pad" if o.pad.contains_key(k) && !v.is_empty() => {
                 o.pad.insert(k.into(), v);
             }
+            "native" => match (k, v.parse::<u32>()) {
+                ("free_camera", _) => o.free_camera = v != "false",
+                ("camera_stick", Ok(n)) => o.camera_stick = n.clamp(25, 300),
+                ("camera_mouse", Ok(n)) => o.camera_mouse = n.clamp(25, 300),
+                ("camera_invert_y", _) => o.camera_invert_y = v == "true",
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -1600,7 +1619,7 @@ mod tests {
         // new players move with W A S D; no key or button is on two inputs, none is one the windows keep
         assert_eq!(["circle_up", "circle_left", "circle_down", "circle_right"].map(|i| o.key(i)), ["KeyW", "KeyA", "KeyS", "KeyD"]);
         assert!(o.ctr_conflicts().is_empty());
-        assert!(ctr_all().all(|i| (i.0 == "touch" || ctr_key_label(i.2).is_some()) && !CTR_RESERVED_KEYS.contains(&i.2)));
+        assert!(ctr_all().all(|i| (i.2.is_empty() || ctr_key_label(i.2).is_some()) && !CTR_RESERVED_KEYS.contains(&i.2)));
         assert!(ctr_all().all(|i| i.3.is_empty() || CTR_PAD_BUTTONS.iter().any(|p| p.0 == i.3)));
         // Native's window inputs: fast-forward on Tab / R2, touch on R3 with no key; they swap with the console's too
         assert_eq!((o.key("fast_forward"), o.button("fast_forward"), o.key("touch"), o.button("touch")), ("Tab".into(), "RightTrigger2".into(), String::new(), "RightThumb".into()));
@@ -1656,6 +1675,7 @@ mod tests {
         o.bind_ctr_pad("a", "North").unwrap();
         o.bind_ctr_key("fast_forward", "KeyF").unwrap();
         o.ff_max = 8;
+        (o.camera_stick, o.camera_invert_y) = (150, true);
         ctr_apply(&home, &o).unwrap();
         let out = std::fs::read_to_string(&file).unwrap();
         assert_eq!(out, include_str!("../../tests/unit/fixtures/ctr_controls.toml").replace("\r\n", "\n"));
@@ -1701,11 +1721,14 @@ mod tests {
         let text = std::fs::read_to_string(&file).unwrap();
         let text = toml_set(&text, &[("layout", "\"side_by_side\"".into()), ("scale", "4".into())]);
         std::fs::write(&file, toml_set_in(&toml_set_in(&text, "keys", &[("a", "\"KeyJ\"".into())]), "pad", &[("a", "\"North\"".into())])).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, toml_set_in(&text, "native", &[("free_camera", "false".into()), ("camera_mouse", "9000".into())])).unwrap();
         let cheats = home.join("data").join("cheats").join(format!("{SMT4_TITLE}.txt"));
         std::fs::create_dir_all(cheats.parent().unwrap()).unwrap();
         std::fs::write(&cheats, "[Mine]\n*citra_enabled\n00000000 00000001\n\n[Hero EXP x3]\n*citra_enabled\n204EFF01 00000003\n").unwrap();
         assert!(ctr_read_back(&home, &mut o, &mut scale));
         assert_eq!((o.layout.as_str(), scale, o.key("a"), o.button("a"), o.exp, o.macca), ("side_by_side", 4, "KeyJ".to_string(), "North".to_string(), 3, 1));
+        assert_eq!((o.free_camera, o.camera_stick, o.camera_mouse, o.camera_invert_y), (false, 100, 300, false));
         // and the next PLAY writes them again
         ctr_apply(&home, &o).unwrap();
         assert!(std::fs::read_to_string(&file).unwrap().contains("layout = \"side_by_side\""));
