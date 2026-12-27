@@ -26,6 +26,7 @@ constexpr uint32_t kDirExists = 0xC82044B9, kDirNotEmpty = 0xC92044F0, kWrongKin
 constexpr uint32_t kInvalidPath = 0xE0E046BE, kNotMounted = 0xC8A0445A, kHostError = 0xD960442C;
 // archives
 constexpr uint32_t kSelfNcch = 3, kSaveData = 4, kExtData = 6, kSharedExtData = 7, kSdmc = 9, kNcchArchive = 0x2345678A;
+constexpr uint32_t kOtherSaveData = 0x567890B4;  // another title's save data, read only (IV: Apocalypse reads IV's)
 constexpr uint32_t kPlayCoins = 0xF000000B, kOpenCreate = 1 << 2, kDirEntrySize = 0x228;
 
 std::string Hex16(uint64_t v) {
@@ -85,6 +86,17 @@ static std::string ArchiveFolder(const std::string& save_dir, uint64_t program_i
     if (id == kExtData) return save_dir + "/extdata/" + Hex16(word(4) | word(8) << 32);  // media type, id low, high
     if (id == kSharedExtData) return save_dir + "/extdata/shared/" + Hex16(word(4) | word(8) << 32);
     if (id == kSdmc) return save_dir + "/sdmc";
+    if (id == kOtherSaveData) {  // media type, the title's unique id, ...: here, else in another title's folder beside this one
+        const std::string name = Hex16(0x0004000000000000ull | (word(4) & 0xFFFFF) << 8), own = save_dir + "/savedata/" + name;
+        std::error_code ec;
+        if (fs::is_directory(fs::u8path(own), ec)) return own;
+        const fs::path titles = fs::u8path(save_dir).parent_path().parent_path().parent_path();  // <ctr>/<title>/data/user
+        for (const auto& e : fs::directory_iterator(titles, ec)) {
+            const fs::path p = e.path() / "data" / "user" / "savedata" / name;
+            if (fs::is_directory(p, ec)) return p.u8string();
+        }
+        return own;  // missing: the title is told it has no save
+    }
     return "";
 }
 
@@ -269,6 +281,10 @@ bool Runtime::FsRequest(const std::string& service, uint32_t sub, uint32_t cmd) 
     }
 
     std::error_code ec;
+    if (cmd >= 0x0804 && cmd <= 0x080A) {  // delete, rename, create: never in another title's save
+        auto it = archives.find(get64(2));
+        if (it != archives.end() && it->second.first == kOtherSaveData) { result(kWrongKind); return true; }
+    }
     switch (cmd) {
     case 0x0801: case 0x0861: reply({}); return true;  // Initialize(WithSdkVersion)
     case 0x0862: fs_priority = get(1); reply({}); return true;
@@ -283,6 +299,7 @@ bool Runtime::FsRequest(const std::string& service, uint32_t sub, uint32_t cmd) 
             result(r);
             return true;
         }
+        if (archives[h].first == kOtherSaveData && (get(6) & ~1u)) { result(kWrongKind); return true; }  // read only
         open_host_file(root, path, get(6));
         return true;
     }
