@@ -40,7 +40,7 @@ pub enum Status {
     NotPlayable,
 }
 
-/// Platform of the 3DS entries: their program is built on this PC by `personarm_ctr prepare`.
+/// Platform of the 3DS entries: see `play_ctr`.
 pub const CTR: &str = "3DS";
 /// Shin Megami Tensei IV (USA), the one 3DS title with the enhancements (docs/CTR_ROADMAP.md).
 pub const SMT4_TITLE: &str = "00040000000E5C00";
@@ -113,7 +113,7 @@ pub struct LauncherConfig {
 }
 
 /// What the launcher manages of a 3DS game: a few keys of the runtime's settings.toml, and the enhancements
-/// (games/smt4/overrides, compiled in by prepare) as cheats that are on. Everything else in those files is the player's.
+/// (games/smt4/overrides, for Native; games/smt4/engine for Classic) as cheats that are on. Everything else in those files is the player's.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct CtrOptions {
@@ -817,10 +817,9 @@ pub fn prepare_args(image: &str, out: &std::path::Path) -> Vec<String> {
     vec!["prepare".into(), image.into(), "--out".into(), out.to_string_lossy().into_owned(), "--low-priority".into()]
 }
 
-/// The game program's arguments: the image (it reads the RomFS from it), the game's code prepare compiled, saves,
-/// mute and window scale.
-pub fn ctr_game_args(image: &str, library: &str, data: &std::path::Path, mute: bool, scale: u32) -> Vec<String> {
-    let mut a = vec![image.to_string(), "--recompiled".into(), library.into(), "--data".into(), data.to_string_lossy().into_owned()];
+/// Classic's arguments: the image (the game program compiles its code as it starts), saves, mute and window scale.
+pub fn ctr_game_args(image: &str, data: &std::path::Path, mute: bool, scale: u32) -> Vec<String> {
+    let mut a = vec![image.to_string(), "--data".into(), data.to_string_lossy().into_owned()];
     if mute {
         a.push("--mute".into());
     }
@@ -830,7 +829,7 @@ pub fn ctr_game_args(image: &str, library: &str, data: &std::path::Path, mute: b
     a
 }
 
-/// Our own runtime's arguments (docs/CTR_IO.md): the same image, library and `--data` as `ctr_game_args`, so saves
+/// Our own runtime's arguments (docs/CTR_IO.md): the same image and `--data` as `ctr_game_args`, so saves
 /// carry over between the engines.
 pub fn ctr_native_args(image: &str, library: &str, data: &std::path::Path, mute: bool, scale: u32) -> Vec<String> {
     let mut a = vec!["run".into(), image.to_string(), "--native".into(), library.into(), "--data".into(), data.to_string_lossy().into_owned(), "--window".into()];
@@ -1487,9 +1486,9 @@ mod tests {
 
     #[test]
     fn ctr_commands() {
-        let a = ctr_game_args("g.3ds", "L.dll", std::path::Path::new("D"), true, 3);
-        assert_eq!(a, ["g.3ds", "--recompiled", "L.dll", "--data", "D", "--mute", "--scale", "3"]);
-        assert_eq!(ctr_game_args("g.3ds", "L.dll", std::path::Path::new("D"), false, 0), ["g.3ds", "--recompiled", "L.dll", "--data", "D"]);
+        let a = ctr_game_args("g.3ds", std::path::Path::new("D"), true, 3);
+        assert_eq!(a, ["g.3ds", "--data", "D", "--mute", "--scale", "3"]);
+        assert_eq!(ctr_game_args("g.3ds", std::path::Path::new("D"), false, 0), ["g.3ds", "--data", "D"]);
         assert_eq!(prepare_args("g.3ds", std::path::Path::new("O")), ["prepare", "g.3ds", "--out", "O", "--low-priority"]);
         let n = ctr_native_args("g.3ds", "L.dll", std::path::Path::new("D"), true, 3);
         assert_eq!(n, ["run", "g.3ds", "--native", "L.dll", "--data", "D", "--window", "--mute", "--scale", "3"]);

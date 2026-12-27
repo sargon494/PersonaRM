@@ -117,8 +117,7 @@ struct Prep {
     /// The library prepare made (its `done` line).
     library: Option<String>,
     errors: Vec<String>,
-    /// The shipped game program, the image, the game's own extra arguments, and `model::ctr_dir` of the title.
-    program: PathBuf,
+    /// The image, the game's own extra arguments, and `model::ctr_dir` of the title.
     image: String,
     extra: Vec<String>,
     dir: PathBuf,
@@ -324,18 +323,17 @@ impl App {
         self.launch(ctx, exe, args, None);
     }
 
-    /// 3DS: `personarm_ctr prepare` compiles the game's code on this PC (a few seconds, skipped once done), then
-    /// the shipped game program runs it. The UI stays live: progress, Cancel.
+    /// 3DS. Classic: the shipped game program, which compiles the game's code itself as it starts. Native:
+    /// `personarm_ctr prepare` compiles it on this PC (a few seconds, skipped once done), then `personarm_ctr run`
+    /// runs it; the UI stays live meanwhile: progress, Cancel.
     fn play_ctr(&mut self, ctx: &egui::Context) {
         let g = &self.cfg.games[self.sel];
         let tool = disc::ctr_tool();
-        // Native: personarm_ctr itself runs the game (`run`); Classic: the shipped game program
-        let program = if self.cfg.ctr.engine == "native" { tool.clone() } else { disc::ctr_program() };
-        for t in [&tool, &program] {
-            if !t.is_file() {
-                self.error = Some(format!("{} not found next to the launcher.", t.file_name().unwrap_or_default().to_string_lossy()));
-                return;
-            }
+        let native = self.cfg.ctr.engine == "native";
+        let program = if native { tool.clone() } else { disc::ctr_program() };
+        if !program.is_file() {
+            self.error = Some(format!("{} not found next to the launcher.", program.file_name().unwrap_or_default().to_string_lossy()));
+            return;
         }
         let Some(image) = disc_to_boot(g, "en").map(String::from) else {
             self.error = Some("Set the cartridge image (.3ds / .cci) first.".into());
@@ -345,7 +343,15 @@ impl App {
         let _ = disc::identify_cached(&mut self.cfg.disc_cache, std::path::Path::new(&image)); // which release it is
         let dir = ctr_dir(&ctr_image_title(g, &self.cfg.disc_cache));
         let extra = g.args.clone();
-        self.prep = Some(Prep { step: "Starting...".into(), total: 0.0, pid: None, cancelled: false, library: None, errors: Vec::new(), program, image: image.clone(), extra, dir: dir.clone() });
+        if !native {
+            let data = dir.join("data");
+            let _ = std::fs::create_dir_all(&data);
+            let mut args = ctr_game_args(&image, &data, self.settings.mute, self.cfg.ctr_scale);
+            args.extend(extra);
+            self.launch(ctx, program, args, Some(dir));
+            return;
+        }
+        self.prep = Some(Prep { step: "Starting...".into(), total: 0.0, pid: None, cancelled: false, library: None, errors: Vec::new(), image: image.clone(), extra, dir: dir.clone() });
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
             let note = remove_old_build(&dir);
@@ -363,10 +369,9 @@ impl App {
             (true, _, _) => self.error = Some("Preparation cancelled. PLAY starts it again.".into()),
             (false, true, Some(library)) => {
                 let _ = std::fs::create_dir_all(p.dir.join("data"));
-                let make = if p.program == disc::ctr_tool() { ctr_native_args } else { ctr_game_args }; // the engine PLAY picked
-                let mut args = make(&p.image, &library, &p.dir.join("data"), self.settings.mute, self.cfg.ctr_scale);
+                let mut args = ctr_native_args(&p.image, &library, &p.dir.join("data"), self.settings.mute, self.cfg.ctr_scale);
                 args.extend(p.extra);
-                self.launch(ctx, p.program, args, Some(p.dir));
+                self.launch(ctx, disc::ctr_tool(), args, Some(p.dir));
             }
             _ => {
                 let why = p.errors.last().cloned().unwrap_or_else(|| "it stopped unexpectedly".into());
@@ -1393,7 +1398,7 @@ impl App {
                 }
                 let tex = self.covers.get(&g.cover).and_then(Option::as_ref);
                 let st = status(&self.cfg, g);
-                let prepared = g.platform == CTR && ctr_prepared(&ctr_dir(&ctr_image_title(g, &self.cfg.disc_cache)));
+                let prepared = self.cfg.ctr.engine != "native" || g.platform == CTR && ctr_prepared(&ctr_dir(&ctr_image_title(g, &self.cfg.disc_cache)));
                 let line = setup_note(g, st, prepared).map_or_else(|| playtime::card_line(self.play.games.get(&g.name), now, tz), String::from);
                 let a = card(ui, i, g, st, tex, i == 0 && std::mem::take(&mut self.focus_first), &line);
                 if a != Act::None {
@@ -1455,11 +1460,14 @@ impl App {
             if let Some(dir) = &title_dir {
                 // First-run checklist: gone once the image is set and the game was prepared here.
                 let image = path_state(g.discs.get("en").map_or("", String::as_str), false) == PathState::Found;
-                let prepared = ctr_prepared(dir);
+                let native = co.engine == "native"; // Classic needs no preparation
+                let prepared = !native || ctr_prepared(dir);
                 if !(image && prepared) {
                     heading(ui, "FIRST TIME");
                     step(ui, image, "Pick your own cartridge image", "Find my discs looks in Downloads, Documents and Desktop. Or Browse below.");
-                    step(ui, prepared, "PLAY prepares the game for this PC", "Once, about 15 s, nothing to install. A bar shows the progress; Cancel stops it.");
+                    if native {
+                        step(ui, prepared, "PLAY prepares the game for this PC", "Once, about 15 s, nothing to install. A bar shows the progress; Cancel stops it.");
+                    }
                     step(ui, false, "Play", "Later PLAYs start in a moment. Saves stay on this PC.");
                     ui.add_space(6.0);
                 }
@@ -2287,7 +2295,7 @@ mod shots {
         app.page = Page::Library;
         render(&mut app, &ctx, &mut tex, win, &dir.join("3-library-image-set.png"));
         app.page = Page::Game;
-        app.prep = Some(Prep { step: "Compiling the game's code".into(), total: 0.42, pid: None, cancelled: false, library: None, errors: Vec::new(), program: PathBuf::new(), image: String::new(), extra: Vec::new(), dir: PathBuf::new() });
+        app.prep = Some(Prep { step: "Compiling the game's code".into(), total: 0.42, pid: None, cancelled: false, library: None, errors: Vec::new(), image: String::new(), extra: Vec::new(), dir: PathBuf::new() });
         render(&mut app, &ctx, &mut tex, win, &dir.join("4-smt4-preparing.png"));
         app.prep = None;
         app.error = Some(format!("The game could not be prepared: not enough disk space\nFull log: {}", log_dir().join("prepare.log").display()));
