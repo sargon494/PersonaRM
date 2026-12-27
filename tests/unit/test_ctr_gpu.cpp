@@ -668,6 +668,8 @@ static void TestMipmaps() {
     CHECK(nearest == 0xFF000000 || nearest == 0xFFFFFFFF);
     const uint32_t magnified = draw(1u << 2, 0, 8);  // 0.5 texels a pixel: the mag filter, nearest
     CHECK(magnified == 0xFF000000 || magnified == 0xFFFFFFFF);
+}
+
 // TextureCopy counts input and output lines apart: 32-byte input lines with a 16-byte gap into 48-byte output
 // lines with a 16-byte gap; a line of the output ends in the middle of the second input line
 static void TestTextureCopyWidths() {
