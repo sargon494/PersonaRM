@@ -253,7 +253,11 @@ Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and th
 
 ## Legal notice
 
-PersonaRM is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Atlus, Sega, or Sony Interactive Entertainment. The project does not distribute game discs, binaries, ROMs, or assets; users must supply their own legally obtained copy. All trademarks belong to their respective owners.
+PersonaRM is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Atlus, Sega, Sony Interactive Entertainment, or Nintendo. The project does not distribute game discs, binaries, ROMs, or assets; users must supply their own legally obtained copy. All trademarks belong to their respective owners. [LEGAL.md](./LEGAL.md) explains what is and is not included.
+
+## AI use
+
+PersonaRM is developed with heavy use of AI tools: they write nearly all of the code, under the maintainer's direction and testing. [More about how AI is used](./LEGAL.md#ai-use).
 
 ## License
 
