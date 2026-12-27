@@ -99,6 +99,8 @@ pub struct LauncherConfig {
     pub check_updates: bool,
     /// Make every launcher transition instant.
     pub reduce_motion: bool,
+    /// Backups of saves and settings kept per game (`backup`), made before each game starts; 0 = none.
+    pub backup_keep: u32,
     pub games: Vec<Game>,
     /// Extra folders the user picked for "Find my discs".
     pub scan_dirs: Vec<String>,
@@ -279,6 +281,7 @@ impl Default for LauncherConfig {
             resolution: 1,
             check_updates: true,
             reduce_motion: false,
+            backup_keep: 5,
             scan_dirs: Vec::new(),
             scanned: false,
             disc_cache: Default::default(),
