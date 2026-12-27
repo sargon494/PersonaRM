@@ -439,6 +439,35 @@ static void TestFog() {
     CHECK(p.stats.pixels == 64 && DecodeColor(Color::RGBA8, &g_mem[0x1000 + TiledOffset(3, 3, 8, 4)]) == 0xFFFF0000);
 }
 
+// y2r:u's pictures: a texture bound where one was written, in its format and no smaller, is marked as a movie
+static void TestMoviePicture() {
+    Pica p(HostOf);
+    const uint32_t tex = kBase + 0xA000;
+    auto Movie = [](const Pica& q) { int w, h; return q.MovieAt(0, &w, &h); };
+    p.WriteRegister(0x080, 1);
+    p.WriteRegister(0x082, 64u << 16 | 32);
+    p.WriteRegister(0x085, tex >> 3);
+    p.WriteRegister(0x08E, 1);  // RGB8, as SMT IV's movies
+    CHECK(!Movie(p));
+    p.MoviePicture(tex, 1, 40, 24);
+    int w = 0, h = 0;
+    CHECK(p.MovieAt(0, &w, &h) && w == 40 && h == 24);
+    p.MoviePicture(tex, 3, 40, 24);  // the same address in another format: the newest counts
+    CHECK(!Movie(p));
+    p.MoviePicture(tex, 1, 80, 24);  // wider than the texture
+    CHECK(!Movie(p));
+    p.MoviePicture(tex, 1, 40, 24);
+    for (uint32_t i = 1; i <= 4; ++i) p.MoviePicture(tex + i * 0x1000, 1, 40, 24);  // four newer ones: the oldest goes
+    CHECK(!Movie(p));
+    p.MoviePicture(tex, 1, 40, 24);
+    p.Reset();
+    p.WriteRegister(0x080, 1);
+    p.WriteRegister(0x082, 64u << 16 | 32);
+    p.WriteRegister(0x085, tex >> 3);
+    p.WriteRegister(0x08E, 1);
+    CHECK(!Movie(p));
+}
+
 // The decoded-texture cache fills (256) while a draw binds its three units: unit 0's texels must outlive the binds
 // of units 1 and 2 (they were freed and then sampled, a use-after-free ASan catches); the next draw empties it.
 static void TestTextureCacheFull() {
@@ -467,35 +496,8 @@ static void TestTextureCacheFull() {
     CHECK(p.Bind(0).texels[0] == 0x20202020u);
 }
 
-// y2r:u's pictures: a texture bound where one was written, in its format and no smaller, is marked as a movie
-static void TestMoviePicture() {
-    Pica p(HostOf);
-    const uint32_t tex = kBase + 0xA000;
-    p.WriteRegister(0x080, 1);
-    p.WriteRegister(0x082, 64u << 16 | 32);
-    p.WriteRegister(0x085, tex >> 3);
-    p.WriteRegister(0x08E, 1);  // RGB8, as SMT IV's movies
-    CHECK(p.Bind(0).movie_w == 0);
-    p.MoviePicture(tex, 1, 40, 24);
-    const BoundTexture t = p.Bind(0);
-    CHECK(t.movie_w == 40 && t.movie_h == 24);
-    p.MoviePicture(tex, 3, 40, 24);  // the same address in another format: the newest counts
-    CHECK(p.Bind(0).movie_w == 0);
-    p.MoviePicture(tex, 1, 80, 24);  // wider than the texture
-    CHECK(p.Bind(0).movie_w == 0);
-    p.MoviePicture(tex, 1, 40, 24);
-    for (uint32_t i = 1; i <= 4; ++i) p.MoviePicture(tex + i * 0x1000, 1, 40, 24);  // four newer ones: the oldest goes
-    CHECK(p.Bind(0).movie_w == 0);
-    p.MoviePicture(tex, 1, 40, 24);
-    p.Reset();
-    p.WriteRegister(0x080, 1);
-    p.WriteRegister(0x082, 64u << 16 | 32);
-    p.WriteRegister(0x085, tex >> 3);
-    p.WriteRegister(0x08E, 1);
-    CHECK(p.Bind(0).movie_w == 0);
-}
-
 int main() {
+    TestMoviePicture();
     TestFormats();
     TestEtc1();
     TestCommandList();
@@ -505,7 +507,6 @@ int main() {
     TestLighting();
     TestFog();
     TestTextureCacheFull();
-    TestMoviePicture();
     std::printf("unit_test_ctr_gpu: %d checks passed\n", g_checks);
     return 0;
 }

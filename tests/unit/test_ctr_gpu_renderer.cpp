@@ -368,10 +368,10 @@ int main() {
         SDL_Quit();
         return 0;
     }
+    TestMovie(gpu);
     TestDraws(gpu);
     TestBandFill(gpu);
     TestDrawnTexture(gpu);
-    TestMovie(gpu);
     TestSharedAddress(gpu);
     if (ren) TestScreenTexture(gpu, ren);
     else std::printf("no GPU renderer for a window: the present path is not checked\n");

@@ -64,18 +64,6 @@ bool Compare(uint f, float a, float b) {
     return f == 1u || (f == 2u && a == b) || (f == 3u && a != b) || (f == 4u && a < b) || (f == 5u && a <= b) || (f == 6u && a > b) ||
            (f == 7u && a >= b);
 }
-// a coordinate through its wrap mode; -1 off a texture clamped to the border
-int Wrap(int i, int size, uint mode) {
-    mode &= 3u;
-    if (mode == 1u && (i < 0 || i >= size)) return -1;
-    if (mode == 2u) return ((i % size) + size) % size;
-    if (mode == 3u) { int m = ((i % (2 * size)) + 2 * size) % (2 * size); return m < size ? m : 2 * size - 1 - m; }
-    return clamp(i, 0, size - 1);
-}
-int4 Texel(Texture2D<float4> t, int x, int y, uint border, int m) {
-    if (x < 0 || y < 0) return Unpack(border);
-    return int4(t.Load(int3(x, y, m)) * 255.0 + 0.5);
-}
 // a movie picture (PicaGpu::movie_filter), pw x ph texels from the texture's first in memory (p.z, p.w bits 16-30;
 // upright, its bottom-left corner):
 // Catmull-Rom over 4x4 texels (p.z bit 31) or bilinear, in floats, never reading past the picture's edge
@@ -98,6 +86,18 @@ int4 Movie(Texture2D<float4> t, uint4 p, float2 st) {
         c += row * wy[j];
     }
     return int4(saturate(c) * 255.0 + 0.5);
+}
+// a coordinate through its wrap mode; -1 off a texture clamped to the border
+int Wrap(int i, int size, uint mode) {
+    mode &= 3u;
+    if (mode == 1u && (i < 0 || i >= size)) return -1;
+    if (mode == 2u) return ((i % size) + size) % size;
+    if (mode == 3u) { int m = ((i % (2 * size)) + 2 * size) % (2 * size); return m < size ? m : 2 * size - 1 - m; }
+    return clamp(i, 0, size - 1);
+}
+int4 Texel(Texture2D<float4> t, int x, int y, uint border, int m) {
+    if (x < 0 || y < 0) return Unpack(border);
+    return int4(t.Load(int3(x, y, m)) * 255.0 + 0.5);
 }
 int4 Sample(Texture2D<float4> t, uint4 p, float2 st) {
     if ((p.z >> 16) != 0u) return Movie(t, p, st);
@@ -908,10 +908,11 @@ void PicaGpu::NewState(Pica& p) {
     const bool lit = CombinersReadLighting(regs) && lighting.Read(regs);
     FragState st;
     ReadFragState(regs, p.fog_table(), tex, lit ? &lighting : nullptr, &st);
-    for (int u = 0; u < 3; ++u)  // a movie picture: its size and the filter, for the shader's Movie
-        if (movie_filter && tex[u].movie_w && st.tex[u][2])
-            st.tex[u][2] |= uint32_t(tex[u].movie_w) << 16 | uint32_t(movie_filter == 2) << 31, st.tex[u][3] |= uint32_t(tex[u].movie_h) << 16;
 
+    int mw = 0, mh = 0;
+    for (int u = 0; u < 3; ++u)  // a movie picture: its size and the filter, for the shader's Movie
+        if (movie_filter && st.tex[u][2] && p.MovieAt(u, &mw, &mh))
+            st.tex[u][2] |= uint32_t(mw) << 16 | uint32_t(movie_filter == 2) << 31, st.tex[u][3] |= uint32_t(mh) << 16;
     const Color format = BufferFormat(regs[kColorFormat] >> 16);
     const uint32_t color_addr = (regs[kColorAddr] & 0x0FFFFFFF) << 3, depth_addr = (regs[kDepthAddr] & 0x0FFFFFFF) << 3;
     const uint32_t dcm = regs[kDepthColorMask], depth_format = regs[kDepthFormat] & 3;

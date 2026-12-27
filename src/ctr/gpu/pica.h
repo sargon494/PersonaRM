@@ -203,7 +203,6 @@ struct Vertex { float pos[4], color[4], uv[3][2], uv0w, quat[4], view[3]; };
 struct BoundTexture {
     static constexpr uint64_t kReplaced = 1ull << 63;  // id bit: the texels are an HD pack's replacement
     const uint32_t* texels = nullptr; int w = 0, h = 0; uint32_t params = 0, border = 0; uint64_t id = 0; const void* gpu = nullptr;
-    int movie_w = 0, movie_h = 0;  // a movie picture (Pica::MoviePicture) from its first texel in memory; 0: not one
 };
 
 /// Draws in place of the software pixel loop (a host GPU, pica_gpu.h). The command lists, vertex shader, clipping and
@@ -284,9 +283,11 @@ public:
     void SyncMemory(uint32_t addr, uint32_t size);
     void Invalidate(uint32_t addr, uint32_t size);  // decoded textures over these bytes are compared again
 
-    /// y2r:u wrote a movie picture, w x h in `format` (as a texture's), at `paddr`: a texture bound there is marked
-    /// (BoundTexture::movie_w/h) so a host GPU can enlarge it smoothly. Drawing only; not part of a save state.
+    /// y2r:u wrote a movie picture, w x h in `format` (as a texture's), at `paddr`, for a host GPU to enlarge smoothly
+    /// (MovieAt). Drawing only; not part of a save state.
     void MoviePicture(uint32_t paddr, uint32_t format, int w, int h);
+    /// Whether texture unit `unit`'s texture starts with such a picture (at its address, in its format, no larger): its size.
+    bool MovieAt(int unit, int* w, int* h) const;
     /// Memory [addr, addr + size) was written outside the GPU's engines (DMA): copies of it are out of date.
     void Wrote(uint32_t addr, uint32_t size) { if (backend) backend->Written(addr, size); Invalidate(addr, size); }
     /// Guest memory, as the GPU reaches it.

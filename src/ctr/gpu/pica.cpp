@@ -130,6 +130,23 @@ void Pica::Reset() {
     for (Movie& m : movies_) m = Movie();
 }
 
+void Pica::MoviePicture(uint32_t paddr, uint32_t format, int w, int h) {
+    // oldest first: this address's earlier picture and the empty slots go, then the oldest when all four are taken
+    Movie* end = std::remove_if(movies_, movies_ + 4, [&](const Movie& m) { return !m.w || m.paddr == paddr; });
+    if (end == movies_ + 4) end = std::move(movies_ + 1, movies_ + 4, movies_);
+    *end = Movie{paddr, format, w, h};
+    std::fill(end + 1, movies_ + 4, Movie());
+}
+
+bool Pica::MovieAt(int unit, int* w, int* h) const {
+    const uint32_t* r = kTexRegs[unit];
+    const uint32_t size = regs[r[1]], paddr = (regs[r[3]] & 0x0FFFFFFF) << 3, format = regs[r[4]] & 0xF;
+    for (const Movie& m : movies_)
+        if (m.w && m.paddr == paddr && m.format == format && m.w <= int(size >> 16 & 0x7FF) && m.h <= int(size & 0x7FF))
+            return *w = m.w, *h = m.h, true;
+    return false;
+}
+
 void Pica::RunList(uint32_t paddr, uint32_t size) {
     ++stats.lists;
     ++generation_;
@@ -521,14 +538,6 @@ void Pica::Triangle(const Vertex& a, const Vertex& b, const Vertex& c) {
     }
 }
 
-void Pica::MoviePicture(uint32_t paddr, uint32_t format, int w, int h) {
-    // oldest first: this address's earlier picture and the empty slots go, then the oldest when all four are taken
-    Movie* end = std::remove_if(movies_, movies_ + 4, [&](const Movie& m) { return !m.w || m.paddr == paddr; });
-    if (end == movies_ + 4) end = std::move(movies_ + 1, movies_ + 4, movies_);
-    *end = Movie{paddr, format, w, h};
-    std::fill(end + 1, movies_ + 4, Movie());
-}
-
 Pica::Texture Pica::Bind(int unit) {
     const uint32_t* r = kTexRegs[unit];
     Texture t;
@@ -542,8 +551,6 @@ Pica::Texture Pica::Bind(int unit) {
     if (!t.w || !t.h || !bits) return t;
     if ((t.params >> 28 & 7) && !(unit == 0 && (t.params >> 28 & 7) == 3)) ++stats.unknown;  // cube, shadow: sampled as 2D
     const uint32_t paddr = (regs[r[3]] & 0x0FFFFFFF) << 3, bytes = uint32_t(t.w) * uint32_t(t.h) * uint32_t(bits) / 8;
-    for (const Movie& m : movies_)
-        if (m.w && m.paddr == paddr && m.format == format && m.w <= t.w && m.h <= t.h) t.movie_w = m.w, t.movie_h = m.h;
     if (backend && backend->DrawnTexture(paddr, format, &t)) return t;
     SyncMemory(paddr, bytes);  // a texture the host GPU drew
     const uint8_t* data = host_(paddr, bytes);
