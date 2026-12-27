@@ -49,8 +49,7 @@ likely a false positive, but do not take our word for it:
    <https://www.microsoft.com/en-us/wdsi/filesubmission> (choose "Software developer" or "Home customer",
    "Incorrectly detected as malware/malicious"), with the file and a link to the release. Other vendors have
    similar false-positive forms on their websites.
-4. Restore the file from quarantine, or add an exclusion for the PersonaRM folder only, once you are sure.
-   Do not turn your antivirus off.
+4. Restore the file from quarantine once you are sure. Do not turn your antivirus off.
 5. Tell us in an issue (the vendor, the detection name, the file) so we can track it.
 
 Files in the native code cache are built on your PC, so no vendor has ever seen them. If one is quarantined,
