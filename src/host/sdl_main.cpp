@@ -195,12 +195,12 @@ int main(int argc, char** argv) {
         pacer.SetRefresh(refresh);
         vsync_paced = host::VsyncPaced(cfg.video.vsync, interp_hz, unthrottled, present_hz, refresh);
         if (vsync_paced) present_hz = refresh;
-        vsync = vsync_paced || (cfg.video.vsync && !interp_hz && !unthrottled);
+        vsync = vsync_paced || host::VsyncOn(cfg.video.vsync, unthrottled, present_hz, refresh);
         if (!SDL_SetRenderVSync(renderer, vsync ? 1 : 0)) std::fprintf(stderr, "vsync: %s\n", SDL_GetError());
         if (interp_hz)
             std::printf("[video] display %.3f Hz, presenting %.3f/s, vsync %s\n", refresh, present_hz,
-                        vsync_paced ? "on (paced to vblanks)"
-                        : cfg.video.vsync && !unthrottled ? "off (fps_target above this 60 Hz display)" : "off");
+                        vsync_paced ? "on (paced to vblanks)" : vsync ? "on (timer-paced)"
+                        : cfg.video.vsync && !unthrottled ? "off (fps_target above this display's rate)" : "off");
     };
     update_display();
     std::string window_mode = hidden ? "windowed" : cfg.video.window_mode;

@@ -497,9 +497,13 @@ void GpuRenderer::Rectangle(const Ps1Gpu& gpu, uint8_t cmd, const uint32_t* w) {
                     int32_t(std::min(p.v[0], p.v[1])), int32_t(std::max(p.v[0], p.v[1])));
 }
 
-void GpuRenderer::OnSqueeze(const int32_t* x, int n) {
+void GpuRenderer::OnSqueeze(const int32_t* x, int n, const float* exact) {
     if (!m_pending.on || n != m_pending.n) return;
     std::copy(x, x + n, m_pending.x);
+    // A character's pieces (body, arms, head) each squeezed to whole 1x pixels have texels up to a pixel off from
+    // their neighbours': at s x the arm showed a gap to the body. Unrounded, every piece takes the same linear map.
+    m_pending.exact_x = exact && m_s > 1;
+    if (m_pending.exact_x) std::copy(exact, exact + n, m_pending.sx);
 }
 
 void GpuRenderer::OnPrecise(const float* x, const float* y, const float* w, int n) {
@@ -522,22 +526,25 @@ void GpuRenderer::FlushPending() {
         ~HdScope() { cur = -1; }
     } hd_scope(m_draw_hd, p.hd_tex);
     auto with_hd = [&](Vtx* v, size_t n) { for (size_t i = 0; i < n; ++i) v[i].hd[0] = p.hd[0], v[i].hd[1] = p.hd[1]; };
+    // Fine (target) X of vertex q: whole fine pixels, from the unrounded squeeze for a scene sprite.
+    auto fx = [&](int q) { return p.exact_x ? int32_t(std::lround(p.sx[q] * s)) : p.x[q] * int32_t(m_s); };
+    const int32_t widen = p.exact_x;  // the unrounded X lies within a pixel right of the rounded one
     if (p.rect) {
-        const float X0 = float(p.x[0]) * s / W * 2 - 1, X1 = float(p.x[1]) * s / W * 2 - 1;
+        const float X0 = float(fx(0)) / W * 2 - 1, X1 = float(fx(1)) / W * 2 - 1;
         const float Y0 = 1 - float(p.y[0]) * s / H * 2, Y1 = 1 - float(p.y[1]) * s / H * 2;
         const float r = p.r[0], g = p.g[0], b = p.b[0], uL = p.u[0], uR = p.u[1], vT = p.v[0], vB = p.v[1];
         Vtx v[6] = {{X0, Y0, r, g, b, uL, vT, {a[0], a[1], a[2], a[3]}}, {X1, Y0, r, g, b, uR, vT, {a[0], a[1], a[2], a[3]}},
                     {X0, Y1, r, g, b, uL, vB, {a[0], a[1], a[2], a[3]}}, {X1, Y0, r, g, b, uR, vT, {a[0], a[1], a[2], a[3]}},
                     {X1, Y1, r, g, b, uR, vB, {a[0], a[1], a[2], a[3]}}, {X0, Y1, r, g, b, uL, vB, {a[0], a[1], a[2], a[3]}}};
         with_hd(v, 6);
-        return Draw(v, 6, p.semi, p.tex, p.mask_check, {p.x[0], p.y[0], p.x[1] - 1, p.y[1] - 1});
+        return Draw(v, 6, p.semi, p.tex, p.mask_check, {p.x[0], p.y[0], p.x[1] - 1 + widen, p.y[1] - 1});
     }
     Vtx v[6];
     size_t nv = 0;
     Rect bb{INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
     const int tri[2][3] = {{0, 1, 2}, {1, 2, 3}};
     const int32_t si = int32_t(m_s);
-    auto fine = [&](int q) { return (uint32_t(p.x[q] * si) & 0xFFFF) | uint32_t(p.y[q] * si) << 16; };
+    auto fine = [&](int q) { return (uint32_t(fx(q)) & 0xFFFF) | uint32_t(p.y[q] * si) << 16; };
     auto rgb = [&](int q) { return uint32_t(p.r[q]) | uint32_t(p.g[q]) << 8 | uint32_t(p.b[q]) << 16; };
     auto uv = [&](int q) { return p.tex ? uint32_t(p.u[q] - 0.5f) | uint32_t(p.v[q] - 0.5f) << 8 : 0u; };  // no half-texel shift
     for (int t = 0; t < (p.n == 4 ? 2 : 1); ++t) {
@@ -545,7 +552,7 @@ void GpuRenderer::FlushPending() {
         const int32_t x0 = std::min({p.x[k[0]], p.x[k[1]], p.x[k[2]]}), x1 = std::max({p.x[k[0]], p.x[k[1]], p.x[k[2]]});
         const int32_t y0 = std::min({p.y[k[0]], p.y[k[1]], p.y[k[2]]}), y1 = std::max({p.y[k[0]], p.y[k[1]], p.y[k[2]]});
         if (x1 - x0 > 1023 || y1 - y0 > 511) continue;  // psx-spx: oversized polygons are skipped
-        bb = {std::min(bb.x0, x0), std::min(bb.y0, y0), std::max(bb.x1, x1), std::max(bb.y1, y1)};
+        bb = {std::min(bb.x0, x0), std::min(bb.y0, y0), std::max(bb.x1, x1 + widen), std::max(bb.y1, y1)};
         if (p.precise) {  // PGXP: the GTE's sub-pixel positions, hardware (perspective-correct) interpolation
             // SXY floors, so native vertices sit 0.5 px up-left of the precise ones on average: centring the
             // precise ones on the native pixel keeps 3D where sprites (placed from SXY) and native polygons
@@ -564,7 +571,7 @@ void GpuRenderer::FlushPending() {
         }
         for (int j = 0; j < 3; ++j) {  // +0.5: the software samples at integer coords, the GPU at pixel centres
             const int q = k[j];
-            v[nv++] = {(float(p.x[q]) * s + 0.5f) / W * 2 - 1, 1 - (float(p.y[q]) * s + 0.5f) / H * 2, p.r[q], p.g[q], p.b[q],
+            v[nv++] = {(float(fx(q)) + 0.5f) / W * 2 - 1, 1 - (float(p.y[q]) * s + 0.5f) / H * 2, p.r[q], p.g[q], p.b[q],
                        p.u[q], p.v[q], {a[0], a[1], a[2], a[3] | kExact}, {},
                        {fine(k[0]), fine(k[1]), fine(k[2]), uv(k[0]) | uv(k[1]) << 16, rgb(k[0]), rgb(k[1]), rgb(k[2]), uv(k[2])}};
         }

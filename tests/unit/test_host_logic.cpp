@@ -137,11 +137,15 @@ int main() {
         CHECK(e.size() == 2 && near(e[0], 0) && near(e[1], 2.0 / 3) && od.size() == 1 && near(od[0], 1.0 / 3));
     }
     CHECK(PresentPhases(120, 5).size() == 2 && near(PresentPhases(120, 5)[1], 0.5));
-    // Vsync with interpolation: paced to the display unless 90/120 meet a 60 Hz display (that would halve the game).
-    CHECK(VsyncPaced(true, kFpsDisplay, false, 165, 165) && VsyncPaced(true, 120, false, 120, 165));
+    // Vsync with interpolation: paced to the display when the present rate is the display's.
+    CHECK(VsyncPaced(true, kFpsDisplay, false, 165, 165) && !VsyncPaced(true, 120, false, 120, 165));
     CHECK(VsyncPaced(true, kFpsDisplay, false, 60, 60) && VsyncPaced(true, 120, false, 120, 119.9));
     CHECK(!VsyncPaced(true, 120, false, 120, 60) && !VsyncPaced(false, kFpsDisplay, false, 200, 200));
     CHECK(!VsyncPaced(true, kFpsDisplay, true, 200, 200) && !VsyncPaced(true, 0, false, 60, 200));
+    // Swap-chain vsync (tear-free) whenever the pictures come no faster than the display: 60 or 120 on 200 Hz, 60 on
+    // 59.94 Hz; not 120 on a 60 Hz display (every present would block), never unthrottled or when turned off.
+    CHECK(VsyncOn(true, false, 60, 200) && VsyncOn(true, false, 120, 200) && VsyncOn(true, false, 60, 59.94));
+    CHECK(!VsyncOn(true, false, 120, 60) && !VsyncOn(true, true, 60, 60) && !VsyncOn(false, false, 60, 60));
     // Timer pacing: a late in-between picture is dropped (game time kept), never the frame's first one.
     CHECK(!DropLatePicture(0, 50'000'000, 10'000'000, 5'000'000));
     CHECK(DropLatePicture(1, 12'600'000, 10'000'000, 5'000'000) && !DropLatePicture(1, 12'400'000, 10'000'000, 5'000'000));

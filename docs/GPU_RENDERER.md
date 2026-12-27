@@ -171,6 +171,12 @@ rasterizer, which squeezes 2D primitives drawn over 3D: it reports the squeezed 
 with it) and the line endpoints through `OnLine`, so 2D over 3D keeps 4:3 on the GPU too. The presenter
 uses the same 4:3 / W:H rect.
 
+Scene sprites (a character's body, arms and head, each its own primitive) are drawn at the unrounded squeezed X
+(`cx + (x - cx) * num / den`, rounded to fine pixels), not at the whole 1x pixels the software rasterizer needs:
+each piece rounded on its own put its texels up to 0.75 px off its neighbours', and at s× an arm showed a gap to
+the body (EP office, Maya, 6x 16:9: every character group 0.5-0.75 px apart before, under 1/12 px after). HUD
+squeezes (text, icons) keep the rounded positions. Software output and GPU 1x are unchanged.
+
 ## PGXP (`--pgxp`)
 
 At 2x or more, GTE-projected polygons can be drawn at the GTE's sub-pixel positions with clip w = SZ3
