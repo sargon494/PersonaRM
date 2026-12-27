@@ -106,6 +106,7 @@ def main():
     ap.add_argument('--max', type=int, default=80, help='rounds toward one point')
     ap.add_argument('--near', type=int, default=120, help='arrived within this distance')
     ap.add_argument('--area', help='map,sub when the state is in a battle')
+    ap.add_argument('--direct', action='store_true', help='steer straight at each point (stairs and bridges the floor map misses)')
     o = ap.parse_args()
     os.makedirs(os.path.join(o.work, 'save'), exist_ok=True)
     script = open(os.path.join(o.work, 'nav.txt'), 'a')
@@ -157,7 +158,7 @@ def main():
             x, z = st['pos']
             if math.hypot(tx - x, tz - z) < o.near:
                 break
-            wx, wz = grid.ahead(dist, x, z, 14) if stuck < 2 else (tx, tz)
+            wx, wz = grid.ahead(dist, x, z, 14) if stuck < 2 and not o.direct else (tx, tz)
             # the circle pad is camera-relative: up is from the camera toward the player
             fx, fz = x - st['eye'][0], z - st['eye'][1]
             fl = math.hypot(fx, fz) or 1
