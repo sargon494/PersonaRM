@@ -207,6 +207,36 @@ static void TestDraws(PicaGpu& gpu) {
     }, 3) <= 3);
 }
 
+// A movie picture (y2r:u's, Pica::MoviePicture) enlarged: smooth is the software's bilinear, sharp (Catmull-Rom)
+// keeps a gradient within a step or two of it; off leaves the game's own nearest sampling.
+static void TestMovie(PicaGpu& gpu) {
+    const uint32_t color = kBase + 0x10000, tex = kBase + 0x30000;
+    // the GPU's draw asks for nearest (as SMT IV does), the software's for `sw_filter`
+    auto run = [&](uint32_t sw_filter, int tolerance) {
+        return Compare(gpu, color, 64 * 32 * 4, [&](Pica& p) {
+            Setup(p, 64, 32, color, 0x1F1F0D0C);
+            for (uint32_t y = 0; y < 8; ++y)
+                for (uint32_t x = 0; x < 8; ++x) EncodeColor(Color::RGBA8, 0xFF000000 | x * 30 | (y * 30) << 8, p.Memory(tex + TiledOffset(x, y, 8, 4), 4));
+            p.MoviePicture(tex, 0, 8, 8);
+            W(p, 0x0C0, 0x00030003);
+            W(p, 0x080, 1);
+            W(p, 0x082, 8 << 16 | 8);
+            W(p, 0x083, p.backend ? 0 : sw_filter);  // clamped to the edge
+            W(p, 0x085, tex >> 3);
+            W(p, 0x08E, 0);
+            const float uv[4][4] = {{0, 0, 0, 1}, {1, 0, 0, 1}, {0, 1, 0, 1}, {1, 1, 0, 1}};
+            Quad(p, kFull, uv);
+        }, tolerance);
+    };
+    gpu.movie_filter = 1;
+    CHECK(run(2, 2) <= 2);
+    gpu.movie_filter = 2;
+    CHECK(run(2, 12) <= 12);  // a gradient is kept inside; the edges clamp
+    gpu.movie_filter = 0;
+    CHECK(run(0, 2) <= 2);
+    gpu.movie_filter = 2;
+}
+
 // A band of whole rows filled over a drawn buffer (SMT IV under a movie): filled on the GPU in its place, and memory's
 // copy of the band is sent on without reading the buffer back; the whole buffer then matches the software's.
 static void TestBandFill(PicaGpu& gpu) {
@@ -341,6 +371,7 @@ int main() {
     TestDraws(gpu);
     TestBandFill(gpu);
     TestDrawnTexture(gpu);
+    TestMovie(gpu);
     TestSharedAddress(gpu);
     if (ren) TestScreenTexture(gpu, ren);
     else std::printf("no GPU renderer for a window: the present path is not checked\n");

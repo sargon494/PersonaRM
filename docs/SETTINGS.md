@@ -292,6 +292,7 @@ in this file. Native's renderer keys, also on `personarm_ctr run`'s command line
 |-----|--------|---------|-------|
 | `native_renderer` | `gpu`, `software` | `gpu` | same as `--renderer`. `gpu` draws the 3DS GPU's work on the host GPU (SDL_gpu; D3D12 on Windows, Vulkan elsewhere); where no device can be made the software renderer runs, with a line on stderr. Classic's own `renderer` key is not read. See [CTR_GPU.md](CTR_GPU.md) |
 | `resolution` | 1..8 | 3 | same as `--resolution`; the launcher's Internal resolution. Times the console's resolution the GPU renderer draws at; the software renderer draws at 1x. Frame dumps are at the console's resolution either way |
+| `movie_filter` | `sharp`, `smooth`, `off` | `sharp` | same as `--movie-filter`; the launcher's Movies. How the GPU renderer enlarges the movies (y2r:u's pictures) to the internal resolution: Catmull-Rom, bilinear, or the game's own nearest sampling (square pixels). Drawing only. See [CTR_GPU.md](CTR_GPU.md), "Movies" |
 
 Save states and Reset on Native (docs/CTR_RUNTIME.md, "Save states and Reset"): F5 saves the whole machine to the
 current slot, F8 loads it, F6 / F7 pick slot 1-4 (fixed keys, not in the `[keys]` table), and the pause menu has

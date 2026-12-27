@@ -522,14 +522,11 @@ void Pica::Triangle(const Vertex& a, const Vertex& b, const Vertex& c) {
 }
 
 void Pica::MoviePicture(uint32_t paddr, uint32_t format, int w, int h) {
-    Movie* slot = &movies_[0];
-    for (Movie& m : movies_) {
-        if (m.paddr == paddr) { slot = &m; break; }
-        if (!m.w) slot = &m;
-    }
-    if (slot->paddr != paddr && slot->w)  // all four taken by other addresses: the oldest goes
-        std::move(movies_ + 1, movies_ + 4, movies_), slot = &movies_[3];
-    *slot = Movie{paddr, format, w, h};
+    // oldest first: this address's earlier picture and the empty slots go, then the oldest when all four are taken
+    Movie* end = std::remove_if(movies_, movies_ + 4, [&](const Movie& m) { return !m.w || m.paddr == paddr; });
+    if (end == movies_ + 4) end = std::move(movies_ + 1, movies_ + 4, movies_);
+    *end = Movie{paddr, format, w, h};
+    std::fill(end + 1, movies_ + 4, Movie());
 }
 
 Pica::Texture Pica::Bind(int unit) {

@@ -4,6 +4,7 @@ top_shape = "console"
 resolution = 3
 texture_packs = true
 dump_textures = false
+movie_filter = "sharp"
 
 [keys]
 a = "Space"

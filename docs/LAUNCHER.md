@@ -72,6 +72,7 @@ else in the file, such as volume or what the player changed in its menu, is kept
 |---|---|---|
 | **Screens**: Auto, Top over bottom, Side by side, Big top small bottom, Top screen only | `layout` | Auto: `top_only` with widescreen, else `stacked` (the runtime's default) |
 | **Internal resolution** 1x-8x | `resolution` | 3x (the runtime's default) |
+| **Movies**: Sharp, Smooth, Off (square pixels) | `movie_filter` | `sharp`; read by Native's GPU renderer only |
 | **Widescreen** (below) | `top_shape` | `console` (5:3); `wide16x9` / `wide21x9` with widescreen |
 | **HD textures** (below) | `texture_packs` | `true` (Classic's own default) |
 | **Dump textures** (below) | `dump_textures` | `false`; read by Native only |
