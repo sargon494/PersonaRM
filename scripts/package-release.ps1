@@ -23,6 +23,9 @@ foreach ($f in 'personarm_sdl.exe', 'SDL3.dll', 'personarm_native.exe', 'libtcc.
 # SMT IV's enhancements: personarm_ctr prepare compiles them with the game's code on the player's PC (docs/CTR_RUNTIME.md).
 New-Item -ItemType Directory -Force "$stage/games/smt4/overrides" | Out-Null
 foreach ($f in 'multipliers.c', 'recruit.c', 'widescreen.c') { Copy-Item "games/smt4/overrides/$f" "$stage/games/smt4/overrides/$f" }
+# The achievements' definitions (docs/ACHIEVEMENTS.md): both runtimes and the launcher look for data/achievements here.
+New-Item -ItemType Directory -Force "$stage/data/achievements" | Out-Null
+foreach ($g in 'p2ep', 'p2is', 'smt4', 'smt4a') { Copy-Item "data/achievements/$g.json" "$stage/data/achievements/$g.json" }
 foreach ($f in 'TinyCC-LICENSE.txt', 'TinyCC-SOURCE.txt', 'Rust-crates.txt') { Copy-Item (Join-Path $BinDir $f) "$stage/licenses" }
 Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md $stage
 Copy-Item third_party/kenney-input-prompts/License.txt "$stage/licenses/Kenney-Input-Prompts-License.txt"  # glyphs: embedded in personarm_sdl

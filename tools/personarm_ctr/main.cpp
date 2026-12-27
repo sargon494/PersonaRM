@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -41,7 +42,9 @@
 #include <SDL3/SDL.h>
 
 #include "pause_menu.h"
+#include "achievements/achievements.h"
 #include "ctr/gpu/pica_gpu.h"
+#include "ui/ingame_menu_sdl.h"
 #endif
 
 #include "ctr/cartridge.h"
@@ -398,6 +401,20 @@ static int Run(int argc, char** argv) {
 #endif
     bool quit = false, paused = false, quit_all = false;
 #ifdef PRM_CTR_WINDOW
+    // Achievements (docs/ACHIEVEMENTS.md): <save dir>/achievements-smt4.json. Only a player's run unlocks them: a shown
+    // window; headless and --hidden runs (tests, tools) do not, unless PRM_ACHIEVEMENTS is set.
+    namespace ach = personarm::ach;
+    const ach::Mode ach_mode = ach::ParseMode(settings.achievements);
+    ach::Tracker achievements;
+    ach::Toaster toaster;
+    ach::Smt4Detector ach_detector;
+    if (c.exheader.program_id == kSmt4TitleId && ach_mode != ach::Mode::kOff && ((window && !hidden) || std::getenv("PRM_ACHIEVEMENTS"))) {
+        std::vector<ach::Def> defs;
+        std::error_code ec;
+        if (ach::LoadDefs("smt4", {fs::u8path(argv[0]).parent_path(), fs::current_path(ec)}, &defs, &err))
+            achievements.Open("smt4", std::move(defs), fs::u8path(rt->save_dir) / "achievements-smt4.json");
+        else std::fprintf(stderr, "[achievements] off: %s\n", err.c_str());
+    }
     // the software renderer's window, behind time for 3 frames in a row, skips every other picture so the game and
     // its sound keep their speed. Never two in a row: the screen would swap to a buffer holding an older picture.
     // The GPU renderer draws fast enough not to need it: a late frame there only runs late.
@@ -460,6 +477,20 @@ static int Run(int argc, char** argv) {
             continue;
         }
         sound.Put(rt->audio_out);
+#ifdef PRM_CTR_WINDOW
+        if (achievements.Active() && !paused) {
+            const int64_t now_s = int64_t(std::time(nullptr));
+            const uint32_t exp = rt->mem.Read32(ach::Smt4Detector::kHeroExp), macca = rt->mem.Read32(ach::Smt4Detector::kMacca);
+            static uint64_t seen = ~0ull;  // PRM_ACHIEVEMENTS=trace: what the detectors read, when it changes
+            if (!std::strcmp(std::getenv("PRM_ACHIEVEMENTS") ? std::getenv("PRM_ACHIEVEMENTS") : "", "trace") && (uint64_t(exp) << 32 | macca) != seen)
+                seen = uint64_t(exp) << 32 | macca, std::printf("[achievements] frame %llu: exp %u macca %u\n", static_cast<unsigned long long>(rt->frames), exp, macca);
+            ach_detector.Step(achievements, exp, macca, now_s);
+            achievements.Play(double(kCyclesPerFrame) / double(kCpuHz), now_s);
+            if (!achievements.toasts.empty()) std::printf("[achievements] at frame %llu\n", static_cast<unsigned long long>(rt->frames));
+            for (; !achievements.toasts.empty(); achievements.toasts.pop_front())
+                if (ach_mode == ach::Mode::kOn) toaster.Push(achievements.toasts.front());
+        }
+#endif
         const auto ran_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - ran_from).count());
         frame_ms.push_back(float(double(ran_ns) / 1e6));
         for (auto& d : dumps) {
@@ -526,6 +557,11 @@ static int Run(int argc, char** argv) {
                 SDL_DestroySurface(px);
                 SDL_DestroySurface(got);
             }
+            if (toaster.Busy()) {  // the achievement pop-up, after the frame dumps: never in one
+                float ow = 0, oh = 0;
+                personarm::ui::OutputSize(ren, &ow, &oh);
+                personarm::ui::Render(ren, toaster.Frame(SDL_GetTicks(), ow, oh));
+            }
             const Uint64 drawn_at = SDL_GetTicksNS();
             SDL_RenderPresent(ren);
             // a frame each 1/59.83 s; behind time, the frames run back to back to catch up (the software renderer's
@@ -558,6 +594,7 @@ static int Run(int argc, char** argv) {
 #endif
     }
 #ifdef PRM_CTR_WINDOW
+    achievements.Save();  // the play time since the last minute
     if (use_gpu)
         std::printf("gpu renderer: %llu submissions, %llu readbacks, %llu uploads, %llu textures, %llu pipelines, %llu draw calls\n",
                     static_cast<unsigned long long>(gpu.counters.flushes), static_cast<unsigned long long>(gpu.counters.readbacks),

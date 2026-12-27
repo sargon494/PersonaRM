@@ -19,6 +19,9 @@ install -m 755 "$bin/personarm_sdl" "$bin/personarm_native" "$bin/personarm_ctr"
 # SMT IV's enhancements: personarm_ctr prepare compiles them with the game's code on the player's PC (docs/CTR_RUNTIME.md).
 mkdir -p "$stage/games/smt4/overrides"
 for f in multipliers.c recruit.c widescreen.c; do install -m 644 "games/smt4/overrides/$f" "$stage/games/smt4/overrides/$f"; done
+# The achievements' definitions (docs/ACHIEVEMENTS.md): both runtimes and the launcher look for data/achievements here.
+mkdir -p "$stage/data/achievements"
+for g in p2ep p2is smt4 smt4a; do install -m 644 "data/achievements/$g.json" "$stage/data/achievements/$g.json"; done
 # libSDL3.so.0 is the soname personarm_sdl asks for (-L: the real file, not the symlink).
 install -m 644 -T "$(readlink -f "$bin/libSDL3.so.0")" "$stage/libSDL3.so.0"
 install -m 644 "$bin/libtcc.so" "$stage/"

@@ -67,6 +67,7 @@ struct Settings {
     bool pause_on_focus_loss = true;
     std::string language = "ja";  // stored only, no effect yet
     std::string save_dir;         // memory card directory (see MemcardFor)
+    std::string achievements = "on";  // on, quiet (no pop-up) or off (docs/ACHIEVEMENTS.md)
     /// action -> key/button names (SDL spelling). Always the full set: defaults, overridden per action.
     std::map<std::string, std::vector<std::string>> keyboard, gamepad;
     /// HostActions() name -> key chord ("F5", "Ctrl+S", "Alt+Return"; SDL key names); always all of them.

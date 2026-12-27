@@ -36,6 +36,7 @@ struct CtrSettings {
     bool texture_packs = true;           // draw the title's HD texture pack (both engines read this key)
     bool dump_textures = false;          // Native: write each texture drawn to <data>/dump/textures (making a pack)
     std::string movie_filter = "sharp";  // Native, GPU renderer: movies enlarged as off (square pixels), smooth or sharp
+    std::string achievements = "on";     // on, quiet (no pop-up) or off (docs/ACHIEVEMENTS.md)
     std::map<std::string, std::string> keys, pad;  // input name -> key code / button; the defaults unless the file says
     CtrSettings();
 };

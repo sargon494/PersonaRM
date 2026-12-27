@@ -116,6 +116,7 @@ CtrSettings ParseSettings(const std::string& toml) {
         else if (key == "texture_packs") s.texture_packs = v != "false";
         else if (key == "dump_textures") s.dump_textures = v == "true";
         else if (key == "movie_filter" && (v == "off" || v == "smooth" || v == "sharp")) s.movie_filter = v;
+        else if (key == "achievements" && (v == "on" || v == "quiet" || v == "off")) s.achievements = v;
     }
     return s;
 }

@@ -352,6 +352,13 @@ target_compile_definitions(unit_test_ctr_settings PRIVATE PRM_CTR_CONTROLS_FIXTU
 add_test(NAME unit_test_ctr_settings COMMAND unit_test_ctr_settings)
 set_tests_properties(unit_test_ctr_settings PROPERTIES LABELS "unit" TIMEOUT 60)
 
+# Achievements (src/achievements, docs/ACHIEVEMENTS.md): the shipped definitions, the unlock store, detectors, toast.
+add_executable(unit_test_achievements test_achievements.cpp)
+target_link_libraries(unit_test_achievements PRIVATE personarm_achievements)
+target_compile_definitions(unit_test_achievements PRIVATE PRM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME unit_test_achievements COMMAND unit_test_achievements)
+set_tests_properties(unit_test_achievements PROPERTIES LABELS "unit" TIMEOUT 60)
+
 # The release's file rules (scripts/check-release-files.*): synthetic files, no game data.
 if(WIN32)
     add_test(NAME unit_test_release_files COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${PROJECT_SOURCE_DIR}/scripts/check-release-files.test.ps1)
@@ -372,7 +379,7 @@ if(TARGET SDL3::SDL3)
     add_executable(unit_test_ingame_menu_render test_ingame_menu_render.cpp ${CMAKE_SOURCE_DIR}/src/ui/ingame_menu_sdl.cpp
         ${CMAKE_SOURCE_DIR}/src/host/ingame_pages.cpp ${CMAKE_SOURCE_DIR}/src/host/settings.cpp ${CMAKE_SOURCE_DIR}/src/host/host_logic.cpp
         ${CMAKE_SOURCE_DIR}/tools/personarm_ctr/menu_pages.cpp)
-    target_link_libraries(unit_test_ingame_menu_render PRIVATE personarm_ui personarm_ctr_lib personarm_core SDL3::SDL3)
+    target_link_libraries(unit_test_ingame_menu_render PRIVATE personarm_ui personarm_achievements personarm_ctr_lib personarm_core SDL3::SDL3)
     target_include_directories(unit_test_ingame_menu_render PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/tools/personarm_ctr)
     add_test(NAME unit_test_ingame_menu_render COMMAND unit_test_ingame_menu_render)
     set_tests_properties(unit_test_ingame_menu_render PROPERTIES LABELS "unit" TIMEOUT 60)

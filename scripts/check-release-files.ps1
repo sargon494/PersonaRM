@@ -9,7 +9,8 @@ $expected = @(
     'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/LAUNCHER.md', 'docs/SETTINGS.md', 'docs/NATIVE_CODE.md',
     'licenses/TinyCC-LICENSE.txt', 'licenses/TinyCC-SOURCE.txt', 'licenses/Kenney-Input-Prompts-License.txt', 'licenses/Rust-crates.txt',
     'personarm_ctr.exe', '3dsrecomp.exe', 'smt4.exe',
-    'games/smt4/overrides/multipliers.c', 'games/smt4/overrides/recruit.c', 'games/smt4/overrides/widescreen.c') | Sort-Object
+    'games/smt4/overrides/multipliers.c', 'games/smt4/overrides/recruit.c', 'games/smt4/overrides/widescreen.c',
+    'data/achievements/p2ep.json', 'data/achievements/p2is.json', 'data/achievements/smt4.json', 'data/achievements/smt4a.json') | Sort-Object
 if ($Zip) {
     $files = @(tar -t -f $Zip | Where-Object { $_ -and -not $_.EndsWith('/') } | ForEach-Object { $_ -replace '^\./', '' })
     if ($LASTEXITCODE) { throw "cannot list $Zip" }
