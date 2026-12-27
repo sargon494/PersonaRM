@@ -6,7 +6,7 @@ namespace personarm::ui {
 
 void OutputSize(SDL_Renderer* r, float* w, float* h) {
     int ow = 0, oh = 0;
-    SDL_GetCurrentRenderOutputSize(r, &ow, &oh);
+    SDL_GetRenderOutputSize(r, &ow, &oh);  // the window's pixels, not a letterboxed logical size (a maximized window)
     *w = float(ow), *h = float(oh);
 }
 
