@@ -320,7 +320,7 @@ their own patches); the launcher's "about 15 s" is the US SMT IV's time, IV: Apo
 title menu's "Import SMTIV Save" of IV: Apocalypse was not tried. Nothing was played past the openings.
 
 Done when: each reaches the title screen from the launcher. **Done on Native headless; from the launcher not yet
-played by the owner.**
+played by the owner. Shipped as a Native-engine preview in v0.4.2.**
 
 ## References
 
