@@ -21,7 +21,7 @@
 
 #include "rendering/gpu_device.h"
 
-#if !defined(_WIN32) && defined(PRM_GPU_SPIRV)
+#if defined(PRM_GPU_SPIRV)
 #include "pica_spirv.h"
 #endif
 
@@ -407,7 +407,7 @@ float main(float4 pos : SV_Position) : SV_Depth {
 }
 )";
 
-#if !defined(_WIN32) && defined(PRM_GPU_SPIRV)
+#if defined(PRM_GPU_SPIRV)
 #define PRM_SPIRV(name) name##_spv, sizeof name##_spv
 #else
 #define PRM_SPIRV(name) nullptr, 0

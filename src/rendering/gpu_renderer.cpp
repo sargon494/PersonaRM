@@ -10,7 +10,7 @@
 #include <cstring>
 #include <iterator>
 
-#if !defined(_WIN32) && defined(PRM_GPU_SPIRV)
+#if defined(PRM_GPU_SPIRV)
 #include "gpu_spirv.h"
 #endif
 
@@ -204,11 +204,11 @@ float4 main(VOut i) : SV_Target {
 
 // The renderer's shaders through the common module (rendering/gpu_device.h): HLSL on Windows, the build's SPIR-V elsewhere.
 SDL_GPUShader* CompileShader(SDL_GPUDevice* dev, const char* src, bool vertex, uint32_t samplers, std::string* err) {
-#if !defined(_WIN32) && defined(PRM_GPU_SPIRV)
-    const uint32_t* code = src == kShaderVs ? kShaderVs_spv : src == kShaderPs ? kShaderPs_spv : kShaderDisplay_spv;
+#if defined(PRM_GPU_SPIRV)
+    const void* code = src == kShaderVs ? kShaderVs_spv : src == kShaderPs ? kShaderPs_spv : kShaderDisplay_spv;
     const size_t size = src == kShaderVs ? sizeof kShaderVs_spv : src == kShaderPs ? sizeof kShaderPs_spv : sizeof kShaderDisplay_spv;
 #else
-    const uint32_t* code = nullptr;
+    const void* code = nullptr;
     const size_t size = 0;
 #endif
     return gpu_device::Compile(dev, src, code, size, vertex, samplers, 0, err);

@@ -727,9 +727,24 @@ door. A warp to the overworld (map 41) from Naraku loads its streets but leaves 
 the ground even with his position poked (`0x4BCCEC`..`0x4BCD18`, four copies): not a story step, left out. The map
 tour (docs/SMT4_MAP_TOUR.md) loads every field area, overworld included, without playing there.
 
-Seen on the way, the same on both renderers (so not a renderer's difference; real hardware would tell whether it
-is the game's look): the demons walking the field are drawn as blocks of cyan and white noise, and the bottom
-screen in Naraku is grey static with a few dots (the map app is not installed yet at this point of the story?).
+Seen on the way, the same on both renderers: the demons walking the field are drawn as blocks of cyan and white
+noise. That is the game's look: `--dump-textures` in a battle shows the field symbol's texture (ETC1A4, 128x128) is
+itself an atlas of cyan and white blocks, decoded with clean edges, and the Centaur's portrait (ETC1A4, 256x256) a
+clean teal picture. The beach dream (the owner's slot 2, frame ~18,900) is blocky for the same reason: its background
+texture (ETC1, 512x256) has the blocks in it.
+
+**Further, from the owner's state on Naraku's 1st stratum** (Training I and II done, the Final Training Exercise:
+"an item hidden on the 2nd stratum, back to Aquila Statue Plaza"): the doors with a red "!" (west of the central
+ring, west of the hub at (-722, 1584)) say "The door is locked"; the west corridor ends at a "!" on the floor at
+(-1492, -1608). The way down is the stairs north of the west corridor: from (-500, -1580) north to (-450, -2400),
+round the top to (190, -2594), where the game loads the 2nd stratum (`m010_03`, "Naraku - 2nd Stratum", ~250 frames,
+arriving at (-1500, -4950)). There, south along the corridor to a door at (-2550, -2020) ("Enter"), into the south
+room; field battles on the way are won with A. The floor map misses the stairs and the stairs' room, so those
+stretches are walked with `nav.py --direct`. Not reached yet: the hidden item, the way back, the shop, fusion.
+
+Measured there (USA, `--fixed-clock`, 600 frames, the owner's PC while other runs used the GPU): GPU renderer 3x
+109-133 fps (1st stratum, 2nd stratum, a battle), software 18-35 fps. A run with the GPU renderer now starts in
+about 1 s instead of 24 s (the D3D12 shaders are built with the program, docs/GPU_RENDERER.md).
 
 Known issues on the way (repro: step or tour command, frame):
 

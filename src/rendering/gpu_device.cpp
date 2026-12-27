@@ -31,7 +31,7 @@ SDL_GPUDevice* Open(SDL_GPUDevice* shared, bool* own, std::string* err) {
     return dev;
 }
 
-SDL_GPUShader* Compile(SDL_GPUDevice* dev, const char* hlsl, const uint32_t* spirv, size_t spirv_bytes, bool vertex,
+SDL_GPUShader* Compile(SDL_GPUDevice* dev, const char* hlsl, const void* code, size_t code_bytes, bool vertex,
                        uint32_t samplers, uint32_t uniforms, std::string* err) {
     SDL_GPUShaderCreateInfo info{};
     info.entrypoint = "main";
@@ -39,35 +39,39 @@ SDL_GPUShader* Compile(SDL_GPUDevice* dev, const char* hlsl, const uint32_t* spi
     info.stage = vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT;
     info.num_samplers = samplers;
     info.num_uniform_buffers = uniforms;
+    if (code && code_bytes) {
+        info.code_size = code_bytes;
+        info.code = static_cast<const Uint8*>(code);
+        SDL_GPUShader* sh = SDL_CreateGPUShader(dev, &info);
+        if (!sh) *err = SDL_GetError();
+        return sh;
+    }
 #ifdef _WIN32
-    (void)spirv, (void)spirv_bytes;
     static pD3DCompile compile = [] {
         HMODULE m = LoadLibraryA("d3dcompiler_47.dll");
         return m ? reinterpret_cast<pD3DCompile>(reinterpret_cast<void*>(GetProcAddress(m, "D3DCompile"))) : nullptr;
     }();
     if (!compile) { *err = "d3dcompiler_47.dll not found"; return nullptr; }
-    ID3DBlob *code = nullptr, *log = nullptr;
+    ID3DBlob *blob = nullptr, *log = nullptr;
     if (FAILED(compile(hlsl, std::strlen(hlsl), nullptr, nullptr, nullptr, "main", vertex ? "vs_5_1" : "ps_5_1",
-                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &log))) {
+                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &blob, &log))) {
         *err = log ? std::string(static_cast<const char*>(log->GetBufferPointer()), log->GetBufferSize()) : "D3DCompile failed";
         if (log) log->Release();
         return nullptr;
     }
     if (log) log->Release();
-    info.code_size = code->GetBufferSize();
-    info.code = static_cast<const Uint8*>(code->GetBufferPointer());
+    info.code_size = blob->GetBufferSize();
+    info.code = static_cast<const Uint8*>(blob->GetBufferPointer());
     SDL_GPUShader* sh = SDL_CreateGPUShader(dev, &info);
-    code->Release();
+    blob->Release();
+    if (!sh) *err = SDL_GetError();
+    return sh;
 #else
     (void)hlsl;
     // shortcut: no glslangValidator at build time = no SPIR-V; Metal needs MSL (docs/GPU_RENDERER.md)
-    if (!spirv || !spirv_bytes) { *err = "no shader compiler on this platform"; return nullptr; }
-    info.code_size = spirv_bytes;
-    info.code = reinterpret_cast<const Uint8*>(spirv);
-    SDL_GPUShader* sh = SDL_CreateGPUShader(dev, &info);
+    *err = "no shader compiler on this platform";
+    return nullptr;
 #endif
-    if (!sh) *err = SDL_GetError();
-    return sh;
 }
 
 SDL_GPUTexture* MakeTexture(SDL_GPUDevice* dev, SDL_GPUTextureFormat f, uint32_t usage, uint32_t w, uint32_t h) {
