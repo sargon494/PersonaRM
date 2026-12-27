@@ -29,3 +29,4 @@ zakuro-gpu = { git = "https://github.com/K1ngst0m/Mido", rev = "5ec347ea4da35cb6
 
 # a project of its own, whatever folder it sits in
 [workspace]
+members = ["engine"]

@@ -49,7 +49,7 @@ image with `personarm_ctr info --json` (next to the launcher; cached like discs)
 empty field, the US release first; an image of the other card's game gets "set it on its own page". The
 enhancements are the US SMT IV's only (they hook into its code); the other releases' pages say so.
 
-The game page starts with a **First time** checklist until the image is set and the game was prepared on this PC
+The game page starts with a **First time** checklist until the image is set and, for Native, the game was prepared on this PC
 (`ctr_prepared`: `native/smt4.dll` exists): pick the image, PLAY prepares (once, about 15 s, nothing to install), play.
 Then the image field and the sections **Engine**, **Display** (**Window scale**, `--scale`; Default = the runtime's own
 setting; fullscreen is F11 in the game, there is no flag or setting for it; Screens; Internal resolution),
@@ -86,8 +86,8 @@ game still change the screens until the next PLAY.
 
 **Enhancements**, all off by default: **Widescreen** Off / 16:9 / 21:9 (a wider 3D view, Hor+, shows from the next
 scene change), **EXP** and **Macca** x2 / x3 / x5 (EXP for the hero and the demons from battles; only gains are
-multiplied), **Easy recruit** (every negotiation check goes the player's way). The code behind them is compiled into
-the program by every preparation (`games/smt4/overrides`, and `kCodePatches` in `src/ctr/prepare.cpp` for places
+multiplied), **Easy recruit** (every negotiation check goes the player's way). For Classic the code behind them
+is in the program (`games/smt4/engine/src/smt4.rs`); for Native every preparation compiles it in (`games/smt4/overrides`, and `kCodePatches` in `src/ctr/prepare.cpp` for places
 that are not function entries) and does nothing until its control byte is written; the launcher turns them on as
 cheats in `<data>/ctr/<title>/data/cheats/<title>.txt` (`smt4_cheats`, `cheats_merge`): its own named entries are
 replaced at each PLAY, the player's other cheats are kept. So toggling one never re-prepares the game; the overrides and patches are part of the preparation's key.
@@ -107,7 +107,7 @@ output (`logs/personarm_sdl.log`), `logs/prepare.log`, `settings.toml` and the c
 image or anything built from it (`ctr_report`, tested). There is no in-game F5 report: the runtime gives the game
 program no key or screenshot hook, and F5 is its save state.
 
-**PLAY**, the first time, prepares the game on this PC (docs/CTR_RUNTIME.md, milestone 0; about 15 s, nothing to
+**PLAY** on Classic starts the game at once (it compiles the game's code itself as it starts). On Native, the first time, it prepares the game on this PC (docs/CTR_RUNTIME.md, milestone 0; about 15 s, nothing to
 install): `personarm_ctr prepare <image> --out <data>/ctr/<title>/native --low-priority` on a background thread,
 shown as a bar with the step name and the total percent (no stripes with Reduce motion), with **Cancel** (ends the whole process tree). The
 recompiler shipped next to the launcher writes the game's code as C, and `personarm_ctr` compiles it with libtcc into
@@ -120,14 +120,14 @@ The first PLAY after updating from a version that built the game with git, Rust 
 of `logs/prepare.log`.
 
 Then the game runs through the watcher like Persona 2: the prebuilt program next to the launcher,
-`smt4 <image> --recompiled <native/smt4.dll> --data <data>/ctr/<title>/data [--mute] [--scale n] [the entry's args]`,
+`smt4 <image> --data <data>/ctr/<title>/data [--mute] [--scale n] [the entry's args]`,
 with its working folder and `APPDATA` (Linux: `XDG_CONFIG_HOME`) set to `<data>/ctr/<title>`, because the runtime
 keeps its `zakuro/settings.toml` there whatever `--data` says. Saves, cheats and states are under `data`. The watcher
 writes the options above into those files just before it starts the game (`ctr_apply`); if that fails it says so in
 `logs/personarm_sdl.log` and starts the game anyway.
 
 **Engine** (game page, `ctr.engine` in `launcher.json`): **Classic** (default, the program above) or **Native (new)**,
-our own runtime (docs/CTR_RUNTIME.md, docs/CTR_IO.md). Native runs the same preparation, then the watcher starts
+our own runtime (docs/CTR_RUNTIME.md, docs/CTR_IO.md). Native runs the preparation above, then the watcher starts
 `personarm_ctr run <image> --native <native/smt4.dll> --data <data>/ctr/<title>/data --window [--mute] [--scale n]
 [the entry's args]` (`ctr_native_args`). The same `--data`, so saves (`data/user`) carry over between the engines.
 It reads the same `settings.toml` and cheat file `ctr_apply` writes, so Screens, Widescreen and the other enhancements
