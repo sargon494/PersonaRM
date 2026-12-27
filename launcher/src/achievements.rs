@@ -1,5 +1,5 @@
 //! Achievements: the definitions shipped next to the programs (`data/achievements/<game>.json`) and the unlocks
-//! each game writes into its save folder (`achievements.json`). The launcher only reads them.
+//! each game writes into its save folder (`achievements-<game>.json`). The launcher only reads them.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -50,7 +50,7 @@ pub fn defs_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("data").join("achievements"))).unwrap_or_default()
 }
 
-/// Folders a game may write its `achievements.json` into. 3DS: every region's `ctr/<title id>/data/user`;
+/// Folders a game may write its `achievements-<game>.json` into. 3DS: every region's `ctr/<title id>/data/user`;
 /// Persona 2: the save folder the game is given (`general.save_dir`), else the game's settings folder.
 pub fn save_dirs(game: &str, p2_save_dir: &str) -> Vec<PathBuf> {
     if game.starts_with("smt4") {
@@ -112,7 +112,7 @@ pub fn load(game: &'static str, defs_dir: &Path, saves: &[PathBuf]) -> Progress 
         Err(_) => return p, // no achievements for this game (yet)
     }
     for dir in saves {
-        let path = dir.join("achievements.json");
+        let path = dir.join(format!("achievements-{game}.json")); // per game: both Persona 2 share one save folder
         let Ok(t) = std::fs::read_to_string(&path) else { continue };
         match serde_json::from_str::<Unlocks>(&t) {
             Ok(u) if u.game == game => {
@@ -161,7 +161,7 @@ mod tests {
         // a broken unlock file: definitions still shown, the problem reported
         let p = load("p2ep", &f, &[f.join("broken")]);
         assert_eq!((p.done(), p.total()), (0, 5));
-        assert!(p.problem.unwrap().contains("achievements.json"));
+        assert!(p.problem.unwrap().contains("achievements-p2ep.json"));
         // a missing save folder is just "none unlocked"
         let p = load("p2ep", &f, &[f.join("nowhere")]);
         assert_eq!((p.done(), p.problem), (0, None));
@@ -173,7 +173,7 @@ mod tests {
         let (a, b) = (tmp.join("a"), tmp.join("b"));
         for (d, t) in [(&a, 200), (&b, 100)] {
             std::fs::create_dir_all(d).unwrap();
-            std::fs::write(d.join("achievements.json"), format!(r#"{{"game":"p2ep","unlocked":{{"first_step":{t}}}}}"#)).unwrap();
+            std::fs::write(d.join("achievements-p2ep.json"), format!(r#"{{"game":"p2ep","unlocked":{{"first_step":{t}}}}}"#)).unwrap();
         }
         let p = load("p2ep", &fixtures(), &[a, b]);
         assert_eq!(p.unlocked["first_step"], 100);

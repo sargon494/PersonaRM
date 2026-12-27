@@ -2307,7 +2307,7 @@ mod shots {
         let list: Vec<String> = names.iter().enumerate().map(|(i, (t, d, h))| format!(r#"{{"id":"a{i}","title":"{t}","description":"{d}","hidden":{h}}}"#)).collect();
         std::fs::write(defs.join("smt4.json"), format!(r#"{{"game":"smt4","achievements":[{}]}}"#, list.join(","))).unwrap();
         let now = playtime::now();
-        std::fs::write(save.join("achievements.json"), format!(r#"{{"game":"smt4","unlocked":{{"a0":{},"a1":{},"a2":{},"a4":{},"a8":{}}}}}"#, now - 40 * 86_400, now - 9 * 86_400, now - 3 * 86_400, now - 86_400, now - 600)).unwrap();
+        std::fs::write(save.join("achievements-smt4.json"), format!(r#"{{"game":"smt4","unlocked":{{"a0":{},"a1":{},"a2":{},"a4":{},"a8":{}}}}}"#, now - 40 * 86_400, now - 9 * 86_400, now - 3 * 86_400, now - 86_400, now - 600)).unwrap();
         app.ach = vec![
             achievements::load("p2ep", &fx, &[fx.join("save")]),
             achievements::load("p2is", &fx, &[]),
