@@ -1,7 +1,3 @@
-
-
-https://github.com/user-attachments/assets/a57e5074-e867-4f1c-ae6c-69688460d780
-
 <div align="center">
 
 <img src="site/assets/logo-480.png" alt="PersonaRM" width="360" />
