@@ -981,6 +981,10 @@ fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> boo
             dirty |= ui.checkbox(&mut s.pgxp, "PGXP").changed();
             hint(ui, "Steadier 3D: no wobble or swimming textures when the camera moves. Resolution 2x or more.");
         });
+        grid_row(ui, "Dithering", |ui| {
+            dirty |= ui.checkbox(&mut s.dither, "PS1 dither pattern").changed();
+            hint(ui, "Off: no fine dots crawling over surfaces while walking; some colour banding. Resolution 2x or more.");
+        });
         grid_row(ui, "VSync", |ui| {
             dirty |= ui.checkbox(&mut s.vsync, "Sync to the monitor").changed();
             hint(ui, "No tearing. Above 60 FPS it also paces the in-between pictures to your monitor's refresh rate.");

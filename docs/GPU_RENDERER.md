@@ -102,7 +102,11 @@ primitives with the same pipeline, scissor and HD image become one draw call.
 - **Dithering**: the 4×4 table indexed by (pixel / s + pixel % s) & 3, applied in the 8-bit domain before `>> 3`:
   each s×s block's corner gets the 1x value, the rest a pattern s times finer. Indexed by pixel / s alone the
   pattern was s×s blocks, a coarse grid fixed to the screen that floors, characters and glass slid under (shimmer
-  while walking at Auto scale). The software renderer's scaled pass does the same.
+  while walking at Auto scale). The software renderer's scaled pass does the same. Any screen-fixed pattern still
+  crawls over a moving scene (Persona 2 offices: chair legs and paper stacks seemed to tremble), so `video.dither`
+  `false` / `--no-dither` turns it off at 2x or more in both renderers (1x keeps it: the software 1x picture is the
+  VRAM the game reads). EP office walk, GPU 4x 16:9 PGXP: motion-tracked change on a chair base 4.16 -> 2.50, on a
+  paper stack 5.17 -> 3.46 (mean |diff| per picture after the best shift).
 - **Semi-transparency**: fixed-function blending on c5 << 3 values (exact in 8 bits): B/2+F/2 = `ONE, CONSTANT(0.5)` with
   the shader halving F; B+F = `ONE, ONE`; B−F = reverse subtract; B+F/4 = `ONE, ONE` with the shader
   writing `c5 >> 2`. Untextured semi primitives blend all pixels. Textured ones are drawn twice: opaque

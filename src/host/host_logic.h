@@ -194,6 +194,7 @@ struct HostOptions {
     bool skip_fmv = false;          // --skip-fmv: every movie ends at once (false = the settings file decides)
     bool fast_loading = false;      // --fast-loading: faster CD data reads (false = the settings file decides)
     bool pgxp = false;              // --pgxp: PGXP-style vertex precision (false = the settings file decides)
+    bool no_dither = false;         // --no-dither: video.dither false (false = the settings file decides)
     bool stats = false, unthrottled = false, hidden = false;
 };
 /// False on an unknown option, a missing value, no disc, --interp not 30, 90 or a multiple of 60, a resolution

@@ -111,6 +111,8 @@ int main() {
     const char* pg[] = {"personarm_sdl", "d.cue", "--pgxp"};
     CHECK(ParseHostArgs(3, pg, o) && o.pgxp);
     CHECK(ParseHostArgs(2, plain, o) && !o.pgxp);
+    const char* nd[] = {"personarm_sdl", "d.cue", "--no-dither"};
+    CHECK(ParseHostArgs(3, nd, o) && o.no_dither);
     const char* missing[] = {"personarm_sdl", "d.cue", "--memcard1"};
     CHECK(!ParseHostArgs(3, missing, o));
     const char* unknown[] = {"personarm_sdl", "d.cue", "--bogus", "1"};

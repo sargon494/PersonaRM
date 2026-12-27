@@ -221,6 +221,10 @@ int main() {
     CHECK(ParseSettings(R"({"video":{"widescreen":"21:9"}})", &w).video.widescreen == "21:9" && w.empty());
     CHECK(ParseSettings(R"({"video":{"widescreen":"9:16"}})", &w).video.widescreen == "off" && w.size() == 1);
     w.clear();
+    CHECK(DefaultSettings().video.dither && !ParseSettings(R"({"video":{"dither":false}})", &w).video.dither);
+    HostOptions ndo;
+    ndo.no_dither = true;
+    CHECK(!ApplyCli(DefaultSettings(), ndo, "").video.dither && ApplyCli(DefaultSettings(), HostOptions{}, "").video.dither);
     CHECK(!DefaultSettings().video.pgxp);  // PGXP: off by default, file key video.pgxp, --pgxp turns it on
     const Settings pgs = ParseSettings(R"({"video":{"pgxp":true}})", &w);
     CHECK(pgs.video.pgxp && w.empty() && ParseSettings(DumpSettings(pgs), &w).video.pgxp);

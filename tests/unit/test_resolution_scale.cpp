@@ -182,6 +182,17 @@ static void TestFineDither() {
             for (uint32_t k = 1; k < 16; ++k) differ += Hi(g, bx * 4 + k % 4, by * 4 + k / 4) != Hi(g, bx * 4, by * 4);
         }
     assert(differ > 0);
+    // video.dither false: the scaled mirror is one flat value (no pattern to crawl over moving scenery); the 1x VRAM
+    // the game reads keeps the hardware dither.
+    Ps1Gpu n;
+    n.SetResolutionScale(4);
+    n.SetScaledDither(false);
+    Send(n, kSetup);
+    Send(n, {0xE1000200, 0x38828282, XY(0, 0), 0x00828282, XY(32, 0), 0x00828282, XY(0, 32), 0x00828282, XY(32, 32)});
+    for (uint32_t y = 4; y < 24; ++y)
+        for (uint32_t x = 4; x < 24; ++x) assert(Hi(n, x, y) == Hi(n, 4, 4));
+    for (uint32_t y = 0; y < 8; ++y)
+        for (uint32_t x = 0; x < 8; ++x) assert(n.ReadVram(x, y) == g.ReadVram(x, y));
 }
 
 int main() {
