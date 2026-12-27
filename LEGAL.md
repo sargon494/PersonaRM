@@ -43,7 +43,10 @@ PersonaRM is under the [GNU GPL v3.0 or later](LICENSE). Work by others that it 
 
 PersonaRM is developed with heavy use of AI tools. They write nearly all of the code and most of the documentation.
 The maintainer directs the work: deciding what gets built, playing test builds, reporting bugs and approving what is
-merged. The launcher film on the project page, including its music, was also made with AI tools.
+merged.
+
+The PersonaRM logo was generated with AI and is not based on any character from the games. The launcher film on the
+project page, including its music, was also made with AI tools.
 
 AI-written code can be wrong in ways that are easy to miss. Automated tests run on every pull request, and the source
 is open for anyone to check. If something looks wrong, please
