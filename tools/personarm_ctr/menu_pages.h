@@ -25,7 +25,7 @@ struct CtrMenu {
     std::function<int64_t(int)> slot_age;  // seconds since slot N was saved, < 0 = empty
     // what the player chose this frame
     std::string action;                // resume, reset, fullscreen, save_state, load_state, launcher, quit; "" none
-    std::vector<std::string> changed;  // layout, top_shape, scale, volume, keys, pad, camera, enhancements
+    std::vector<std::string> changed;  // layout, top_shape, scale, volume, keys, pad, camera, enhancements, achievements
 };
 
 void BuildCtrMenu(ui::Menu& m, CtrMenu& p);

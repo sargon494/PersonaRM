@@ -110,6 +110,8 @@ pub struct LauncherConfig {
     pub disc_cache: crate::disc::Cache,
     /// 3DS games: window scale (`--scale`), 0 = the runtime's own setting.
     pub ctr_scale: u32,
+    /// The latest unlock time (unix seconds) the achievements page has shown: newer ones badge its button.
+    pub ach_seen: u64,
     /// 3DS games: screens and enhancements, written to the runtime's files before each PLAY (`ctr_apply`).
     pub ctr: CtrOptions,
 }
@@ -139,6 +141,8 @@ pub struct CtrOptions {
     pub dump_textures: bool,
     /// How Native's GPU renderer enlarges the movies (settings.toml's `movie_filter`): "sharp", "smooth" or "off".
     pub movie_filter: String,
+    /// settings.toml's `achievements`, every 3DS game: "on", "quiet" (tracked, no pop-up) or "off".
+    pub achievements: String,
     /// The controls, both engines: input of `CTR_INPUTS` -> keyboard code ("KeyW") / controller button ("South");
     /// also Native's window inputs, `CTR_HOST_INPUTS`.
     pub keys: BTreeMap<String, String>,
@@ -157,7 +161,7 @@ impl Default for CtrOptions {
     fn default() -> Self {
         let keys = ctr_all().filter(|i| !i.2.is_empty()).map(|i| (i.0.to_string(), i.2.to_string())).collect();
         let pad = ctr_all().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
-        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), keys, pad, ff_max: 4, free_camera: true, camera_stick: 100, camera_mouse: 100, camera_invert_y: false }
+        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), achievements: "on".into(), keys, pad, ff_max: 4, free_camera: true, camera_stick: 100, camera_mouse: 100, camera_invert_y: false }
     }
 }
 
@@ -308,6 +312,7 @@ impl Default for LauncherConfig {
             scanned: false,
             disc_cache: Default::default(),
             ctr_scale: 0,
+            ach_seen: 0,
             ctr: CtrOptions::default(),
             games: vec![Game {
                 name: "Persona 2: Eternal Punishment".into(),
@@ -488,6 +493,8 @@ pub struct GameSettings {
     pub save_dir: String,
     pub pause_on_focus_loss: bool,
     pub show_status_icons: bool,
+    /// `general.achievements`: "on", "quiet" (tracked, no pop-up) or "off" (docs/ACHIEVEMENTS.md).
+    pub achievements: String,
     /// Native (recompiled) code: per-game `recomp` key, on unless set to false.
     pub native: bool,
 }
@@ -521,6 +528,7 @@ impl Default for GameSettings {
             save_dir: String::new(),
             pause_on_focus_loss: true,
             show_status_icons: true,
+            achievements: "on".into(),
             native: true,
         }
     }
@@ -613,6 +621,7 @@ impl GameSettings {
             save_dir: s(&["general", "save_dir"], ""),
             pause_on_focus_loss: b(&["general", "pause_on_focus_loss"], d.pause_on_focus_loss),
             show_status_icons: b(&["video", "show_status_icons"], d.show_status_icons),
+            achievements: s(&["general", "achievements"], &d.achievements),
         }
     }
 
@@ -628,6 +637,7 @@ impl GameSettings {
         set(doc, &["general", "language"], json!(self.language));
         set(doc, &["general", "save_dir"], json!(self.save_dir));
         set(doc, &["general", "pause_on_focus_loss"], json!(self.pause_on_focus_loss));
+        set(doc, &["general", "achievements"], json!(self.achievements));
         set(doc, &["video", "show_status_icons"], json!(self.show_status_icons));
         set(doc, &["video", "fps_target"], if self.fps == FPS_DISPLAY { json!("display") } else { json!(self.fps) });
         set(doc, &["video", "window_mode"], json!(self.window_mode));
@@ -897,6 +907,7 @@ pub fn ctr_settings(o: &CtrOptions) -> Vec<(&'static str, String)> {
         ("texture_packs", o.hd_textures.to_string()),
         ("dump_textures", o.dump_textures.to_string()),
         ("movie_filter", format!("\"{}\"", o.movie_filter)),
+        ("achievements", format!("\"{}\"", o.achievements)),
     ]
 }
 
@@ -1102,6 +1113,9 @@ pub fn ctr_read_back(home: &std::path::Path, o: &mut CtrOptions, scale: &mut u32
     // a layout "auto" already gives stays "auto"
     if let Some(l) = top.get("layout").filter(|l| ctr_settings(o)[0].1 != format!("\"{l}\"")) {
         o.layout = l.clone();
+    }
+    if let Some(a) = top.get("achievements").filter(|a| ["on", "quiet", "off"].contains(&a.as_str())) {
+        o.achievements = a.clone();
     }
     if let Some(n) = top.get("scale").and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=8).contains(n)) {
         *scale = n;
@@ -1595,7 +1609,7 @@ mod tests {
     fn ctr_settings_follow_widescreen() {
         let mut o = CtrOptions::default();
         assert_eq!(ctr_settings(&o)[..3], [("layout", "\"stacked\"".to_string()), ("top_shape", "\"console\"".into()), ("resolution", "3".into())]);
-        assert_eq!(ctr_settings(&o)[3..], [("texture_packs", "true".to_string()), ("dump_textures", "false".into()), ("movie_filter", "\"sharp\"".into())]);
+        assert_eq!(ctr_settings(&o)[3..], [("texture_packs", "true".to_string()), ("dump_textures", "false".into()), ("movie_filter", "\"sharp\"".into()), ("achievements", "\"on\"".into())]);
         o.widescreen = "16:9".into();
         assert_eq!(ctr_settings(&o)[..2], [("layout", "\"top_only\"".to_string()), ("top_shape", "\"wide16x9\"".into())]);
         o.layout = "side_by_side".into();
@@ -1748,7 +1762,7 @@ mod tests {
         // the in-game menu: another layout, scale, a key, a button and EXP x3
         let file = home.join("zakuro").join("settings.toml");
         let text = std::fs::read_to_string(&file).unwrap();
-        let text = toml_set(&text, &[("layout", "\"side_by_side\"".into()), ("scale", "4".into())]);
+        let text = toml_set(&text, &[("layout", "\"side_by_side\"".into()), ("scale", "4".into()), ("achievements", "\"quiet\"".into())]);
         std::fs::write(&file, toml_set_in(&toml_set_in(&text, "keys", &[("a", "\"KeyJ\"".into())]), "pad", &[("a", "\"North\"".into())])).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, toml_set_in(&text, "native", &[("free_camera", "false".into()), ("camera_mouse", "9000".into())])).unwrap();
@@ -1758,6 +1772,7 @@ mod tests {
         assert!(ctr_read_back(&home, &mut o, &mut scale));
         assert_eq!((o.layout.as_str(), scale, o.key("a"), o.button("a"), o.exp, o.macca), ("side_by_side", 4, "KeyJ".to_string(), "North".to_string(), 3, 1));
         assert_eq!((o.free_camera, o.camera_stick, o.camera_mouse, o.camera_invert_y), (false, 100, 300, false));
+        assert_eq!(o.achievements, "quiet");
         // and the next PLAY writes them again
         ctr_apply(&home, &o).unwrap();
         assert!(std::fs::read_to_string(&file).unwrap().contains("layout = \"side_by_side\""));
@@ -1781,7 +1796,7 @@ mod tests {
         let o = CtrOptions { widescreen: "21:9".into(), easy_recruit: true, ..Default::default() };
         ctr_apply(&home, &o).unwrap();
         let toml = std::fs::read_to_string(home.join("zakuro").join("settings.toml")).unwrap();
-        assert!(toml.contains("show_fps = true\nconsole_id = 7\nlayout = \"top_only\"\ntop_shape = \"wide21x9\"\nresolution = 3\ntexture_packs = true\ndump_textures = false\nmovie_filter = \"sharp\"\n\n[keys]"));
+        assert!(toml.contains("show_fps = true\nconsole_id = 7\nlayout = \"top_only\"\ntop_shape = \"wide21x9\"\nresolution = 3\ntexture_packs = true\ndump_textures = false\nmovie_filter = \"sharp\"\nachievements = \"on\"\n\n[keys]"));
         let cheats = std::fs::read_to_string(home.join("data").join("cheats").join(format!("{SMT4_TITLE}.txt"))).unwrap();
         assert!(cheats.contains("[Widescreen 21:9]") && cheats.contains("[Easy Recruit]"));
         // the report: logs and settings, never the saves

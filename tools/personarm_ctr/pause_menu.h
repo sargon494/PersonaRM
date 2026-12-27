@@ -33,6 +33,8 @@ public:
     float Gain() const { return page_.edit.mute ? 0.0f : page_.edit.volume; }
     /// The free camera's settings, as the menu has them now.
     const CameraSettings& Camera() const { return page_.edit.camera; }
+    /// The achievements setting as the menu has it now (on, quiet, off).
+    const std::string& Achievements() const { return page_.edit.achievements; }
     /// An event of the window, between frames. True when the menu took it (or its F5-F8), so the game and the other
     /// hotkeys must not see it.
     bool Event(const SDL_Event& e);

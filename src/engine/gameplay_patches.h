@@ -70,4 +70,10 @@ void ForceTextWindows(const TextWindowForce& f, const std::function<uint32_t(uin
 uint32_t SceneModeAddress(const std::string& image);
 inline bool IsBattleScene(uint32_t mode) { return (mode & 0xFFu) == 2u; }
 
+/// What the achievements read of a Persona 2 disc's game state (docs/ACHIEVEMENTS.md), all 0 when unknown: money (u32
+/// yen), the first character record (the protagonist; records of 0x54 bytes: +9 level u8, +0x18 EXP u32) and the field
+/// area word (s16, MAP_TOUR.md). `image` as for SceneModeAddress.
+struct P2StateAddrs { uint32_t money = 0, party = 0, area = 0; };
+P2StateAddrs P2StateAddresses(const std::string& image);
+
 } // namespace personarm

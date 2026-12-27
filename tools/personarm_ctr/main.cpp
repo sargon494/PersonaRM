@@ -403,20 +403,25 @@ static int Run(int argc, char** argv) {
 #endif
     bool quit = false, paused = false, quit_all = false, ff = false;  // ff: fast-forward held (the window's)
 #ifdef PRM_CTR_WINDOW
-    // Achievements (docs/ACHIEVEMENTS.md): <save dir>/achievements-smt4.json. Only a player's run unlocks them: a shown
-    // window; headless and --hidden runs (tests, tools) do not, unless PRM_ACHIEVEMENTS is set.
+    // Achievements (docs/ACHIEVEMENTS.md): <save dir>/achievements-<game>.json. Only a player's run unlocks them: a
+    // shown window; headless and --hidden runs (tests, tools) do not, unless PRM_ACHIEVEMENTS is set.
     namespace ach = personarm::ach;
-    const ach::Mode ach_mode = ach::ParseMode(settings.achievements);
+    const uint64_t tid = c.exheader.program_id;
+    const std::string ach_game = tid == kSmt4TitleId ? "smt4" : tid == 0x000400000019A200ull || tid == 0x00040000001A6B00ull ? "smt4a" : "";
+    ach::Mode ach_mode = ach::ParseMode(settings.achievements);  // the pause menu may change it
     ach::Tracker achievements;
     ach::Toaster toaster;
     ach::Smt4Detector ach_detector;
-    if (c.exheader.program_id == kSmt4TitleId && ach_mode != ach::Mode::kOff && ((window && !hidden) || std::getenv("PRM_ACHIEVEMENTS"))) {
+    ach::Smt4aDetector ach_detector_a;
+    auto open_achievements = [&] {
+        if (achievements.Active() || ach_game.empty() || ach_mode == ach::Mode::kOff || !((window && !hidden) || std::getenv("PRM_ACHIEVEMENTS"))) return;
         std::vector<ach::Def> defs;
         std::error_code ec;
-        if (ach::LoadDefs("smt4", {fs::u8path(argv[0]).parent_path(), fs::current_path(ec)}, &defs, &err))
-            achievements.Open("smt4", std::move(defs), fs::u8path(rt->save_dir) / "achievements-smt4.json");
+        if (ach::LoadDefs(ach_game, {fs::u8path(argv[0]).parent_path(), fs::current_path(ec)}, &defs, &err))
+            achievements.Open(ach_game, std::move(defs), fs::u8path(rt->save_dir) / ("achievements-" + ach_game + ".json"));
         else std::fprintf(stderr, "[achievements] off: %s\n", err.c_str());
-    }
+    };
+    open_achievements();
     // the software renderer's window, behind time for 3 frames in a row, skips every other picture so the game and
     // its sound keep their speed. Never two in a row: the screen would swap to a buffer holding an older picture.
     // The GPU renderer draws fast enough not to need it: a late frame there only runs late.
@@ -514,13 +519,22 @@ static int Run(int argc, char** argv) {
         if (ff) rt->audio_out.clear();  // fast-forward drops the sound rather than play it pitched up
         else sound.Put(rt->audio_out);
 #ifdef PRM_CTR_WINDOW
-        if (achievements.Active() && !paused) {
+        if (ach::ParseMode(menu.Achievements()) != ach_mode) ach_mode = ach::ParseMode(menu.Achievements()), open_achievements();
+        if (achievements.Active() && ach_mode != ach::Mode::kOff && !paused) {
             const int64_t now_s = int64_t(std::time(nullptr));
-            const uint32_t exp = rt->mem.Read32(ach::Smt4Detector::kHeroExp), macca = rt->mem.Read32(ach::Smt4Detector::kMacca);
-            static uint64_t seen = ~0ull;  // PRM_ACHIEVEMENTS=trace: what the detectors read, when it changes
-            if (!std::strcmp(std::getenv("PRM_ACHIEVEMENTS") ? std::getenv("PRM_ACHIEVEMENTS") : "", "trace") && (uint64_t(exp) << 32 | macca) != seen)
-                seen = uint64_t(exp) << 32 | macca, std::printf("[achievements] frame %llu: exp %u macca %u\n", static_cast<unsigned long long>(rt->frames), exp, macca);
-            ach_detector.Step(achievements, exp, macca, now_s);
+            const ach::ReadMem read = [&](uint32_t a, int n) { uint32_t v = 0; rt->mem.Read(a, &v, uint32_t(n)); return v; };
+            if (ach_game == "smt4") {
+                const uint32_t exp = read(ach::Smt4Detector::kHeroExp, 4), macca = read(ach::Smt4Detector::kMacca, 4);
+                static uint64_t seen = ~0ull;  // PRM_ACHIEVEMENTS=trace: what the detectors read, when it changes
+                if (!std::strcmp(std::getenv("PRM_ACHIEVEMENTS") ? std::getenv("PRM_ACHIEVEMENTS") : "", "trace") && (uint64_t(exp) << 32 | macca) != seen)
+                    seen = uint64_t(exp) << 32 | macca, std::printf("[achievements] frame %llu: exp %u macca %u level %u\n", static_cast<unsigned long long>(rt->frames), exp, macca, read(ach::Smt4Detector::kHeroLevel, 2));
+                ach_detector.Step(achievements, read, now_s);
+            } else if (rt->frames % 60 == 0) {  // the IV save bonus: a file of the game's own save data, looked at once a second
+                char name[24];
+                std::snprintf(name, sizeof name, "%016llX", static_cast<unsigned long long>(tid));
+                std::ifstream f(fs::u8path(rt->save_dir) / "savedata" / name / "sdds4game0.sav", std::ios::binary);
+                ach_detector_a.Step(achievements, ach::Smt4aDetector::HasIvBonus(std::string(std::istreambuf_iterator<char>(f), {})), now_s);
+            }
             achievements.Play(double(kCyclesPerFrame) / double(kCpuHz), now_s);
             if (!achievements.toasts.empty()) std::printf("[achievements] at frame %llu\n", static_cast<unsigned long long>(rt->frames));
             for (; !achievements.toasts.empty(); achievements.toasts.pop_front())
