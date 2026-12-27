@@ -406,6 +406,7 @@ static int Run(int argc, char** argv) {
     personarm::ctr::gpu::Stats was = rt->Gpu().stats;
 #endif
     if (skip_pictures) rt->Gpu().skip_picture = PerFrame(*rt, [n = 0]() mutable { return ++n % 2 == 0; });
+    const std::vector<uint8_t> boot = SaveState(*rt);  // the machine before its first frame, for a jump to itself
     if (!load_state.empty() && !LoadStateFile(*rt, load_state, &err)) { std::cerr << load_state << ": " << err << "\n"; return 1; }
     const auto started = std::chrono::steady_clock::now();
     auto drawn_from = started;  // --fast-until: when drawing started, for the drawn stretch's time per frame
@@ -443,7 +444,16 @@ static int Run(int argc, char** argv) {
         if (fast_until) rt->Gpu().skip_draws = long(rt->frames) < fast_until;
         if (fast_until && long(rt->frames) == fast_until) drawn_from = std::chrono::steady_clock::now();
         const auto ran_from = std::chrono::steady_clock::now();
-        if ((frames >= 0 && long(rt->frames) >= frames) || quit || (!paused && !rt->RunFrame())) break;
+        if ((frames >= 0 && long(rt->frames) >= frames) || quit) break;
+        if (!paused && !rt->RunFrame()) {
+            if (!rt->jump_to_self) break;
+            rt->jump_to_self = false;  // the game jumped to itself and exited: it starts again from its boot
+            rt->stop.clear();
+            const uint64_t ran = rt->frames;  // the count goes on, for scripts, dumps and the summary
+            if (!LoadState(*rt, boot, &err)) { std::cerr << "restart: " << err << "\n"; return 1; }
+            rt->frames = ran;
+            continue;
+        }
         sound.Put(rt->audio_out);
         const auto ran_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - ran_from).count());
         frame_ms.push_back(float(double(ran_ns) / 1e6));

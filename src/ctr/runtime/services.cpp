@@ -182,6 +182,14 @@ void Runtime::Request(const Object& session) {
             break;
         }
         case 0x000F: apt_parameter = false; reply({1}); break;  // CancelParameter
+        case 0x0031: {  // PrepareToDoApplicationJump(flags, title id, media type): IV: Apocalypse restarts after a IV save bonus
+            const uint64_t title = get(2) | uint64_t(get(3)) << 32, self = cart_ ? cart_->program_id : 0;
+            Trace("APT: prepare to jump (flags %u) to %016llX", get(1), static_cast<unsigned long long>(title));
+            if (get(1) != 2 && title != self) { Stop("APT: a jump to another title is not implemented"); return; }
+            reply({});
+            break;
+        }
+        case 0x0032: jump_to_self = true; reply({}); break;  // DoApplicationJump: personarm_ctr restarts the game
         case 0x003E: case 0x003F: case 0x0043: case 0x0055: reply({}); break;  // sleep replies, NotifyToWait, ...
         case 0x004B: reply({0}); break;                   // AppletUtility
         case 0x0056: reply({1}); break;                   // GetScreenCapPostPermission

@@ -607,6 +607,7 @@ void Runtime::Svc(uint32_t n) {
         r[1] = NewHandle(ThreadObject(uint32_t(id)));
         break;
     }
+    case 0x03: Stop(jump_to_self ? "the game restarts" : "the game exited"); break;  // ExitProcess
     case 0x09: EndThread(uint32_t(current)); break;
     case 0x0A: {  // SleepThread(ns)
         const uint64_t ns = r[0] | uint64_t(r[1]) << 32;
