@@ -251,6 +251,11 @@ private:
     int m_prec_n = 0, m_prec_left = 0;  // replay: vertices of the precise entry being read, its words left
     bool m_prec_ready = false;          // replay: a whole precise entry for the next polygon
     uint32_t m_prec_words[12] = {};
+    // PGXP: this picture's character shadows (fan centre word, its precise point), for SpriteShift
+    struct SpriteFan { uint32_t word; float x, y; };
+    std::vector<SpriteFan> m_sprite_fans;
+    uint32_t m_fan_prev = 0xFFFFFFFFu;  // first vertex of the last precise triangle
+    bool SpriteShift(const uint32_t* xy, float& dx, float& dy) const;
     GpuDrawListener* m_listener = nullptr;
     void LogWords(const uint32_t* w, size_t n) {
         m_cmd_log->push_back(static_cast<uint32_t>(n));

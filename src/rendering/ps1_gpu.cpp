@@ -496,6 +496,8 @@ void Ps1Gpu::ExecuteGP0Command() {
             break;
 
         case 0xE5: // Set Drawing Offset
+            if ((w0 & 0x3FFFFF) != (uint32_t(m_drawing.offset_x & 0x7FF) | uint32_t(m_drawing.offset_y & 0x7FF) << 11))
+                m_sprite_fans.clear(), m_fan_prev = 0xFFFFFFFFu;  // another picture
             m_drawing.offset_x = static_cast<int32_t>((w0 & 0x7FF) << 21) >> 21; // sign extend 11-bit
             m_drawing.offset_y = static_cast<int32_t>(((w0 >> 11) & 0x7FF) << 21) >> 21;
             break;
@@ -606,7 +608,7 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
     // and texture-blended (modulated) primitives only.
     f.dither = ((m_texpage >> 9) & 1) && (gouraud || (f.textured && !f.raw));
     // PGXP: every vertex's precise position and depth, from the GTE (live) or the log (replay).
-    float gx[4], gy[4], gw[4];
+    float gx[4], gy[4], gw[4], spx = 0, spy = 0;
     bool precise = false;
     if (m_pgxp) {
         precise = m_pgxp->PrecisePolygon(xyw, n, gx, gy, gw);
@@ -622,6 +624,18 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
                 }
                 std::fputc('\n', why);
             }
+        }
+        // A 3D triangle sharing its first vertex with the previous one is a fan: a character's round shadow.
+        const bool fan = precise && n == 3 && xyw[0] == m_fan_prev;
+        if (fan && (m_sprite_fans.empty() || m_sprite_fans.back().word != xyw[0])) {
+            if (m_sprite_fans.size() >= 64) m_sprite_fans.erase(m_sprite_fans.begin());
+            m_sprite_fans.push_back({xyw[0], gx[0], gy[0]});
+        }
+        m_fan_prev = precise && n == 3 ? xyw[0] : 0xFFFFFFFFu;
+        // Unsqueezed (widescreen off or in fallback; a squeezed one moves with Widescreen2D::AnchorSub below).
+        if (!precise && n == 4 && f.textured && SpriteShift(xyw, spx, spy)) {
+            precise = true;
+            for (int i = 0; i < n; ++i) gx[i] = float(SignExtend11(xyw[i])) + spx, gy[i] = float(SignExtend11(xyw[i] >> 16)) + spy, gw[i] = 0;
         }
         if (precise && m_cmd_log && !m_cmd_log->empty()) {  // before the packet (and the 3D tag inserted next)
             uint32_t rec[14] = {uint32_t(1 + 3 * n), kLogPrecise | uint32_t(n)};
@@ -712,6 +726,25 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
     DrawTriangle(Vram1x(), v[0], v[1], v[2], gouraud, f);
     if (quad) DrawTriangle(Vram1x(), v[1], v[2], v[3], gouraud, f);
     if (glyph) m_glyphs->Drawn(m_vram);
+}
+
+// PGXP: a character's sprite piece (an axis-aligned 2D quad, no GTE vertex) is placed at its shadow fan's
+// centre SXY plus whole pixels, so it moved in whole pixels while its shadow and the scene moved smoothly.
+// dx / dy: the fraction of that fan centre's precise point (the newest fan under the piece, as Widescreen2D's
+// FindFan picks the anchor of a squeezed character).
+bool Ps1Gpu::SpriteShift(const uint32_t* xy, float& dx, float& dy) const {
+    const int32_t x0 = SignExtend11(xy[0]), x1 = SignExtend11(xy[1]), y0 = SignExtend11(xy[0] >> 16), y2 = SignExtend11(xy[2] >> 16);
+    if (SignExtend11(xy[2]) != x0 || SignExtend11(xy[3]) != x1 || SignExtend11(xy[1] >> 16) != y0 || SignExtend11(xy[3] >> 16) != y2)
+        return false;
+    const int32_t lo = std::min(x0, x1), hi = std::max(x0, x1), ylo = std::min(y0, y2);
+    for (auto f = m_sprite_fans.rbegin(); f != m_sprite_fans.rend(); ++f) {
+        const int32_t fx = SignExtend11(f->word), fy = SignExtend11(f->word >> 16);
+        if (fx >= lo - Widescreen2D::kNear && fx <= hi + Widescreen2D::kNear && fy >= ylo && fy <= ylo + 96) {  // 96: a character's height above its shadow
+            dx = f->x - float(fx), dy = f->y - float(fy);
+            return true;
+        }
+    }
+    return false;
 }
 
 void Ps1Gpu::UvLimits(const int32_t* x, const int32_t* y, const int32_t* u, const int32_t* v, int n, int32_t lim[4]) {

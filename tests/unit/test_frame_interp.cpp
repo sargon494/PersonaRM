@@ -614,6 +614,32 @@ static void TestPreciseSpriteOnShadow() {
     std::printf("  precise sprite on shadow ok\n");
 }
 
+// PGXP for characters: a sprite piece (axis-aligned 2D quad) over a precise shadow fan moves with the fan centre's
+// sub-pixel point (placed at its SXY plus whole pixels); a quad with no fan below stays native; 1x VRAM is unchanged.
+static void TestPreciseSprite() {
+    Widescreen2D t(1, 1);
+    t.EnablePrecise(true);
+    const uint32_t c = XY(100, 120), r[3] = {XY(110, 120), XY(100, 110), XY(90, 120)};
+    t.NoteProjected(c), t.NotePrecise(c, (int64_t(100) << 16) + 0x4000, (int64_t(120) << 16) + 0xC000, 500);  // 100.25, 120.75
+    for (uint32_t w : r) t.NoteProjected(w), t.NotePrecise(w, int64_t(w & 0xFFFF) << 16, int64_t(w >> 16) << 16, 500);
+    Ps1Gpu plain, g;
+    PreciseSpy spy;
+    g.SetProjectionTracker(&t), g.SetPrecision(&t), g.SetDrawListener(&spy);
+    for (Ps1Gpu* p : {&plain, &g}) {
+        for (uint32_t w : {0xE3000000u, 0xE4000000u | 319 | 239 << 10, 0xE5000000u | 5 | 3 << 11}) p->WriteGP0(w);
+        for (uint32_t w : {0x30808080u, c, 0x808080u, r[0], 0x808080u, r[1]}) p->WriteGP0(w);  // the shadow fan
+        for (uint32_t w : {0x30808080u, c, 0x808080u, r[1], 0x808080u, r[2]}) p->WriteGP0(w);
+        // body piece 90..110 x 60..110, textured quad (uv 0..20 x 0..50)
+        for (uint32_t w : {0x2C808080u, XY(90, 60), 0u, XY(110, 60), 20u, XY(90, 110), 50u << 8, XY(110, 110), 20u | 50u << 8}) p->WriteGP0(w);
+        // far from the fan: native
+        for (uint32_t w : {0x2C808080u, XY(250, 10), 0u, XY(260, 10), 10u, XY(250, 20), 10u << 8, XY(260, 20), 10u | 10u << 8}) p->WriteGP0(w);
+    }
+    assert(plain.GetVram() == g.GetVram());
+    assert(spy.calls == 3 && spy.n == 4);  // two fan triangles, the body piece
+    assert(spy.x[0] == 95.25f && spy.y[0] == 63.75f && spy.x[3] == 115.25f && spy.y[3] == 113.75f && spy.w[0] == 0.f);
+    std::printf("  precise sprite ok\n");
+}
+
 // PGXP in interpolated pictures: the precise positions are lerped unrounded by their precise motion.
 static void TestPreciseLerp() {
     auto frame = [](std::vector<uint32_t>& c, int x, double fx) {
@@ -642,6 +668,7 @@ int main() {
     TestPreciseGpuAndReplay();
     TestPreciseSoftwareScaled();
     TestPreciseSpriteOnShadow();
+    TestPreciseSprite();
     TestPreciseLerp();
     TestMatchAndLerp();
     TestUntexturedAndRects();
