@@ -4,6 +4,7 @@
 #include "rendering/controller_glyphs.h"
 #include "rendering/widescreen_2d.h"
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <algorithm>
 #include <cstdlib>
@@ -609,6 +610,19 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
     bool precise = false;
     if (m_pgxp) {
         precise = m_pgxp->PrecisePolygon(xyw, n, gx, gy, gw);
+        static const char* why_path = std::getenv("PRM_PGXP_WHY");  // debug: why polygons fall back to native
+        if (why_path && !precise) {
+            static FILE* why = std::fopen(why_path, "w");
+            if (why) {
+                std::fprintf(why, "%llu %02x %d", (unsigned long long)m_pgxp->FrameCount(), cmd, n);
+                for (int i = 0; i < n; ++i) {
+                    float dx, dy;
+                    const int r = m_pgxp->PreciseWhy(xyw[i], dx, dy);
+                    std::fprintf(why, " %d,%d,%d,%.3f,%.3f", SignExtend11(xyw[i]), SignExtend11(xyw[i] >> 16), r, dx, dy);
+                }
+                std::fputc('\n', why);
+            }
+        }
         if (precise && m_cmd_log && !m_cmd_log->empty()) {  // before the packet (and the 3D tag inserted next)
             uint32_t rec[14] = {uint32_t(1 + 3 * n), kLogPrecise | uint32_t(n)};
             for (int i = 0; i < n; ++i)
@@ -630,13 +644,24 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
         const uint32_t rec[2] = {1, kLog3D};
         m_cmd_log->insert(m_cmd_log->end() - std::ptrdiff_t(m_gp0_packet.size() + 1), rec, rec + 2);
     }
+    float ex[4], sdy = 0;  // squeezed scene sprite: unrounded X; PGXP sprite shift: Y offset (see sub)
+    bool sub = false;
     {
         int32_t x[4], y[4];
         for (int i = 0; i < n; ++i) x[i] = v[i].x, y[i] = v[i].y;
         if (Squeeze(xyw, x, y, n, f.textured, f.semi, (m_texpage & 0x1FF) | uint32_t(f.clut) << 16) != Widescreen2D::kNone) {
-            float ex[4];
             for (int i = 0; i < n; ++i) ex[i] = SqueezedExact(v[i].x), v[i].x = x[i];
-            if (m_listener) m_listener->OnSqueeze(x, n, m_sq_hud ? nullptr : ex);
+            // PGXP: a character sprite is placed from its shadow centre's whole-pixel SXY; move it by that centre's
+            // sub-pixel offset (less the half pixel precise 3D is drawn up-left by), so it rides its precise shadow
+            // instead of hopping whole pixels. High-resolution picture only. shortcut: off with --interp (the command
+            // log does not carry the shift yet); log it with the squeeze record to extend it there.
+            float dx = 0, dy = 0;
+            sub = !m_sq_hud && m_pgxp && m_ws2d && !m_cmd_log && m_ws2d->AnchorSub(dx, dy);
+            if (sub) {
+                for (int i = 0; i < n; ++i) ex[i] += dx - 0.5f;
+                sdy = dy - 0.5f;
+            }
+            if (m_listener) m_listener->OnSqueeze(x, n, m_sq_hud ? nullptr : ex, sdy);
             precise = false;
             f.hud = m_sq_hud;
         }
@@ -666,6 +691,7 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
             // PGXP: the GTE's sub-pixel position in 1/s px, centred on the native pixel as the GPU renderer does
             // (SXY floors), so a precise polygon meets native ones and sprites where they expect it.
             if (precise) hv[i].x = int32_t(std::lround((gx[i] - 0.5f) * float(s))), hv[i].y = int32_t(std::lround((gy[i] - 0.5f) * float(s)));
+            if (sub) hv[i].x = int32_t(std::lround(ex[i] * float(s))), hv[i].y = int32_t(std::lround((float(v[i].y) + sdy) * float(s)));
             hv[i].u = hv[i].u * s * kSubUv + s * kSubUv / 2, hv[i].v = hv[i].v * s * kSubUv + s * kSubUv / 2;
         }
         const Target hi{m_vram_hi.data(), s};

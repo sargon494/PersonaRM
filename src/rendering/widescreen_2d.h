@@ -55,7 +55,9 @@ public:
     void NotePrecise(uint32_t sxy, int64_t mx, int64_t my, uint32_t sz) {
         const uint32_t k = Key(sxy);
         PrecEntry& e = m_prec[Find(k)];
-        const float x = float(double(mx) / 65536.0), y = float(double(my) / 65536.0), w = sz ? float(sz) : -1.f;
+        // float rounds x.99999 up to the next whole pixel, outside the word's pixel: keep it inside
+        const auto fl = [](int64_t m) { const float f = float(double(m) / 65536.0); return f >= float((m >> 16) + 1) ? std::nextafter(f, -1e9f) : f; };
+        const float x = fl(mx), y = fl(my), w = sz ? float(sz) : -1.f;
         const auto near = [w](float d) { return std::fabs(d - w) <= d / 32; };  // the same vertex (or one corner of two meshes)
         // Two vertices of one frame rounding to the same pixel at clearly different depths (the near and far
         // edge of a pillar lining up): the newest two are kept, PrecisePolygon picks the one that fits.
@@ -99,6 +101,27 @@ public:
         }
         return true;
     }
+    /// Debug (PRM_PGXP_WHY): why Precise(xy) fails. 0 ok, 1 never projected (CPU-made word), 2 projected but
+    /// its entry was evicted, 3 entry too old, 4 SZ3 0, 5 saturated, 6 precise point outside the word's pixel
+    /// (dx, dy: precise - word).
+    int PreciseWhy(uint32_t xy, float& dx, float& dy) const {
+        float x, y, w;
+        dx = dy = 0;
+        if (Precise(xy, x, y, w)) return 0;
+        const PrecEntry* e = Live(xy);
+        if (!e) {
+            if (Projected(xy)) return 2;
+            if (!m_prec.empty()) {
+                const PrecEntry& o = m_prec[Find(Key(xy))];
+                if (o.gen != 0 && o.key == Key(xy)) return 3;
+            }
+            return 1;
+        }
+        if (e->w < 0) return 4;
+        dx = e->x - float(int32_t((xy & 0x7FF) << 21) >> 21), dy = e->y - float(int32_t(((xy >> 16) & 0x7FF) << 21) >> 21);
+        return std::fabs(e->x) >= 1023.f || std::fabs(e->y) >= 1023.f ? 5 : 6;
+    }
+    uint64_t FrameCount() const { return m_frames; }
     /// Once per emulated frame (VBlank).
     void NextFrame() {
         ++m_frames;
@@ -152,6 +175,12 @@ public:
     }
     int32_t Num() const { return m_num; }
     int32_t Den() const { return m_den; }
+    /// PGXP: the last Squeeze2D placed a scene sprite on a shadow whose centre the GTE projected; dx, dy = that
+    /// centre's sub-pixel position minus its SXY word (0..1). The game places the sprite from the whole-pixel SXY.
+    bool AnchorSub(float& dx, float& dy) const {
+        dx = m_anchor_dx, dy = m_anchor_dy;
+        return m_sub;
+    }
     /// The last Squeeze2D kept the primitive's width (SqueezeX keep_width).
     bool KeptWidth() const { return m_kept; }
 
@@ -180,6 +209,7 @@ public:
     int32_t Squeeze2D(const uint32_t* xy, int32_t* x, const int32_t* y, int n, int32_t x1, int32_t x2,
                       bool textured, bool semi, uint32_t tex) {
         m_drew = true;
+        m_sub = false;
         int32_t lo = x[0], hi = x[0], ylo = y[0], yhi = y[0];
         for (int i = 0; i < n; ++i)
             lo = std::min(lo, x[i]), hi = std::max(hi, x[i]), ylo = std::min(ylo, y[i]), yhi = std::max(yhi, y[i]);
@@ -232,7 +262,14 @@ public:
             if (!m_group || apart || (fan != kNone && fan != m_anchor)) {
                 m_group = true, m_group_lo = lo, m_group_hi = hi, m_group_clut = tex >> 17;
                 m_anchor = fan != kNone ? fan : FindFan(lo, hi, ylo, (lo + hi + 1) / 2);
+                m_anchor_sub = false;
+                for (auto f = m_fans.rbegin(); f != m_fans.rend() && uint16_t(m_gen - f->gen) <= Keep(); ++f)
+                    if (f->x == m_anchor) {
+                        m_anchor_sub = f->sub, m_anchor_dx = f->dx, m_anchor_dy = f->dy;
+                        break;
+                    }
             }
+            m_sub = m_anchor_sub;
             m_group_lo = std::min(m_group_lo, lo), m_group_hi = std::max(m_group_hi, hi);
             m_piece = {lo, hi, ylo, yhi}, m_piece_tex = tex;
             cx = m_anchor;
@@ -280,7 +317,7 @@ public:
     static constexpr uint16_t kMaxStall = 6;      // VBlanks without drawing that still count as a slow frame
 
 private:
-    struct Fan { int32_t x, y; uint16_t gen; };
+    struct Fan { int32_t x, y; uint16_t gen; bool sub; float dx, dy; };  // sub: the centre's precise offset dx, dy is known
     struct StickyEntry { bool scene; uint16_t seen, disagree_gen, disagree; };
     static constexpr uint32_t kNoWord = 0xFFFFFFFFu;
 
@@ -336,7 +373,10 @@ private:
         const bool fan = xy[0] == m_prev_tri;
         if (fan && !m_in_fan) {
             if (m_fans.size() >= 64) m_fans.erase(m_fans.begin());
-            m_fans.push_back({fx, fy, m_gen});
+            float px, py, pw;
+            const bool sub = Precise(xy[0], px, py, pw);
+            m_fans.push_back({fx, fy, m_gen, sub, sub ? px - float(int32_t((xy[0] & 0x7FF) << 21) >> 21) : 0.f,
+                              sub ? py - float(int32_t(((xy[0] >> 16) & 0x7FF) << 21) >> 21) : 0.f});
         }
         m_in_fan = fan;
         m_prev_tri = xy[0];
@@ -389,6 +429,9 @@ private:
     bool m_group = false;     // inside a scene sprite group (one character)
     bool m_overlay = false;   // inside a screen-anchored overlay run
     int32_t m_anchor = 0, m_group_lo = 0, m_group_hi = 0;
+    bool m_anchor_sub = false;  // the group's anchor is a shadow centre with a known precise offset
+    float m_anchor_dx = 0, m_anchor_dy = 0;
+    bool m_sub = false;  // the last Squeeze2D was a scene sprite on a shadow whose precise centre is known
     std::array<int32_t, 4> m_piece{};  // last scene sprite piece: x lo, hi, y lo, hi
     uint32_t m_piece_tex = 0;
     uint32_t m_area = 0, m_area_3d = 0;  // drawing area top-left now / of the last 3D primitive

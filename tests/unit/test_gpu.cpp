@@ -403,7 +403,7 @@ struct SqueezeSpy : personarm::GpuDrawListener {
     float ex[4] = {};
     void OnGp0(const Ps1Gpu&, const uint32_t*, size_t) override {}
     void OnVramWrite(const Ps1Gpu&, uint32_t, uint32_t, uint32_t, uint32_t) override {}
-    void OnSqueeze(const int32_t*, int n, const float* e) override {
+    void OnSqueeze(const int32_t*, int n, const float* e, float) override {
         ++calls, exact = e != nullptr;
         for (int i = 0; e && i < n; ++i) ex[i] = e[i];
     }
