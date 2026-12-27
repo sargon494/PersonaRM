@@ -114,6 +114,9 @@ public:
     /// PGXP-style precision (docs/PGXP.md): the GTE keeps sub-pixel positions and depths of projected
     /// vertices and the GPU hands them to its draw listener (and the command log). Display-only.
     void SetPrecision(bool on);
+    /// Texture filtering (Ps1Gpu::SetTextureFilter, video.texture_filter): 3D polygons told apart by the projection
+    /// tracker. Display-only; 0 = off.
+    void SetTextureFilter(int mode);
     const Ps1Gpu& GetGpu() const { return m_gpu; }
     SpuEmulator& GetSpu() { return m_spu; }
     const SpuEmulator& GetSpu() const { return m_spu; }
@@ -351,6 +354,7 @@ private:
     std::unique_ptr<Widescreen2D> m_proj;  // TrackProjections without widescreen
     bool m_track_proj = false;
     bool m_pgxp = false;
+    int m_filter = 0;
     void WireProjections();
     SpuEmulator m_spu;
     Ps1BiosHle& m_bios;

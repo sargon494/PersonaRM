@@ -184,6 +184,50 @@ static void TestFineDither() {
     assert(differ > 0);
 }
 
+// Texture filtering (SetTextureFilter): a textured 3D polygon (here by the command log's 3D tag, as a replay sees it)
+// is sampled smooth in the scaled picture: neighbouring texels mix, a transparent texel neither darkens nor widens the
+// edge past half a texel, and kFilterMip averages a minified texture. 2D (no tag) and the 1x VRAM stay as they were.
+static void TestTextureFilter() {
+    auto draw = [](Ps1Gpu& g, int mode, uint32_t s) {
+        g.SetResolutionScale(s);
+        g.SetTextureFilter(mode, nullptr);
+        Send(g, kSetup);
+        // texels at (512, 0): rows 0-2 = red, blue, transparent, transparent (15-bit)
+        Send(g, {0xA0000000, XY(512, 0), XY(4, 3), 0x7C00001F, 0, 0x7C00001F, 0, 0x7C00001F, 0});
+        // 16x16 checkerboard red / blue at (520, 0): u 8..23
+        Send(g, {0xA0000000, XY(520, 0), XY(16, 16)});
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; x += 2) g.WriteGP0((y & 1) ? 0x001F7C00u : 0x7C00001Fu);
+        const std::vector<uint32_t> quad = {0x2D808080, XY(0, 0), 0, XY(32, 0), 0x01080004, XY(0, 8), 2 << 8, XY(32, 8), 4 | 2 << 8};
+        g.WriteGP0(Ps1Gpu::kLog3D), Send(g, quad);  // 3D
+        std::vector<uint32_t> sprite = quad;         // the same quad 40 px lower, untagged: 2D
+        for (size_t i = 1; i < sprite.size(); i += 2) sprite[i] += 40u << 16;
+        Send(g, sprite);
+        // the checkerboard, 16 texels into 2 px (2 per fine pixel)
+        g.WriteGP0(Ps1Gpu::kLog3D), Send(g, {0x2D808080, XY(100, 100), 8, XY(102, 100), 0x01080018, XY(100, 102), 8 | 16 << 8, XY(102, 102), 24 | 16 << 8});
+    };
+    Ps1Gpu plain, smooth, mip, mip1;
+    draw(plain, Ps1Gpu::kFilterOff, 4), draw(smooth, Ps1Gpu::kFilterSmooth, 4), draw(mip, Ps1Gpu::kFilterMip, 4), draw(mip1, Ps1Gpu::kFilterMip, 1);
+    assert(plain.GetVram() == smooth.GetVram() && plain.GetVram() == mip.GetVram() && plain.GetVram() == mip1.GetVram());
+    const auto r = [](uint16_t p) { return p & 31; };
+    const auto b = [](uint16_t p) { return (p >> 10) & 31; };
+    // Fine x X samples texel X / 32 (texel centres at X = 0, 32, 64). Red / blue halfway: mixed when smooth.
+    assert(Hi(plain, 16, 8) == 0x7C00 && r(Hi(smooth, 16, 8)) >= 14 && b(Hi(smooth, 16, 8)) >= 14);
+    assert(Hi(smooth, 0, 8) == 0x001F && Hi(smooth, 32, 8) == 0x7C00);
+    // Blue / transparent: blue at full strength up to under half a texel past the centre, nothing beyond.
+    assert(Hi(plain, 47, 8) == 0x7C00 && Hi(plain, 48, 8) == 0);
+    assert(Hi(smooth, 45, 8) == 0x7C00 && Hi(smooth, 52, 8) == 0);
+    // 2D: nearest.
+    for (uint32_t x = 0; x < 128; ++x) assert(Hi(smooth, x, 168) == Hi(plain, x, 168));
+    // Minified checkerboard: nearest picks one colour, mip mixes both (inside the texel limits' clamp).
+    for (uint32_t y = 401; y < 404; ++y)
+        for (uint32_t x = 401; x < 404; ++x) {
+            const uint16_t p = Hi(plain, x, y), m = Hi(mip, x, y);
+            assert((p == 0x001F || p == 0x7C00) && r(m) >= 8 && b(m) >= 8);
+        }
+    std::printf("  texture filter ok\n");
+}
+
 int main() {
     TestFlatTriangleEdges();
     TestFineDither();
@@ -191,6 +235,7 @@ int main() {
     TestGameSeesTheSame();
     TestHostDisplay();
     TestScaledSpriteStaysInItsCell();
+    TestTextureFilter();
     std::printf("resolution scale: all tests passed\n");
     return 0;
 }

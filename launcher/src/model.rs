@@ -459,6 +459,10 @@ pub struct GameSettings {
     pub fmv_quality: String,
     /// `video.pgxp`: precise 3D vertices (2x or more).
     pub pgxp: bool,
+    /// `video.texture_filter`: 3D textures at 2x or more, off | smooth | smooth_mip.
+    pub texture_filter: String,
+    /// `video.true_color`: 24-bit colour without dithering (GPU renderer, 2x or more).
+    pub true_color: bool,
     /// `video.vsync`: one picture per refresh, no tearing; with frame interpolation it paces to the monitor.
     pub vsync: bool,
     pub volume: u32,
@@ -499,6 +503,8 @@ impl Default for GameSettings {
             fmv_fill: "off".into(),
             fmv_quality: "enhanced".into(),
             pgxp: false,
+            texture_filter: "off".into(),
+            true_color: false,
             vsync: true,
             volume: 100,
             mute: false,
@@ -598,6 +604,8 @@ impl GameSettings {
             fmv_fill: s(&["video", "fmv_fill"], &d.fmv_fill),
             fmv_quality: s(&["video", "fmv_quality"], &d.fmv_quality),
             pgxp: b(&["video", "pgxp"], d.pgxp),
+            texture_filter: s(&["video", "texture_filter"], &d.texture_filter),
+            true_color: b(&["video", "true_color"], d.true_color),
             vsync: b(&["video", "vsync"], d.vsync),
             volume: u(&["audio", "master_volume"], d.volume).min(100),
             mute: b(&["audio", "mute"], d.mute),
@@ -628,6 +636,8 @@ impl GameSettings {
         set(doc, &["video", "fmv_fill"], json!(self.fmv_fill));
         set(doc, &["video", "fmv_quality"], json!(self.fmv_quality));
         set(doc, &["video", "pgxp"], json!(self.pgxp));
+        set(doc, &["video", "texture_filter"], json!(self.texture_filter));
+        set(doc, &["video", "true_color"], json!(self.true_color));
         set(doc, &["video", "vsync"], json!(self.vsync));
         if (1..=4).contains(&resolution) {
             set(doc, &["video", "resolution_scale"], json!(resolution));
@@ -1380,6 +1390,22 @@ mod tests {
             assert!(doc["video"].get("resolution_scale").is_none(), "auto/>4 is CLI-only");
             assert_eq!(GameSettings::from_value(&doc, &serials()), s);
         }
+    }
+
+    #[test]
+    fn texture_filter_and_true_color_settings() {
+        let d = GameSettings::from_value(&json!({}), &serials());
+        assert_eq!(d.texture_filter, "off");
+        assert!(!d.true_color);
+        let mut doc = json!({"video": {"texture_filter": "smooth", "keep": 1}});
+        let mut s = GameSettings::from_value(&doc, &serials());
+        assert_eq!(s.texture_filter, "smooth");
+        s.texture_filter = "smooth_mip".into();
+        s.true_color = true;
+        s.apply(&mut doc, &serials(), 0);
+        assert_eq!(doc["video"]["texture_filter"], "smooth_mip");
+        assert_eq!(doc["video"]["true_color"], true);
+        assert_eq!(doc["video"]["keep"], 1);
     }
 
     #[test]
