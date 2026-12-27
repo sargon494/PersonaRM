@@ -346,6 +346,8 @@ impl App {
         if !native {
             let data = dir.join("data");
             let _ = std::fs::create_dir_all(&data);
+            let old = dir.clone();
+            std::thread::spawn(move || remove_old_build(&old)); // 1.8 GB: not on the UI thread
             let mut args = ctr_game_args(&image, &data, self.settings.mute, self.cfg.ctr_scale);
             args.extend(extra);
             self.launch(ctx, program, args, Some(dir));
