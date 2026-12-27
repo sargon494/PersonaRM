@@ -1039,8 +1039,8 @@ void Pica::TextureCopy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap
     ++stats.copies;
     if (backend && backend->Copy(*this, in, out, size, in_gap, out_gap)) return;
     {  // the bytes it reads and writes, gaps included
-        const uint32_t rows = iw && ow ? size / std::min(iw, ow) : 1;
-        const uint32_t in_span = iw && ow ? rows * (iw + is) : size, out_span = iw && ow ? rows * (ow + os) : size;
+        const uint32_t in_span = iw && ow ? (size + iw - 1) / iw * (iw + is) : size;
+        const uint32_t out_span = iw && ow ? (size + ow - 1) / ow * (ow + os) : size;
         SyncMemory(in, in_span);
         SyncMemory(out, out_span);
         if (backend) backend->Written(out, out_span);
@@ -1052,12 +1052,16 @@ void Pica::TextureCopy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap
         if (s && d) std::memmove(d, s, size);
         return;
     }
-    const uint32_t chunk = std::min(iw, ow);
-    for (uint32_t done = 0; done + chunk <= size; done += chunk, in += iw + is, out += ow + os) {
+    // the input and output lines are counted apart: a line of one side can end in the middle of the other's
+    for (uint32_t done = 0, in_left = iw, out_left = ow; done < size;) {
+        const uint32_t chunk = std::min({in_left, out_left, size - done});
         const uint8_t* s = host_(in, chunk);
         uint8_t* d = host_(out, chunk);
         if (!s || !d) return;
         std::memmove(d, s, chunk);
+        done += chunk, in += chunk, out += chunk, in_left -= chunk, out_left -= chunk;
+        if (!in_left) in_left = iw, in += is;
+        if (!out_left) out_left = ow, out += os;
     }
 }
 

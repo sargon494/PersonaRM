@@ -467,6 +467,25 @@ static void TestTextureCacheFull() {
     CHECK(p.Bind(0).texels[0] == 0x20202020u);
 }
 
+// TextureCopy counts input and output lines apart: 32-byte input lines with a 16-byte gap into 48-byte output
+// lines with a 16-byte gap; a line of the output ends in the middle of the second input line
+static void TestTextureCopyWidths() {
+    std::fill(g_mem.begin(), g_mem.end(), uint8_t(0));
+    for (uint32_t i = 0; i < 0x100; ++i) g_mem[0x1000 + i] = uint8_t(i);
+    Pica pica(HostOf);
+    pica.TextureCopy(kBase + 0x1000, kBase + 0x2000, 96, 2 | 1 << 16, 3 | 1 << 16);
+    std::vector<uint8_t> want;  // input bytes 0-31, 48-79, 96-127 (gaps skipped)
+    for (uint32_t row = 0; row < 3; ++row)
+        for (uint32_t i = 0; i < 32; ++i) want.push_back(uint8_t(row * 48 + i));
+    bool ok = true;
+    for (uint32_t i = 0; i < 96; ++i) {  // output lines of 48, 16 skipped between them
+        const uint32_t at = 0x2000 + i / 48 * 64 + i % 48;
+        ok = ok && g_mem[at] == want[i];
+    }
+    CHECK(ok);
+    CHECK(g_mem[0x2000 + 48] == 0 && g_mem[0x2000 + 63] == 0);  // the output gap is left alone
+}
+
 int main() {
     TestFormats();
     TestEtc1();
@@ -477,6 +496,7 @@ int main() {
     TestLighting();
     TestFog();
     TestTextureCacheFull();
+    TestTextureCopyWidths();
     std::printf("unit_test_ctr_gpu: %d checks passed\n", g_checks);
     return 0;
 }
