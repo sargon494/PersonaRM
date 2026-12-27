@@ -144,7 +144,7 @@ def main():
         tx, tz = map(float, point.split(','))
         dist = grid.distances(tx, tz)
         for _ in range(o.max):
-            if st['map'] and tuple(st['map']) != area:
+            if st['fstate'] == 0x15 and tuple(st['map']) != area:  # a battle's way out reads other maps for a moment
                 print('frame %d: now in %s, done' % (frame, st['map']))
                 return
             if st['fstate'] != 0x15:  # an event or a battle
