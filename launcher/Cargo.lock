@@ -1227,6 +1227,7 @@ dependencies = [
  "chd",
  "eframe",
  "flate2",
+ "libloading",
  "png",
  "rfd",
  "serde",

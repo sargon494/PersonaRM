@@ -6,6 +6,7 @@ mod backup;
 mod disc;
 mod failure;
 mod model;
+mod pad;
 mod playtime;
 #[cfg(windows)]
 mod retire;
@@ -190,6 +191,7 @@ struct App {
     /// The last game run's failure (or a missing program), shown as a dialog until closed.
     failure: Option<failure::Failure>,
     bk: BackupsView,
+    pad: pad::Pad,
 }
 
 impl App {
@@ -276,7 +278,7 @@ impl App {
                 }
             });
         }
-        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false, failure: failure::Failure::take(), bk: BackupsView::default() };
+        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false, failure: failure::Failure::take(), bk: BackupsView::default(), pad: pad::Pad::new(&cc.egui_ctx) };
         // saves and settings as they are before this session changes them (the game's run makes its own first)
         let (save_dir, keep) = (app.settings.save_dir.clone(), app.cfg.backup_keep as usize);
         std::thread::spawn(move || backup::run_all(&save_dir, keep));
@@ -532,6 +534,8 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 fn ring(p: &egui::Painter, r: egui::Rect) {
+    let pass = p.ctx().cumulative_pass_nr();
+    p.ctx().data_mut(|d| d.insert_temp(id("ring"), pass)); // drawn in this pass
     p.rect_stroke(r.expand(2.0), 0.0, egui::Stroke::new(2.0, RED_HI), egui::StrokeKind::Outside);
 }
 
@@ -650,7 +654,7 @@ fn combo(ui: &mut egui::Ui, id: &str, cur: &mut String, opts: &[(&str, &str)]) -
     let mut changed = false;
     egui::ComboBox::from_id_salt(id).selected_text(shown).width(170.0).show_ui(ui, |ui| {
         for (v, label) in opts {
-            changed |= ui.selectable_value(cur, v.to_string(), *label).changed();
+            changed |= pad::pick(ui, cur, v.to_string(), *label);
         }
     });
     changed
@@ -759,8 +763,9 @@ enum Act {
     Play,
 }
 
-/// One library card: click opens the game page; PLAY / SET UP acts directly; Enter on a focused card plays.
-fn card(ui: &mut egui::Ui, i: usize, g: &Game, st: Status, cover: Option<&egui::TextureHandle>, grab_focus: bool, played: &str) -> Act {
+/// One library card: click opens the game page; PLAY / SET UP acts directly; Enter (or Start on a controller) on a
+/// focused card plays.
+fn card(ui: &mut egui::Ui, i: usize, g: &Game, st: Status, cover: Option<&egui::TextureHandle>, grab_focus: bool, played: &str, start: bool) -> Act {
     let ctx = ui.ctx().clone();
     let (rect, resp) = ui.allocate_exact_size(CARD, egui::Sense::click());
     if grab_focus {
@@ -833,7 +838,7 @@ fn card(ui: &mut egui::Ui, i: usize, g: &Game, st: Status, cover: Option<&egui::
             act = if st == Status::Ready { Act::Play } else { Act::Open };
         }
     }
-    let enter = resp.has_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+    let enter = resp.has_focus() && (start || ctx.input(|i| i.key_pressed(egui::Key::Enter)));
     if act == Act::None && enter {
         act = if st == Status::Ready { Act::Play } else { Act::Open };
     } else if act == Act::None && resp.clicked() && !enter {
@@ -944,6 +949,7 @@ fn hd_textures_section(ui: &mut egui::Ui, co: &mut CtrOptions, game_dir: &std::p
 
 fn ctr_controls_section(ui: &mut egui::Ui, co: &mut CtrOptions, cap: &mut Option<&'static str>, msg: &mut Option<String>) -> bool {
     let mut dirty = false;
+    let was = *cap; // the key that pressed the button is not the new binding
     heading(ui, "CONTROLS");
     hint(ui, "Keyboard: click a key, then press the one you want (Esc cancels). Both engines use these from the next PLAY.");
     hint(ui, "Changes made in Classic's own menu are replaced by these at each PLAY.");
@@ -1016,7 +1022,7 @@ fn ctr_controls_section(ui: &mut egui::Ui, co: &mut CtrOptions, cap: &mut Option
             ui.label("Native engine: the game pauses until it is back, or until you press a key or button.");
         });
     });
-    if let Some(input) = *cap {
+    if let Some(input) = cap.filter(|_| *cap == was) {
         // a key, or Shift / Ctrl / Alt alone (egui sends those as modifiers only)
         let pressed = ui.input(|i| {
             i.events.iter().find_map(|e| match e {
@@ -1057,7 +1063,7 @@ fn video(ui: &mut egui::Ui, s: &mut GameSettings, c: &mut LauncherConfig) -> boo
             egui::ComboBox::from_id_salt("res").selected_text(label).width(170.0).show_ui(ui, |ui| {
                 for n in (if gpu { 0 } else { 1 })..=(if gpu { 9 } else { 4 }) {
                     let l = if n == 0 { "Auto".to_string() } else { format!("{n}x") };
-                    dirty |= ui.selectable_value(&mut c.resolution, n, l).changed();
+                    dirty |= pad::pick(ui, &mut c.resolution, n, l);
                 }
             });
             hint(ui, if s.interpolates() { "Not used above 60 FPS (frame interpolation)." } else if gpu { "Multiplies the PS1 resolution; higher is sharper and heavier." } else { "Multiplies the PS1 resolution. Software stops at 4x; GPU goes higher." });
@@ -1216,7 +1222,9 @@ fn playtime_section(ui: &mut egui::Ui, pt: Option<&playtime::GameStats>, now: u6
         } else {
             ui.label(RichText::new("Erase all playtime for this game?").color(RED_HI));
             *reset = ui.button("Yes, reset").clicked();
-            if ui.button("Cancel").clicked() {
+            let cancel = ui.button("Cancel");
+            pad::safe(&cancel);
+            if cancel.clicked() {
                 *confirm = false;
             }
         }
@@ -1316,7 +1324,7 @@ fn ach_row(ui: &mut egui::Ui, d: &achievements::Def, when: Option<u64>, now: u64
     let tg = ui.painter().layout(title.into(), egui::FontId::new(19.0, cond()), fg, w - 76.0 - date_w);
     let dg = ui.painter().layout(desc.into(), egui::FontId::proportional(14.0), sub, w - 76.0 - date_w);
     let h = (14.0 + tg.size().y + 3.0 + dg.size().y + 14.0).max(68.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::focusable_noninteractive()); // the focus scrolls the list
     let p = ui.painter();
     if when.is_some() {
         p.rect_filled(rect, 0.0, INK_2);
@@ -1339,7 +1347,10 @@ fn ach_row(ui: &mut egui::Ui, d: &achievements::Def, when: Option<u64>, now: u64
     if let Some(ts) = when {
         let g = p.layout_no_wrap(format!("Unlocked {}", playtime::rel_date(ts, now, tz)), egui::FontId::proportional(14.0), sub);
         p.galley(egui::pos2(rect.max.x - 18.0 - g.size().x, rect.center().y - g.size().y / 2.0), g, sub);
-        resp.on_hover_text(format!("{} at {}", playtime::rel_date(ts, now, tz), playtime::clock(ts, tz)));
+        resp.clone().on_hover_text(format!("{} at {}", playtime::rel_date(ts, now, tz), playtime::clock(ts, tz)));
+    }
+    if resp.has_focus() {
+        ring(&ui.painter().with_clip_rect(ui.clip_rect().expand(4.0)), rect.shrink(2.0));
     }
 }
 
@@ -1395,6 +1406,7 @@ impl App {
                             open = Some(p.game);
                         }
                     }
+                    pad::follow(ui);
                 });
             }
             Some(p) => {
@@ -1428,6 +1440,7 @@ impl App {
                     for (d, when) in p.rows() {
                         ach_row(ui, d, when, now, tz);
                     }
+                    pad::follow(ui);
                 });
             }
         }
@@ -1450,7 +1463,7 @@ impl App {
         let cols = (((ui.available_width() + gap) / (CARD.x + gap)) as usize).max(1);
         let ctx = ui.ctx().clone();
         let mut out = None;
-        let (now, tz) = (playtime::now(), self.tz);
+        let (now, tz, start) = (playtime::now(), self.tz, self.pad.start());
         ui.add_space(3.0);
         egui::Grid::new("lib").spacing([gap, gap]).show(ui, |ui| {
             for (i, g) in self.cfg.games.iter().enumerate() {
@@ -1461,7 +1474,7 @@ impl App {
                 let st = status(&self.cfg, g);
                 let prepared = self.cfg.ctr.engine != "native" || g.platform == CTR && ctr_prepared(&ctr_dir(&ctr_image_title(g, &self.cfg.disc_cache)));
                 let line = setup_note(g, st, prepared).map_or_else(|| playtime::card_line(self.play.games.get(&g.name), now, tz), String::from);
-                let a = card(ui, i, g, st, tex, i == 0 && std::mem::take(&mut self.focus_first), &line);
+                let a = card(ui, i, g, st, tex, i == 0 && std::mem::take(&mut self.focus_first), &line, start);
                 if a != Act::None {
                     out = Some((i, a));
                 }
@@ -1634,7 +1647,7 @@ impl App {
                     grid_row(ui, "Internal resolution", |ui| {
                         egui::ComboBox::from_id_salt("ctr_res").selected_text(format!("{}x", co.resolution)).width(170.0).show_ui(ui, |ui| {
                             for n in 1..=8u32 {
-                                dirty |= ui.selectable_value(&mut co.resolution, n, format!("{n}x")).changed();
+                                dirty |= pad::pick(ui, &mut co.resolution, n, format!("{n}x"));
                             }
                         });
                         hint(ui, "Times the console's resolution the 3D is drawn at. 3x is the default; higher costs more GPU.");
@@ -1721,6 +1734,7 @@ impl App {
                 hint(ui, report_msg.as_deref().unwrap_or("Saves the game's logs and settings in a zip to attach to a GitHub issue. No saves or game files."));
                 view_ach = achievements_section(ui, ach, now, tz);
                 playtime_section(ui, pt, now, tz, confirm, all, &mut reset);
+                pad::follow(ui);
                 return;
             }
             heading(ui, "OPTIONS");
@@ -1752,6 +1766,7 @@ impl App {
                     dirty |= path_row(ui, &mut g.cover, false, PathState::NotSet, "not set (title card)", pick);
                 });
             });
+            let was = *cap; // the key that pressed the button is not the new binding
             heading(ui, "CONTROLS / HOTKEYS");
             hint(ui, "Keyboard: click a field, then press a key or a combo such as Ctrl+S (Esc cancels). Handy on small keyboards.");
             hint(ui, "Gamepad: hold the Hotkey button and press the chosen button; that combo never reaches the game.");
@@ -1807,7 +1822,7 @@ impl App {
                 s.reset_hotkeys();
                 (*cap, *hk_msg, dirty) = (None, None, true);
             }
-            if let Some(action) = *cap {
+            if let Some(action) = cap.filter(|_| *cap == was) {
                 let pressed = ui.input(|i| i.events.iter().find_map(|e| match e {
                     egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } => Some((*key, *modifiers)),
                     _ => None,
@@ -1826,10 +1841,13 @@ impl App {
             }
             view_ach = achievements_section(ui, ach, now, tz);
             playtime_section(ui, pt, now, tz, confirm, all, &mut reset);
+            pad::follow(ui);
         });
         ui.add_space(4.0);
         let r = ui.allocate_space(egui::vec2(ui.available_width(), 46.0)).1;
-        let play = red_button(ui, r, id("play"), "Play", 24.0, true).clicked();
+        let play = red_button(ui, r, id("play"), "Play", 24.0, true);
+        pad::home(&play);
+        let play = play.clicked() || self.pad.start();
         if let Some(d) = folder {
             let d = d.to_string_lossy().into_owned();
             if !self.cfg.scan_dirs.contains(&d) {
@@ -1888,6 +1906,7 @@ impl App {
                 dirty |= audio_general(ui, s, c);
             }
             (dirty, restored) = backups_section(ui, c, &s.save_dir, &mut self.bk, self.tz, dirty);
+            pad::follow(ui);
         });
         if restored {
             // the restored files replace what is in memory, or the next save would write the old values back
@@ -1929,6 +1948,10 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.draw(ui);
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.pad.hook(ctx, raw, self.capture.is_some());
     }
 }
 
@@ -2000,6 +2023,9 @@ impl App {
         if self.page != Page::Library && self.capture.is_none() && self.failure.is_none() && self.bk.confirm.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
             self.back(&ctx);
         }
+        self.turn_page(&ctx);
+        let mut shown = None;
+        self.hints(ui);
         egui::CentralPanel::default().show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -2092,10 +2118,16 @@ impl App {
                 let off = (1.0 - egui::emath::easing::cubic_out(e)) * 28.0 * self.dir;
                 let area = ui.available_rect_before_wrap();
                 let mut open = None;
-                ui.scope_builder(egui::UiBuilder::new().max_rect(area.translate(egui::vec2(off, 0.0))), |ui| {
+                self.pad.page_begins(&ctx);
+                shown = Some(self.shown());
+                // its own id: a banner above does not change the ids below, nor lose the focus
+                ui.scope_builder(egui::UiBuilder::new().scope_id(id("page")).max_rect(area.translate(egui::vec2(off, 0.0))), |ui| {
                     ui.multiply_opacity(e);
                     match self.page {
-                        Page::Library => egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| open = self.library(ui)).inner,
+                        Page::Library => egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                            open = self.library(ui);
+                            pad::follow(ui);
+                        }).inner,
                         Page::Game => (dirty, play) = self.game_page(ui),
                         Page::Settings => dirty = self.settings_page(ui),
                         Page::Achievements => self.achievements_page(ui),
@@ -2111,6 +2143,8 @@ impl App {
             });
         });
         failure_dialog(&ctx, &mut self.failure);
+        self.pad.start(); // on a page without PLAY
+        self.pad.after(&ctx, shown);
         if let Some(r) = start {
             self.start_update(r, &ctx);
         }
@@ -2143,7 +2177,8 @@ fn backups_section(ui: &mut egui::Ui, c: &mut LauncherConfig, save_dir: &str, v:
     ui.label(RichText::new("Saves and settings are copied before each game starts; unchanged files are not copied again.").color(MUTED));
     ui.horizontal(|ui| {
         ui.label("Keep per game");
-        dirty |= ui.add(egui::DragValue::new(&mut c.backup_keep).range(0..=30)).on_hover_text("0 = no backups").changed();
+        let keep = ui.add(egui::DragValue::new(&mut c.backup_keep).range(0..=30)).on_hover_text("0 = no backups");
+        dirty |= keep.changed() | pad::steps(&keep, &mut c.backup_keep, 30);
         if ui.button("Open the backups folder").clicked() {
             let _ = std::fs::create_dir_all(backup::backups_dir());
             reveal(&backup::backups_dir(), false);
@@ -2181,7 +2216,9 @@ fn backups_section(ui: &mut egui::Ui, c: &mut LauncherConfig, save_dir: &str, v:
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 go = ui.button(caps("Restore", 15.0)).clicked();
-                cancel = ui.button(caps("Cancel", 15.0)).clicked();
+                let no = ui.button(caps("Cancel", 15.0));
+                pad::home(&no);
+                cancel = no.clicked();
             });
         });
         if go {
@@ -2231,7 +2268,9 @@ fn failure_dialog(ctx: &egui::Context, f: &mut Option<failure::Failure>) {
             if ui.button("Report a problem on GitHub").clicked() {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(failure::ISSUES_URL));
             }
-            close = ui.button(caps("Close", 15.0)).clicked();
+            let ok = ui.button(caps("Close", 15.0));
+            pad::home(&ok);
+            close = ok.clicked();
         });
     });
     if close || r.should_close() {
@@ -2379,15 +2418,16 @@ fn main() -> eframe::Result {
 mod shots {
     use super::*;
 
-    struct Canvas {
+    #[derive(Default)]
+    pub(super) struct Canvas {
         w: usize,
         h: usize,
         px: Vec<[f32; 4]>,
-        tex: HashMap<egui::TextureId, egui::ColorImage>,
+        pub(super) tex: HashMap<egui::TextureId, egui::ColorImage>,
     }
 
     impl Canvas {
-        fn apply(&mut self, d: &egui::TexturesDelta) {
+        pub(super) fn apply(&mut self, d: &egui::TexturesDelta) {
             for (id, delta) in d.set.iter().flat_map(|(id, v)| v.iter().map(move |d| (id, d))) {
                 let egui::ImageData::Color(img) = &delta.image;
                 match delta.pos {
@@ -2455,7 +2495,7 @@ mod shots {
         }
     }
 
-    fn render(app: &mut App, ctx: &egui::Context, tex: &mut HashMap<egui::TextureId, egui::ColorImage>, size: egui::Vec2, out: &std::path::Path) {
+    pub(super) fn render(app: &mut App, ctx: &egui::Context, tex: &mut HashMap<egui::TextureId, egui::ColorImage>, size: egui::Vec2, out: &std::path::Path) {
         // the clock moves half a second per pass, so fades (dialogs) finish
         let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + 0.5), ..Default::default() };
         let mut canvas = Canvas { w: size.x as usize, h: size.y as usize, px: vec![[0.0; 4]; (size.x * size.y) as usize], tex: std::mem::take(tex) };
@@ -2471,6 +2511,13 @@ mod shots {
         canvas.paint(&ctx.tessellate(o.shapes, o.pixels_per_point));
         canvas.save(out);
         *tex = canvas.tex; // the context sends only changes after the first frame
+    }
+
+    /// The launcher on its library page, with nothing loaded from disk and no threads.
+    pub(super) fn app(cfg: LauncherConfig, logo: Option<egui::TextureHandle>) -> App {
+        let (tx, rx) = mpsc::channel();
+        let settings = GameSettings::from_value(&Value::Null, &cfg.games[0].serials);
+        App { page: Page::Library, sel: 0, covers: HashMap::new(), cfg, settings, doc: Value::Null, capture: None, hk_msg: None, dirty: false, error: None, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: None, frames: 0, focus_first: false, native: None, scanning: false, found: Vec::new(), scan_secs: None, play: Default::default(), tz: 0, confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false, failure: None, bk: BackupsView::default(), pad: Default::default() }
     }
 
     #[test]
@@ -2508,7 +2555,6 @@ mod shots {
         let ctx = egui::Context::default();
         style(&ctx);
         let logo = load_logo().map(|i| ctx.load_texture("logo", i, egui::TextureOptions::LINEAR));
-        let (tx, rx) = mpsc::channel();
         let mut cfg = LauncherConfig { game_exe: sdl.to_string_lossy().into_owned(), reduce_motion: true, scanned: true, ..Default::default() };
         let mut stamp_cache = disc::Cache::new();
         let _ = disc::identify_cached(&mut stamp_cache, &image); // fills the stamp; the tool cannot run
@@ -2516,8 +2562,7 @@ mod shots {
             c.result = Ok(disc::Disc { serial: SMT4_TITLE.into(), problem: None });
         }
         cfg.disc_cache = stamp_cache;
-        let settings = GameSettings::from_value(&Value::Null, &cfg.games[0].serials);
-        let mut app = App { page: Page::Library, sel: 0, covers: HashMap::new(), cfg, settings, doc: Value::Null, capture: None, hk_msg: None, dirty: false, error: None, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: None, frames: 0, focus_first: false, native: None, scanning: false, found: Vec::new(), scan_secs: None, play: Default::default(), tz: 0, confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false, failure: None, bk: BackupsView::default() };
+        let mut app = app(cfg, logo);
         let mut tex = HashMap::new();
         let win = egui::vec2(960.0, 740.0);
         let tall = egui::vec2(960.0, 1500.0);
