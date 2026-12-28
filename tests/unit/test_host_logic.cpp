@@ -323,12 +323,28 @@ int main() {
     // Autosave: a change of area with a game in memory, at most once every 60 s; the first area seen is not a change.
     {
         AutosaveClock a;
-        CHECK(!a.MapChanged(0, 0, 0, 0) && !a.MapChanged(4, 0, 1, 1));  // boot, title screen
-        CHECK(!a.MapChanged(1, 0, 1, 2) && a.MapChanged(1, 6, 1, 3));    // 0 is an area: the first seen, then a change
-        CHECK(!a.MapChanged(1, 7, 1, 62) && !a.MapChanged(1, 7, 1, 100));  // too soon: dropped
-        CHECK(!a.MapChanged(1, 0xFFFF, 1, 101) && a.MapChanged(0, 0, 1, 102));  // loading; a dungeon
+        CHECK(!a.Due(0, 0, 0, 0) && !a.Due(4, 0, 1, 1));  // boot, title screen
+        CHECK(!a.Due(1, 0, 1, 2) && a.Due(1, 6, 1, 3));    // 0 is an area: the first seen, then a change
+        CHECK(!a.Due(1, 7, 1, 62) && !a.Due(1, 7, 1, 100));  // too soon: dropped
+        CHECK(!a.Due(1, 0xFFFF, 1, 101) && a.Due(0, 0, 1, 102));  // loading; a dungeon
         a.Forget();                                                             // a state was loaded
-        CHECK(!a.MapChanged(1, 9, 1, 500) && a.MapChanged(0x1002, 10, 1, 501) && !a.MapChanged(1, 11, 200, 900));
+        CHECK(!a.Due(1, 9, 1, 500) && a.Due(0x1002, 10, 1, 501) && !a.Due(1, 11, 200, 900));
+    }
+    // Timed: a dungeon whose area stays 0 saves after 5 minutes of played frames; time without frames (paused) and
+    // frames outside the game do not count, and a loaded state starts the count again.
+    {
+        AutosaveClock a;
+        auto play = [&](uint32_t frames, int64_t now_s, uint32_t mode = 0) {
+            int saves = 0;
+            while (frames--) saves += a.Due(mode, 0, 1, now_s);
+            return saves;
+        };
+        CHECK(play(AutosaveClock::kTimed, 0, 4) == 0);  // title screen
+        CHECK(play(AutosaveClock::kTimed - 1, 0) == 0 && play(1, 0) == 1);
+        CHECK(play(AutosaveClock::kTimed - 1, 10) == 0 && play(1, 100000) == 1);
+        CHECK(play(AutosaveClock::kTimed - 1, 0) == 0);
+        a.Forget();
+        CHECK(play(AutosaveClock::kTimed - 1, 0) == 0 && play(1, 0) == 1);
     }
     // Atomic write: the old file survives a write that fails, and the slot files beside it are untouched.
     {

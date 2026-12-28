@@ -908,7 +908,7 @@ int main(int argc, char** argv) {
                          [&](uint32_t a, uint32_t v, int n) { engine.Write(a, v, uint32_t(n)); });
         run_ns += SDL_GetTicksNS() - run_t0;
         if (uint32_t mode, area, level; p2_addrs.area && pm.edit.autosave && autosave_run && in_game(mode, area, level) &&
-                                        autosave_clock.MapChanged(mode, area, level, int64_t(SDL_GetTicks() / 1000)))
+                                        autosave_clock.Due(mode, area, level, int64_t(SDL_GetTicks() / 1000)))
             autosave();
         if (achievements.Active() && ach_mode != ach::Mode::kOff) {
             bool saved = false;

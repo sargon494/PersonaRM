@@ -425,12 +425,13 @@ std::string AgoText(int64_t s) {
     return std::to_string(s / 86400) + " d ago";
 }
 
-bool AutosaveClock::MapChanged(uint32_t mode, uint32_t area, uint32_t level, int64_t now_s) {
+bool AutosaveClock::Due(uint32_t mode, uint32_t area, uint32_t level, int64_t now_s) {
     if (!InGame(mode, area, level)) return false;
     const bool changed = last_area >= 0 && area != last_area;
     last_area = area;
-    if (!changed || now_s - saved_at < kEvery) return false;
-    saved_at = now_s;
+    ++played;
+    if (!(changed && now_s - saved_at >= kEvery) && played < kTimed) return false;
+    saved_at = now_s, played = 0;
     return true;
 }
 

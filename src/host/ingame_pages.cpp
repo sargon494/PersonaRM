@@ -160,7 +160,7 @@ void Interface(ui::Menu& m, P2Menu& p) {
     if (Pick(m, "Achievements", &p.edit.achievements, {"on", "quiet", "off"}, {"ON", "NO POP-UP", "OFF"},
              p.edit.achievements == "off" ? "Nothing is tracked" : p.edit.achievements == "quiet" ? "Tracked without the pop-up" : ""))
         p.changed.push_back("general.achievements");
-    if (m.Toggle("Autosave", &p.edit.autosave, "On a new map and on quit")) p.changed.push_back("general.autosave");
+    if (m.Toggle("Autosave", &p.edit.autosave, "On a new map, every 5 minutes and on quit")) p.changed.push_back("general.autosave");
 }
 
 } // namespace

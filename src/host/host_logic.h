@@ -160,18 +160,20 @@ private:
 /// "just now", "30 s ago", "2 min ago", "3 h ago", "4 d ago".
 std::string AgoText(int64_t seconds);
 
-/// When the autosave is due on a map change (docs/SETTINGS.md "Autosave"), from the game's scene mode, field area
+/// When the autosave is due: a map change, or 5 minutes of play since the last one (docs/SETTINGS.md "Autosave"), from the game's scene mode, field area
 /// word (0 is an area; 0xFFFF while one loads) and protagonist's level (outside 1..99 = no game in memory).
 struct AutosaveClock {
     static constexpr int64_t kEvery = 60;  // seconds between map-change autosaves
+    static constexpr uint32_t kTimed = 5 * 60 * 60;  // frames of play (InGame, not paused) to a timed one
     // Field (1), dungeon (0) or battle (& 0xFF == 2). The title screen is 4, with a level and area 0 in memory.
     static bool InGame(uint32_t mode, uint32_t area, uint32_t level) {
         return (mode <= 1 || (mode & 0xFFu) == 2) && area != 0xFFFF && level >= 1 && level <= 99;
     }
-    bool MapChanged(uint32_t mode, uint32_t area, uint32_t level, int64_t now_s);
-    void Forget() { last_area = -1; }  // a state was loaded: the area it brings is not a change of map
+    bool Due(uint32_t mode, uint32_t area, uint32_t level, int64_t now_s);  // once per emulated frame
+    void Forget() { last_area = -1, played = 0; }  // a state was loaded: not a change of map, the count restarts
     int64_t last_area = -1;
     int64_t saved_at = -kEvery;
+    uint32_t played = 0;
 };
 
 /// Writes `path` through `path`.tmp and a rename: a crash or a full disk leaves the old file as it was.

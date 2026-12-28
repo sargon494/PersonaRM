@@ -108,7 +108,7 @@ blocked presents, if faster an occasional vblank repeats a picture); vsync adds 
 | `pause_on_focus_loss` | bool | true | honoured: when the game window loses focus, emulation pauses and audio goes silent; both resume on focus. The window is never minimized and never steals focus |
 | `save_dir` | directory path | `""` | honoured: memory card directory. With a recognised disc and no explicit `memcard1`, slot 1 is the disc image's own card `<save_dir>/<serial>-<boot EXE hash>-1.mcd` (created if missing; the 16 hex digits also name the native code cache, so two images of one game, such as Innocent Sin Rev 1 and the fan-translated image, keep separate cards: a translated save does not load on Rev 1). A card from older builds, `<save_dir>/<serial>-1.mcd`, is copied to that name the first time (logged; the old file is kept, never moved or deleted), so existing saves carry over, and with two images of a game each gets its own copy. Slot 2 and explicit `game.<serial>.memcard1/2` are unaffected / win. Save states go to `<save_dir>/<serial>.state<N>` (settings directory when empty) |
 | `achievements` | `on`, `quiet`, `off` | `"on"` | honoured: achievements ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)) unlocked with a pop-up, unlocked silently, or not tracked. Unlocks go to `<save folder>/achievements-<game>.json` |
-| `autosave` | bool | true | the game's own save state on a new map and on quit, see [Autosave](#autosave) |
+| `autosave` | bool | true | the game's own save state on a new map, every 5 minutes and on quit, see [Autosave](#autosave) |
 | `language` | string | `"ja"` | **reserved**: stored only, no effect yet |
 
 ### input
@@ -258,8 +258,9 @@ Default keys in `personarm_sdl` (rebindable, see [Hotkeys](#hotkeys); gamepad: h
 `general.autosave` (default on; in-game menu Settings > Interface, launcher Settings). `personarm_sdl` keeps one more
 state, `<save_dir>/<serial>.autosave`, apart from the numbered slots and the memory cards:
 
-- written when the game's field area changes (at most once every 60 s) and on quit from the menu or by closing the
-  window. Only from the field, a dungeon or a battle (not the title screen or a movie), so starting and leaving does
+- written when the game's field area changes (at most once every 60 s), after 5 minutes of play since the last
+  autosave (Innocent Sin's dungeons keep one area; paused time does not count, and the count starts again after
+  loading a state) and on quit from the menu or by closing the window. Only from the field, a dungeon or a battle (not the title screen or a movie), so starting and leaving does
   not replace it. A known disc only; loading a state or Reset is not an area change. Like F5, any frame.
 - the machine is copied between two frames (a few ms) and written by another thread, through `.tmp` and a rename.
 - **Load autosave** in the pause menu loads it as F8 loads a slot.
