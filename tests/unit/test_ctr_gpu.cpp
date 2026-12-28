@@ -238,8 +238,9 @@ static void TestDraw() {
     Write(p, 0xC0, 0x00000000);           // stage 0: the vertex color, replaced
     Write(p, 0x25E, 1 << 8);              // a strip
     Write(p, 0x232, 0xF);                 // immediate mode
+    float z = 0;
     auto vertex = [&](float x, float y, uint32_t rgba) {
-        const float pos[4] = {x, y, 0, 1}, col[4] = {float(rgba & 0xFF) / 255, float(rgba >> 8 & 0xFF) / 255, float(rgba >> 16 & 0xFF) / 255, 1};
+        const float pos[4] = {x, y, z, 1}, col[4] = {float(rgba & 0xFF) / 255, float(rgba >> 8 & 0xFF) / 255, float(rgba >> 16 & 0xFF) / 255, 1};
         for (const float* v : {pos, col}) {
             const uint32_t X = ToF24(v[0]), Y = ToF24(v[1]), Z = ToF24(v[2]), W = ToF24(v[3]);
             Write(p, 0x233, W << 8 | Z >> 16);
@@ -299,6 +300,29 @@ static void TestDraw() {
     p.DisplayTransfer(kBase + 0x1000, kBase + 0x3000, 8 << 16 | 8, 8 << 16 | 8, 1u << 5);  // tiled out: drawn, asks nothing
     CHECK(asked == 1 && p.stats.skipped == skipped);
     p.skip_picture = nullptr;
+
+    // two flat quads cut into other triangles at one depth: the second passes "less or equal" at every pixel (a menu's
+    // panels; the depth summed from three weights was off by a bit here and there, and left dots of the first)
+    Write(p, 0x11C, (kBase + 0x4000) >> 3);
+    Write(p, 0x115, 3);
+    Write(p, 0x116, 2);                   // 24 bits
+    Write(p, 0x11E, 32 | 31 << 12 | 1 << 24);
+    Write(p, 0x041, ToF24(16));           // viewport 32x32
+    Write(p, 0x043, ToF24(16));
+    for (int k = 1; k < 20; ++k) {
+        z = -float(k) / 20.3f;
+        Write(p, 0x06D, k & 1);           // a z buffer, a w buffer
+        for (uint32_t func : {1u, 5u}) {  // always, less or equal
+            Write(p, 0x107, 1 | func << 4 | 0x1F00);
+            Write(p, 0x25F, 1);           // a new strip
+            const float far = func == 5 ? 3.3f : 1;
+            for (float y : {-1.0f, far}) vertex(-1, y, func == 5 ? 0xFF00 : 0xFF), vertex(far, y, func == 5 ? 0xFF00 : 0xFF);
+        }
+        int left = 0;
+        for (uint32_t y = 0; y < 32; ++y)
+            for (uint32_t x = 0; x < 32; ++x) left += DecodeColor(Color::RGBA8, &g_mem[0x1000 + TiledOffset(x, y, 32, 4)]) != 0xFF00FF00;
+        CHECK(left == 0);
+    }
 }
 
 // A textured quad big enough to be drawn on several threads: every pixel once, the texture mirrored across, and the
