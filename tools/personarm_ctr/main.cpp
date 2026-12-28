@@ -16,6 +16,10 @@
 //   the game draws there in the same form (settings.toml's dump_textures: <data>/dump/textures; docs/CTR_GPU.md,
 //   "Texture packs").
 //   --fixed-clock: the console's clock starts at 2026-01-01 instead of now, so two runs draw the same frames.
+//   --console: waits before the first frame and reads commands from stdin (tools/smt4_tour/console.py): "input <script
+//   line>", "run N" (frames; only the last 12 are drawn, "runall N" draws all), "shot <png>", "state <file>",
+//   "load <file>", "mem <hex address> <bytes>",
+//   "poke <hex address> <1|2|4> <hex value>", "quit". Each answers one line starting with "@".
 //   --skip-pictures: every other picture is skipped, as a window behind time does (testing frame skipping headless).
 //   --save-state N <file>: the whole machine at the end of frame N (src/ctr/state.h); --load-state <file>: the run starts
 //   from one, at its frame. The window's F5 / F8 and pause menu keep them in <save dir>/states/slotN.state.
@@ -234,7 +238,7 @@ static int Run(int argc, char** argv) {
     long frames = -1;  // headless 600, a window until it is closed
     int scale = 0;     // window size, times the screens' layout (settings.toml's, else 2)
     long fast_until = 0;  // draws skipped before this frame
-    bool window = false, hidden = false, mute = false, fixed_clock = false, skip_pictures = false;
+    bool window = false, hidden = false, mute = false, fixed_clock = false, skip_pictures = false, console = false;
     std::vector<std::pair<long, std::string>> dumps, state_saves;  // (frame, png), (frame, state file)
     std::string load_state;
     std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
@@ -249,6 +253,7 @@ static int Run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--mute")) mute = true;
         else if (!std::strcmp(argv[i], "--fixed-clock")) fixed_clock = true;
         else if (!std::strcmp(argv[i], "--skip-pictures")) skip_pictures = true;
+        else if (!std::strcmp(argv[i], "--console")) console = true;
         else if (!std::strcmp(argv[i], "--dump-audio") && i + 1 < argc) wav = argv[++i];
         else if (!std::strcmp(argv[i], "--dump-frame") && i + 2 < argc) { dumps.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
         else if (!std::strcmp(argv[i], "--save-state") && i + 2 < argc) { state_saves.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
@@ -281,7 +286,7 @@ static int Run(int argc, char** argv) {
             return 2;
         }
     }
-    if (frames < 0 && !window) frames = 600;
+    if (frames < 0 && !window && !console) frames = 600;
     for (auto& d : dumps) if (frames >= 0) frames = std::max(frames, d.first);
     for (auto& d : state_saves) if (frames >= 0) frames = std::max(frames, d.first);
     // the player's settings, from the file the launcher writes for both engines
@@ -447,7 +452,55 @@ static int Run(int argc, char** argv) {
     const auto started = std::chrono::steady_clock::now();
     auto drawn_from = started;  // --fast-until: when drawing started, for the drawn stretch's time per frame
     std::vector<float> frame_ms;  // each frame's run time, for the summary's frame time line
+    uint64_t console_until = rt->frames;
+    bool console_draws = false;
+    // --console: commands until one runs frames; false: stdin ended or "quit"
+    auto read_console = [&] {
+        for (std::string line; std::getline(std::cin, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const size_t space = line.find(' ');
+            const std::string cmd = line.substr(0, space), arg = space == std::string::npos ? "" : line.substr(space + 1);
+            std::string answer = "ok";
+            size_t bad = 0;
+            unsigned address = 0, size = 0, value = 0;
+            if (cmd == "quit") return false;
+            if (cmd == "run" || cmd == "runall") {
+                console_until = rt->frames + std::strtoull(arg.c_str(), nullptr, 10);
+                console_draws = cmd == "runall";
+                if (console_until > rt->frames) return true;
+            } else if (cmd == "input") {
+                if (!ParseInputScript(arg, &script, &bad)) answer = "bad input";
+            } else if (cmd == "state") {
+                if (!SaveStateFile(*rt, arg, &err)) answer = err;
+            } else if (cmd == "load") {
+                if (LoadStateFile(*rt, arg, &err)) answer = "frame " + std::to_string(console_until = rt->frames);
+                else answer = err;
+            } else if (cmd == "shot") {
+                int w = 0, h = 0;
+                const std::vector<uint32_t> px = ComposeScreens(screens, rt->Screen(0), rt->Screen(1), &w, &h);
+                if (!personarm::PngCodec::EncodeToFile(arg, w, h, reinterpret_cast<const uint8_t*>(px.data()))) answer = "cannot write " + arg;
+            } else if (cmd == "mem" && std::sscanf(arg.c_str(), "%x %u", &address, &size) == 2 && size <= 1u << 20) {
+                std::vector<uint8_t> bytes(size);
+                answer = rt->mem.Read(address, bytes.data(), size) ? "" : "unmapped";
+                char hex[3];
+                if (answer.empty()) for (uint8_t b : bytes) std::snprintf(hex, sizeof hex, "%02x", b), answer += hex;
+            } else if (cmd == "poke" && std::sscanf(arg.c_str(), "%x %u %x", &address, &size, &value) == 3 && (size == 1 || size == 2 || size == 4)) {
+                if (!rt->mem.Write(address, &value, size)) answer = "unmapped";
+            } else {
+                answer = "unknown command";
+            }
+            std::cout << "@" << answer << std::endl;
+        }
+        return false;
+    };
     for (;;) {
+        if (console) {
+            if (rt->frames >= console_until) {
+                std::cout << "@frame " << rt->frames << " interpreted " << rt->interpreted << std::endl;
+                if (!read_console()) break;
+            }
+            rt->Gpu().skip_draws = !console_draws && rt->frames + 12 < console_until;
+        }
         rt->hid_input = ScriptedAt(script, rt->frames);
         for (auto& p : presses)
             if (long(rt->frames) >= p.first && long(rt->frames) < p.first + 8) rt->hid_input.buttons |= p.second;

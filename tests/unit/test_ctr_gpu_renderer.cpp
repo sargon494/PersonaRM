@@ -47,6 +47,11 @@ static void TestState() {
     regs[0x100] = 1 << 8;  // blending on: equations and factors in the key
     const uint64_t on = PipelineKey(regs, false, true);
     CHECK(on != off && (on >> 32 & 1) && (on & 0xFFFF0707u) == (0x12345678u & 0xFFFF0707u));
+    // min and max count their factors: with a side times zero they are sums, else the host's own
+    auto blend = [&](uint32_t v) { regs[0x101] = v; return uint32_t(PipelineKey(regs, false, true)); };
+    CHECK(blend(0x10360300) == 0x00360000);  // alpha min(0, dst): 0
+    CHECK(blend(0x01360400) == 0x01360000);  // alpha max(src, 0): src
+    CHECK(blend(0x76100004) == 0x76100000 && blend(0x11110403) == 0x11110403);
     regs[0x113] = 0;  // color writes off: no channel written
     CHECK((PipelineKey(regs, false, true) >> 33 & 0xF) == 0);
     // depth: the function only while the test is on (else always), the write bit, the attachment
