@@ -436,6 +436,7 @@ static int Run(int argc, char** argv) {
     TouchCursor cursor;     // the controller's touch: right stick and settings' touch_pad
     bool look = false;      // the free camera's mouse: the right button held in the field, the pointer hidden meanwhile
     float look_x = 0, look_y = 0;  // its motion since the last frame
+    float look_from_x = 0, look_from_y = 0;  // where the pointer was, and goes back to
     bool pad_lost = false;  // a controller in use was unplugged: paused until one comes back or a key or button is pressed
 #endif
     if (skip_pictures) rt->Gpu().skip_picture = PerFrame(*rt, [n = 0]() mutable { return ++n % 2 == 0; });
@@ -468,7 +469,12 @@ static int Run(int argc, char** argv) {
             // loses focus or the field's controls stop
             const bool want = window && camera.on && rt->camera.Field() && !paused && !menu.Blocking() &&
                               (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
-            if (want != look) SDL_SetWindowRelativeMouseMode(win, look = want), look_x = look_y = 0;
+            if (want != look) {
+                if (want) SDL_GetMouseState(&look_from_x, &look_from_y);
+                SDL_SetWindowRelativeMouseMode(win, look = want);
+                if (!want && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS)) SDL_WarpMouseInWindow(win, look_from_x, look_from_y);
+                look_x = look_y = 0;
+            }
             if (look) rt->hid_input.looking = true, rt->hid_input.mouse_x = look_x, rt->hid_input.mouse_y = look_y;
             look_x = look_y = 0;
         }
