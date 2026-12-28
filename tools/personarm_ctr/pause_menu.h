@@ -21,7 +21,7 @@ namespace personarm::ctr {
 
 class PauseMenu {
 public:
-    enum Act { kNone, kLayout, kLauncher, kQuit };
+    enum Act { kNone, kLayout, kOverlay, kLauncher, kQuit };
     /// settings_path / cheats_path: the files the launcher writes ("" = not saved); cheats: the ones main runs each
     /// frame, swapped when the enhancements change; rt: the run, whose memory has a turned-off enhancement's control
     /// byte cleared and whose state the save states and Reset (back to this moment, before the first frame) take.
@@ -33,6 +33,8 @@ public:
     float Gain() const { return page_.edit.mute ? 0.0f : page_.edit.volume; }
     /// The free camera's settings, as the menu has them now.
     const CameraSettings& Camera() const { return page_.edit.camera; }
+    /// The settings as the menu has them now (single's overlay_size and overlay_corner).
+    const CtrSettings& Settings() const { return page_.edit; }
     /// The achievements setting as the menu has it now (on, quiet, off).
     const std::string& Achievements() const { return page_.edit.achievements; }
     /// An event of the window, between frames. True when the menu took it (or its F5-F8), so the game and the other
@@ -41,7 +43,8 @@ public:
     /// Open, or just closed with the key or button that closed it still down: the game gets no input.
     bool Blocking() const { return menu_.Blocking(); }
     /// Over the screens, before the present: builds the page and carries out what the player chose. `layout` and
-    /// `scale` are main's (F9 / F10 change them too); kLayout: the layout changed, main lays the screens out again.
+    /// `scale` are main's (F9 / F10 change them too); kLayout: the layout changed, main lays the screens out again;
+    /// kOverlay: single's bottom screen has another size or corner.
     Act Draw(std::string& layout, int& scale);
 
 private:

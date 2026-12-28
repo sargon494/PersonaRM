@@ -74,7 +74,8 @@ else in the file, such as volume or what the player changed in its menu, is kept
 
 | Launcher | Key | Default |
 |---|---|---|
-| **Screens**: Auto, Top over bottom, Side by side, Big top small bottom, Top screen only | `layout` | Auto: `top_only` with widescreen, else `stacked` (the runtime's default) |
+| **Screens**: Auto, Top over bottom, Side by side, Big top small bottom, Top screen only, Single screen (Native only; Classic gets `top_only`) | `layout` | Auto: `top_only` with widescreen, else `stacked` (the runtime's default) |
+| **Bottom screen**, with Single screen: size and corner | `[native]` `overlay_size`, `overlay_corner` | `medium`, `bottom_right` |
 | **Internal resolution** 1x-8x | `resolution` | 3x (the runtime's default) |
 | **Movies**: Sharp, Smooth, Off (square pixels) | `movie_filter` | `sharp`; read by Native's GPU renderer only |
 | **Widescreen** (below) | `top_shape` | `console` (5:3); `wide16x9` / `wide21x9` with widescreen |

@@ -1,12 +1,15 @@
 // Tests for src/ctr/settings: settings.toml keys, the cheat file the launcher writes (the SMT IV enhancements turned
 // on as cheats that write control bytes each frame), and the screen layouts. Synthetic text only, no game data.
 #undef NDEBUG
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <utility>
 
 #include "ctr/runtime/memory.h"
 #include "ctr/settings.h"
@@ -119,6 +122,39 @@ static void TestLayouts() {
     CHECK(NextLayout("stacked") == "side_by_side" && NextLayout("bottom_only") == "stacked" && NextLayout("?") == "stacked");
     CHECK(OtherScreen("top_only") == "bottom_only" && OtherScreen("stacked") == "stacked");
 
+    CHECK(NextLayout("large_top") == "single" && NextLayout("single") == "top_only" && OtherScreen("single") == "single");
+
+    // single: the top screen as large as the window lets it, at its own shape, and the overlay in the window's corners
+    l = LayoutScreens("single", "console");
+    CHECK(l.width == 400 && l.height == 240 && l.top.w == 400 && l.bottom.w == 0);  // hidden unless shown
+    const std::pair<float, float> kWindows[] = {{1920, 1080}, {800, 480}, {1024, 768}, {2560, 1080}, {500, 900}, {1, 1}, {0, 0}};
+    for (const char* shape : {"console", "wide16x9", "wide21x9"})
+        for (const auto& [ww, wh] : kWindows)
+            for (const char* size : {"small", "medium", "large"})
+                for (const char* corner : {"bottom_right", "bottom_left", "top_right", "top_left"}) {
+                    l = LayoutScreens("single", shape, {ww, wh, true, size, corner});
+                    const Rect &t = l.top, &b = l.bottom;
+                    CHECK(t.w == TopWidth(shape) && t.h == 240 && (l.width - t.w < 1 || l.height == 240));  // it fills one way
+                    CHECK(t.x >= 0 && std::fabs(t.x * 2 + t.w - l.width) < 0.01f && std::fabs(t.y * 2 + 240 - l.height) < 0.01f);
+                    if (wh > 0) CHECK(std::fabs(l.width - l.height * ww / wh) <= std::max(1.0f, ww / wh) + 0.01f);  // the window's shape
+                    CHECK(b.h == (size[0] == 's' ? 80 : size[0] == 'm' ? 120 : 160) && std::fabs(b.w * 3 - b.h * 4) < 0.01f);
+                    const bool left = std::strstr(corner, "left"), up = !std::strncmp(corner, "top", 3);
+                    CHECK(std::fabs((left ? b.x : l.width - b.x - b.w) - 4) < 0.01f && std::fabs((up ? b.y : l.height - b.y - b.h) - 4) < 0.01f);
+                    // its corner pixels, and just outside: nothing
+                    uint16_t x = 9999, y = 9999;
+                    CHECK(BottomPixel(l, b.x, b.y, &x, &y) && x == 0 && y == 0);
+                    CHECK(BottomPixel(l, b.x + b.w - 0.01f, b.y + b.h - 0.01f, &x, &y) && x == 319 && y == 239);
+                    CHECK(BottomPixel(l, b.x + b.w / 2 + 0.01f, b.y + b.h / 2 + 0.01f, &x, &y) && x == 160 && y == 120);
+                    CHECK(!BottomPixel(l, b.x - 0.01f, b.y, &x, &y) && !BottomPixel(l, b.x + b.w + 0.01f, b.y, &x, &y));
+                    CHECK(!BottomPixel(l, b.x, b.y - 0.01f, &x, &y) && !BottomPixel(l, b.x, b.y + b.h + 0.01f, &x, &y));
+                }
+    uint16_t bx = 0, by = 0;
+    CHECK(!BottomPixel(LayoutScreens("single", "console", {800, 480, false, "large", "top_left"}), 10, 10, &bx, &by));  // hidden: no touch
+    CHECK(BottomPixel(LayoutScreens("stacked", "console"), 40, 240, &bx, &by) && bx == 0 && by == 0);
+    ScreenPress press;  // a press belongs to the screen it began on until it is let go
+    CHECK(!press.Step(true, false) && !press.Step(true, true) && !press.Step(false, true));
+    CHECK(press.Step(true, true) && press.Step(true, false) && !press.Step(false, false));
+
     // the picture: a top screen with a red left half, the bottom one blue
     std::vector<uint32_t> top(400 * 240), bottom(320 * 240, 0xFFFF0000);
     for (int y = 0; y < 240; ++y)
@@ -142,6 +178,15 @@ static void TestNativeInput() {
     const CtrSettings bad = ParseSettings("[native]\nfast_forward_max = 99\nfast_forward_key = \"NoSuchKey\"\ntouch_pad = \"\"\n");
     CHECK(bad.fast_forward_max == 16 && bad.fast_forward_key == "Tab" && bad.touch_pad == "RightThumb");
     CHECK(ParseSettings("[native]\nfast_forward_max = 1\n").fast_forward_max == 2);
+
+    // single's bottom screen: the input that shows it, its size and corner; what the menu writes reads back
+    CHECK(d.layout == "stacked" && d.overlay_key == "KeyT" && d.overlay_pad == "LeftThumb" && d.overlay_size == "medium" && d.overlay_corner == "bottom_right");
+    CtrSettings o = ParseSettings("layout = \"single\"\n[native]\noverlay_key = \"KeyO\"\noverlay_pad = \"West\"\noverlay_size = \"large\"\noverlay_corner = \"top_left\"\n");
+    CHECK(o.layout == "single" && o.overlay_key == "KeyO" && o.overlay_pad == "West" && o.overlay_size == "large" && o.overlay_corner == "top_left");
+    o = ParseSettings(WriteSettings("[native]\noverlay_key = \"KeyO\"\n", o));
+    CHECK(o.layout == "single" && o.overlay_key == "KeyO" && o.overlay_size == "large" && o.overlay_corner == "top_left");
+    o = ParseSettings("[native]\noverlay_key = \"NoSuchKey\"\noverlay_size = \"huge\"\noverlay_corner = \"middle\"\n");
+    CHECK(o.overlay_key == "KeyT" && o.overlay_size == "medium" && o.overlay_corner == "bottom_right");
 
     TouchCursor c;
     CHECK(!c.Shown() && c.x == 160 && c.y == 120);

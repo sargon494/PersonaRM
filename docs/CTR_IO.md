@@ -52,7 +52,7 @@ personarm_ctr run <image> --native <library> --mute [--frames N] [--trace <file>
   held together open the in-game menu both hosts share (docs/SETTINGS.md, "In-game menu", for the keys, mouse and
   look). Paused: Resume, Reset (back to the moment before the first frame), Fullscreen, Save states (Slot 1-4 with
   "Saved N min ago" or "Empty", Save state, Load state; docs/CTR_RUNTIME.md, "Save states and Reset"), Settings, Back
-  to the launcher (when the launcher started the game) and Quit. Settings: Screens (layout, window size,
+  to the launcher (when the launcher started the game) and Quit. Settings: Screens (layout, with Single the bottom screen's size and corner, window size,
   and for SMT IV Widescreen, "Applies after restart"), Sound (volume, mute), Enhancements (SMT IV: EXP and Macca
   multipliers, Easy recruit), Controls and Controller (the bindings above: choose one, press a key or button; Esc
   cancels; the defaults). Layout, window size, sound, bindings and enhancements apply at once; an enhancement turned

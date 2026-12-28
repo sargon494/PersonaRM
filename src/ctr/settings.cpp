@@ -111,6 +111,10 @@ CtrSettings ParseSettings(const std::string& toml) {
             else if (key == "fast_forward_pad" && !v.empty()) s.fast_forward_pad = v;
             else if (key == "touch_pad" && !v.empty()) s.touch_pad = v;
             else if (key == "cursor_pad" && !v.empty()) s.cursor_pad = v;
+            else if (key == "overlay_key" && KeyScancode(v)) s.overlay_key = v;
+            else if (key == "overlay_pad" && !v.empty()) s.overlay_pad = v;
+            else if (key == "overlay_size" && (v == "small" || v == "medium" || v == "large")) s.overlay_size = v;
+            else if (key == "overlay_corner" && (v == "bottom_right" || v == "bottom_left" || v == "top_right" || v == "top_left")) s.overlay_corner = v;
             else if (key == "free_camera") s.camera.on = v != "false";
             else if (key == "camera_stick" && number) s.camera.stick = std::clamp(int(n), 25, 300);
             else if (key == "camera_mouse" && number) s.camera.mouse = std::clamp(int(n), 25, 300);
@@ -192,7 +196,8 @@ std::string WriteSettings(const std::string& toml, const CtrSettings& s) {
     }
     const std::vector<std::pair<std::string, std::string>> native = {  // what the menu changes of that table
         {"free_camera", s.camera.on ? "true" : "false"}, {"camera_stick", std::to_string(s.camera.stick)},
-        {"camera_mouse", std::to_string(s.camera.mouse)}, {"camera_invert_y", s.camera.invert_y ? "true" : "false"}};
+        {"camera_mouse", std::to_string(s.camera.mouse)}, {"camera_invert_y", s.camera.invert_y ? "true" : "false"},
+        {"overlay_size", "\"" + s.overlay_size + "\""}, {"overlay_corner", "\"" + s.overlay_corner + "\""}};
     return TomlSet(TomlSet(TomlSet(TomlSet(toml, "", top), "keys", keys), "pad", pad), "native", native);
 }
 
@@ -264,11 +269,23 @@ float TopWidth(const std::string& top_shape) {
     return 400.0f;
 }
 
-ScreenLayout LayoutScreens(const std::string& layout, const std::string& top_shape) {
+ScreenLayout LayoutScreens(const std::string& layout, const std::string& top_shape, const Overlay& overlay) {
     const float tw = TopWidth(top_shape);
     ScreenLayout l;
     if (layout == "side_by_side") l = {tw + 320, 240, {0, 0, tw, 240}, {tw, 0, 320, 240}};
-    else if (layout == "top_only") l = {tw, 240, {0, 0, tw, 240}, {}};
+    else if (layout == "single") {  // the picture has the window's shape, so the corners are the window's, bars included
+        float w = tw, h = 240;
+        if (overlay.window_w > 0 && overlay.window_h > 0) {  // whole units, never under the top screen's size
+            w = std::max(tw, std::ceil(240 * overlay.window_w / overlay.window_h - 0.01f));
+            h = std::max(240.0f, std::ceil(tw * overlay.window_h / overlay.window_w - 0.01f));
+        }
+        l = {w, h, {(w - tw) / 2, (h - 240) / 2, tw, 240}, {}};
+        if (overlay.shown) {
+            const float bh = overlay.size == "small" ? 80.0f : overlay.size == "large" ? 160.0f : 120.0f, bw = bh * 4 / 3, margin = 4;
+            const bool left = overlay.corner == "bottom_left" || overlay.corner == "top_left", up = overlay.corner == "top_left" || overlay.corner == "top_right";
+            l.bottom = {left ? margin : w - bw - margin, up ? margin : h - bh - margin, bw, bh};
+        }
+    } else if (layout == "top_only") l = {tw, 240, {0, 0, tw, 240}, {}};
     else if (layout == "bottom_only") l = {320, 240, {}, {0, 0, 320, 240}};
     else if (layout == "large_top") l = {tw + 160, 240, {0, 0, tw, 240}, {tw, 120, 160, 120}};
     else {  // stacked, and anything unknown
@@ -278,7 +295,15 @@ ScreenLayout LayoutScreens(const std::string& layout, const std::string& top_sha
     return l;
 }
 
-static const char* const kLayouts[] = {"stacked", "side_by_side", "large_top", "top_only", "bottom_only"};
+bool BottomPixel(const ScreenLayout& l, float x, float y, uint16_t* px, uint16_t* py) {
+    const Rect& b = l.bottom;
+    if (b.w <= 0 || x < b.x || x >= b.x + b.w || y < b.y || y >= b.y + b.h) return false;
+    *px = uint16_t(std::min((x - b.x) * 320 / b.w, 319.0f));
+    *py = uint16_t(std::min((y - b.y) * 240 / b.h, 239.0f));
+    return true;
+}
+
+static const char* const kLayouts[] = {"stacked", "side_by_side", "large_top", "single", "top_only", "bottom_only"};
 
 std::string NextLayout(const std::string& layout) {
     const auto at = std::find(std::begin(kLayouts), std::end(kLayouts), layout);

@@ -44,7 +44,7 @@ std::vector<Bind> g_binds;
 int g_circle[4] = {};  // scancodes of the circle pad's up, down, left, right
 std::vector<SDL_Gamepad*> g_pads;
 bool g_open = false;
-int g_ff_key = 0, g_ff_pad = -1, g_touch_pad = -1, g_cursor_pad = -1;  // the window's own inputs ([native])
+int g_ff_key = 0, g_ff_pad = -1, g_touch_pad = -1, g_cursor_pad = -1, g_overlay_key = 0, g_overlay_pad = -1;  // the window's own inputs ([native])
 } // namespace
 
 bool SdlInputOpen(const CtrSettings& s) {
@@ -61,6 +61,8 @@ bool SdlInputOpen(const CtrSettings& s) {
     g_ff_pad = SdlPadButton(s.fast_forward_pad);
     g_touch_pad = SdlPadButton(s.touch_pad);
     g_cursor_pad = SdlPadButton(s.cursor_pad);
+    g_overlay_key = KeyScancode(s.overlay_key);
+    g_overlay_pad = SdlPadButton(s.overlay_pad);
     if (g_open) return true;
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) return false;
     int n = 0;
@@ -95,23 +97,26 @@ HidInput SdlInputRead() {
     return in;
 }
 
-// After SdlInputRead in the same frame (its events pumped): fast-forward held, the right stick (the
+// After SdlInputRead in the same frame (its events pumped): fast-forward and the overlay's input held, the right stick (the
 // camera's or the touch cursor's), the buttons of that cursor, and a finger on a controller's touchpad (DualShock 4, DualSense) as a touch of its own.
 SdlHostInput SdlHostRead() {
     SdlHostInput in;
     if (!g_open) return in;
     int nkeys = 0;
     const bool* keys = SDL_GetKeyboardState(&nkeys);
-    in.fast_forward = keys && g_ff_key > 0 && g_ff_key < nkeys && keys[g_ff_key];
+    auto down = [&](int sc) { return keys && sc > 0 && sc < nkeys && keys[sc]; };
+    in.fast_forward = down(g_ff_key);
+    in.overlay = down(g_overlay_key);
     for (SDL_Gamepad* g : g_pads) {
         in.fast_forward |= SdlPadDown(g, g_ff_pad);
         in.tap |= SdlPadDown(g, g_touch_pad);
         in.cursor |= SdlPadDown(g, g_cursor_pad);
+        in.overlay |= SdlPadDown(g, g_overlay_pad);
         const float x = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX) / 32767.0f, y = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) / 32767.0f;
         if (x * x + y * y > in.stick_x * in.stick_x + in.stick_y * in.stick_y) in.stick_x = x, in.stick_y = y;
-        bool down = false;
+        bool finger = false;
         float fx = 0, fy = 0;
-        if (!in.finger && SDL_GetNumGamepadTouchpads(g) > 0 && SDL_GetGamepadTouchpadFinger(g, 0, 0, &down, &fx, &fy, nullptr) && down)
+        if (!in.finger && SDL_GetNumGamepadTouchpads(g) > 0 && SDL_GetGamepadTouchpadFinger(g, 0, 0, &finger, &fx, &fy, nullptr) && finger)
             in.finger = true, in.finger_x = fx, in.finger_y = fy;
     }
     return in;
