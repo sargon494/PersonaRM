@@ -124,6 +124,11 @@ std::vector<uint8_t> SaveState(Runtime& rt);
 /// Puts a state back; false with a message, the runtime untouched, for a state of another game, another version of
 /// it, another PersonaRM, or a damaged one.
 bool LoadState(Runtime& rt, const std::vector<uint8_t>& state, std::string* err);
+/// SaveState in two halves, for the autosave: the machine into `out` (its memory kept) at a frame's end, and the
+/// checksum, which another thread can do before writing.
+void CaptureState(Runtime& rt, std::vector<uint8_t>& out);
+void SealState(std::vector<uint8_t>& state);
+bool WriteStateFile(const std::vector<uint8_t>& state, const std::string& path, std::string* err);
 /// The same with a file, written whole or not at all.
 bool SaveStateFile(Runtime& rt, const std::string& path, std::string* err);
 bool LoadStateFile(Runtime& rt, const std::string& path, std::string* err);

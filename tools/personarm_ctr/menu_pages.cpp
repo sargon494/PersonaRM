@@ -51,6 +51,7 @@ void Paused(ui::Menu& m, CtrMenu& p) {
         m.Choice("Slot", &p.slot, {"SLOT 1", "SLOT 2", "SLOT 3", "SLOT 4"}, age < 0 ? "Empty" : "Saved " + host::AgoText(age));
         if (m.Button("Save state")) p.action = "save_state";
         if (m.Button("Load state")) p.action = "load_state";
+        if (const int64_t a = p.autosave_age ? p.autosave_age() : -1; a >= 0 && m.Button("Load autosave", host::AgoText(a))) p.action = "load_autosave";
         m.Section("Game");
     }
     if (m.Button("Settings")) m.Push("settings");
@@ -72,6 +73,7 @@ void SettingsPage(ui::Menu& m, CtrMenu& p) {
     for (int i = 0; i < 3; ++i) if (p.edit.achievements == kModes[i]) a = i;
     if (m.Choice("Achievements", &a, {"ON", "NO POP-UP", "OFF"}, a == 2 ? "Nothing is tracked" : a == 1 ? "Tracked without the pop-up" : ""))
         p.edit.achievements = kModes[a], p.changed.push_back("achievements");
+    if (p.autosave && m.Toggle("Autosave", &p.edit.autosave, "On a new map, every 5 minutes and on quit")) p.changed.push_back("autosave");
 }
 
 void Screens(ui::Menu& m, CtrMenu& p) {

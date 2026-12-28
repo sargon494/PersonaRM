@@ -11,6 +11,7 @@
 #include <memory>
 #include <utility>
 
+#include "ctr/autosave.h"
 #include "ctr/runtime/memory.h"
 #include "ctr/settings.h"
 
@@ -18,6 +19,45 @@ using namespace personarm::ctr;
 
 static int g_checks = 0;
 #define CHECK(c) do { ++g_checks; if (!(c)) { std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); std::abort(); } } while (0)
+
+// The autosave: on unless turned off, and due only once the field was walked in (docs/CTR_RUNTIME.md "Autosave").
+static void TestAutosave() {
+    CHECK(ParseSettings("").autosave && !ParseSettings("[native]\nautosave = false\n").autosave);
+    CtrSettings off;
+    off.autosave = false;
+    CHECK(!ParseSettings(WriteSettings("", off)).autosave);
+    CHECK(GameSignOf(0x00040000000E5C00ull).field && GameSignOf(0x0004000000088A00ull).battle && !GameSignOf(0x000400000019A200ull).field);
+    constexpr uint32_t kPointer = 0x1000, kBattle = 0x1004, kObject = 0x2000;
+    uint32_t object = 0, battle = 0, state = 0x57, map = 10;
+    auto read = [&](uint32_t a) { return a == kPointer ? object : a == kBattle ? battle : a == kObject + 0x24 ? state : a == kObject + 0x2C ? map : 0u; };
+    AutosaveTrigger t;
+    t.sign = {kPointer, kBattle};
+    const uint32_t every = personarm::host::AutosaveClock::kTimed;
+    int64_t now = 1000;
+    auto frames = [&](uint32_t n) { int due = 0; while (n--) due += t.Due(read, now); return due; };
+    CHECK(frames(every + 1) == 0 && !t.InGame());                     // the title menu: no field object
+    object = kObject;
+    CHECK(frames(every + 1) == 0 && !t.InGame());                     // a field that has not been walked yet
+    state = 0x15;
+    CHECK(frames(1) == 0 && t.InGame() && frames(every - 2) == 0 && frames(1) == 1);
+    state = 0x57, map = 11, now += 100;
+    CHECK(frames(10) == 0);                                           // the next map still loading
+    state = 0x15;
+    CHECK(frames(1) == 1);                                            // walking in it
+    map = 12;
+    CHECK(frames(10) == 0);                                           // at most one a minute
+    now += 60;
+    CHECK(frames(1) == 0);                                            // the change was seen then, not kept for later
+    state = 0x18;                                                     // the field's menus count as play
+    CHECK(frames(every) == 1 && t.InGame());
+    object = 0, battle = 0x3000;                                      // and so do battles
+    CHECK(frames(every) == 1 && t.InGame());
+    object = kObject, battle = 0;
+    t.Forget(), state = 0x15, map = 3, now += 100;
+    CHECK(frames(1) == 0 && t.InGame());                              // a loaded state is not a change of map
+    object = 0;
+    CHECK(frames(every + 1) == 0 && !t.InGame());                     // the title again: neither object
+}
 
 static void TestSettings() {
     const CtrSettings d = ParseSettings("");
@@ -202,6 +242,7 @@ static void TestNativeInput() {
 int main() {
     TestNativeInput();
     TestSettings();
+    TestAutosave();
     TestControls();
     TestCheats();
     TestLayouts();

@@ -627,6 +627,26 @@ hidden window, `PRM_MENU_AT`/`PRM_MENU_NAV`) at frame 200, then 450 frames: the 
 a fresh run of 450 frames; Save state and Load state there wrote and read `states/slot1.state`. With
 `--skip-pictures` the frames after a load differ (the sound does not): its every-other counter is the frontend's and
 starts again, so other pictures are skipped.
+## Autosave
+
+`[native] autosave` (default on; the pause menu's Settings, the launcher's SMT IV page). One more state,
+`<save dir>/states/autosave.state`, apart from the slots and the game's save data (`src/ctr/autosave.h`,
+`tools/personarm_ctr/autosaver.h`, tested by `unit_test_ctr_settings`); the pause menu's **Load autosave** (with its
+age) loads it as Load state loads a slot, with the same checks.
+
+- **When**: on a new map (at most once a minute), after 5 minutes of play (paused time does not count; the count starts
+  again after a load or Reset) and on quitting. Only once the field has been walked in since the boot or the last load,
+  so not in the title menu, the opening or a new game before its first field. Time counts, and quitting saves, in the
+  field (its menus too) and in battles; not on the town maps or in scenes outside them.
+- **Which games**: SMT IV USA and Japan. The sign that a game is running is its field object (docs/SMT4_MAP_TOUR.md:
+  its state and map), at `0x447E28` (USA) / `0x448C98` (Japan), or its battle object, at `0x49356C` / `0x49456C`; both
+  are 0 at the title menu. Japan's words were found by matching the code that reads them in its `code.bin` and have not
+  been checked in a running game. Apocalypse has no autosave yet: no such sign has been found and checked in it.
+- **Cost**: the state is copied between two frames; its CRC-32 and the file (`.tmp`, then a rename) are another
+  thread's work.
+- **Runs**: headless and `--hidden` runs write it only with `PRM_AUTOSAVE` set.
+- The launcher's backups leave it out, as Persona 2's.
+
 ## The host stack, movies on the GPU renderer, leaving a run
 
 **The host stack.** Guest calls are C calls (the ABI above), so the game's call chains nest on the main thread's

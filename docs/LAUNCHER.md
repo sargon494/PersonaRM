@@ -94,6 +94,10 @@ that are not function entries) and does nothing until its control byte is writte
 cheats in `<data>/ctr/<title>/data/cheats/<title>.txt` (`smt4_cheats`, `cheats_merge`): its own named entries are
 replaced at each PLAY, the player's other cheats are kept. So toggling one never re-prepares the game; the overrides and patches are part of the preparation's key.
 
+**Autosave** (SMT IV USA and Japan, under FILES; `ctr.autosave`, on by default): "Autosave on a new map, every 5
+minutes and on quit", written as `[native]` `autosave` (docs/CTR_RUNTIME.md, "Autosave"). Native only. Backups leave
+the autosave file out.
+
 **HD textures** (`ctr.hd_textures` / `ctr.dump_textures` in `launcher.json`): **Use the texture pack** on/off, the
 pack found in `<data>/ctr/<title>/data/mods/<title>/textures/` (its name from `pack.json`'s `name`, else its
 `description`; how many PNGs, normal maps not counted, and their size; walked at most every 2 s, `pack_info`), **Open

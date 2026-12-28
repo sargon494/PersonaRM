@@ -39,25 +39,29 @@ bool IsWidescreen(const Cheat& c) { return c.name.rfind("Widescreen", 0) == 0; }
 } // namespace
 
 PauseMenu::PauseMenu(SDL_Renderer* r, const CtrSettings& s, std::string settings_path, std::string cheats_path, uint64_t title_id,
-                     std::vector<Cheat>* cheats, Runtime* rt)
-    : ren_(r), settings_path_(std::move(settings_path)), cheats_path_(std::move(cheats_path)), cheats_(cheats), rt_(rt) {
+                     std::vector<Cheat>* cheats, Runtime* rt,
+                     Autosaver* autosave)
+    : ren_(r), settings_path_(std::move(settings_path)), cheats_path_(std::move(cheats_path)), cheats_(cheats), rt_(rt), autosave_(autosave) {
     const CtrTitle* title = FindCtrTitle(title_id);
     page_.title = title ? title->name : "3DS game";
     page_.how = "Native engine: running its recompiled code";
     page_.from_launcher = std::getenv("PRM_LAUNCHER") != nullptr;
     page_.enhancements = title && title->enhancements;
     page_.camera = rt && rt->camera.available;
+    page_.autosave = GameSignOf(title_id).field != 0;
     page_.edit = s;
     page_.started_shape = s.top_shape;
     saved_layout_ = s.layout;
     if (!cheats_path_.empty()) page_.cheats = ReadFile(cheats_path_);
     page_.states = r && rt;
     if (page_.states) boot_ = SaveState(*rt);
-    page_.slot_age = [this](int slot) -> int64_t {
+    auto age = [](const std::string& path) -> int64_t {
         std::error_code ec;
-        const auto t = std::filesystem::last_write_time(std::filesystem::u8path(SlotPath(slot)), ec);
+        const auto t = std::filesystem::last_write_time(std::filesystem::u8path(path), ec);
         return ec ? -1 : std::chrono::duration_cast<std::chrono::seconds>(std::filesystem::file_time_type::clock::now() - t).count();
     };
+    page_.slot_age = [this, age](int slot) { return age(SlotPath(slot)); };
+    if (page_.states && page_.autosave) page_.autosave_age = [this, age] { return age(autosave_->path); };
 }
 
 std::string PauseMenu::SlotPath(int slot) const {
@@ -71,7 +75,11 @@ void PauseMenu::Notify(const std::string& text) {  // the log and, for a few sec
 }
 
 void PauseMenu::State(const std::string& action) {
-    const std::string slot = "slot " + std::to_string(page_.slot + 1), path = SlotPath(page_.slot);
+    const bool automatic = action == "load_autosave";
+    const std::string slot = automatic ? "the autosave" : "slot " + std::to_string(page_.slot + 1);
+    const std::string path = automatic ? autosave_->path : SlotPath(page_.slot);
+    if (action != "save_state") autosave_->trigger.Forget();
+    if (automatic) autosave_->Wait();
     std::string err;
     if (action == "reset") {
         if (LoadState(*rt_, boot_, &err)) Notify("reset");
@@ -79,7 +87,7 @@ void PauseMenu::State(const std::string& action) {
     } else if (action == "save_state") {
         if (SaveStateFile(*rt_, path, &err)) Notify("saved to " + slot);
         else Notify("could not save " + slot + ": " + err);
-    } else if (page_.slot_age(page_.slot) < 0) {
+    } else if (!automatic && page_.slot_age(page_.slot) < 0) {
         Notify("could not load: " + slot + " is empty");
     } else {
         if (LoadStateFile(*rt_, path, &err)) Notify("loaded " + slot);
@@ -161,7 +169,7 @@ PauseMenu::Act PauseMenu::Draw(std::string& layout, int& scale) {
     if (qa_at && shot && !(qa_nav && qa_nav[qa_nav_at_]))
         if (SDL_Surface* s = SDL_RenderReadPixels(ren_, nullptr)) SDL_SaveBMP(s, shot), SDL_DestroySurface(s), act = kQuit;
     if (page_.action == "resume") menu_.Close();
-    else if (page_.action == "reset" || page_.action == "save_state" || page_.action == "load_state") {
+    else if (page_.action == "reset" || page_.action == "save_state" || page_.action == "load_state" || page_.action == "load_autosave") {
         State(page_.action);
         if (page_.action != "save_state") menu_.Close();  // back in the game, at the moment loaded
     }

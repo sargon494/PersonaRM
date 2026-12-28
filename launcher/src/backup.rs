@@ -54,7 +54,8 @@ fn collect(roots: &[Root]) -> Vec<(usize, PathBuf, PathBuf)> {
             let (p, r) = (e.path(), rel.join(e.file_name()));
             if p.is_dir() {
                 walk(&p, &r, i, out);
-            } else if p.is_file() {
+            } else if p.is_file() && !e.file_name().to_string_lossy().starts_with("autosave.state") {
+                // 3DS autosave: changes all the time; slots and saves are backed up
                 out.push((i, p, r));
             }
         }

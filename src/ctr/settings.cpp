@@ -119,6 +119,7 @@ CtrSettings ParseSettings(const std::string& toml) {
             else if (key == "camera_stick" && number) s.camera.stick = std::clamp(int(n), 25, 300);
             else if (key == "camera_mouse" && number) s.camera.mouse = std::clamp(int(n), 25, 300);
             else if (key == "camera_invert_y") s.camera.invert_y = v == "true";
+            else if (key == "autosave") s.autosave = v != "false";
             continue;
         }
         if (!table.empty()) continue;
@@ -197,7 +198,7 @@ std::string WriteSettings(const std::string& toml, const CtrSettings& s) {
     const std::vector<std::pair<std::string, std::string>> native = {  // what the menu changes of that table
         {"free_camera", s.camera.on ? "true" : "false"}, {"camera_stick", std::to_string(s.camera.stick)},
         {"camera_mouse", std::to_string(s.camera.mouse)}, {"camera_invert_y", s.camera.invert_y ? "true" : "false"},
-        {"overlay_size", "\"" + s.overlay_size + "\""}, {"overlay_corner", "\"" + s.overlay_corner + "\""}};
+        {"overlay_size", "\"" + s.overlay_size + "\""}, {"overlay_corner", "\"" + s.overlay_corner + "\""}, {"autosave", s.autosave ? "true" : "false"}};
     return TomlSet(TomlSet(TomlSet(TomlSet(toml, "", top), "keys", keys), "pad", pad), "native", native);
 }
 
