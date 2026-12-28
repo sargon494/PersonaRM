@@ -237,7 +237,7 @@ What the release and the player's PC do now, still on Zakuro:
   (`CompileGameCode`, one `TCCState`, `-nostdlib`, TinyCC serialises compiles within a process anyway) into
   `<dir>/smt4.dll` (`.so`), with our own `src/ctr/recomp.h` written over the generated one (same layout and
   `RECOMP_ABI 4`, no libc headers: `stdint.h`, `string.h`, `math.h`, `time.h` are it too; plain loads and stores;
-  the `__builtin_bswap32` / `__builtin_clz` shim; `sqrtf`/`sqrt` as `sqrtss`/`sqrtsd`), the five `kCodePatches`
+  the `__builtin_bswap32` / `__builtin_clz` shim; `sqrtf`/`sqrt` as `sqrtss`/`sqrtsd`), the nine `kCodePatches`
   applied in memory, and a little support code (`memcpy`/`memset`/`memmove`, `__chkstk` and the DLL entry on Win64;
   the overrides' `GetTickCount64` is imported from kernel32, `clock_gettime` resolves from the runtime's C library on
   Linux). The C (194 MiB) is deleted afterwards unless `--keep-c`. The key in `<dir>/smt4.key` is a SHA-256 of the
@@ -426,11 +426,51 @@ options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr
   ends. `resolution` (1-8, default 3) is the internal resolution the GPU renderer draws at (`--resolution`), and
   `native_renderer` (`gpu`, the default, or `software`) picks the renderer (`--renderer`; Classic's own `renderer`
   key is left to it), docs/CTR_GPU.md.
+- **settings.toml's `[native]` table** (the window only; Classic does not read it): `fast_forward_max` (2-16,
+  default 4), `fast_forward_key` (default `Tab`) and `fast_forward_pad` (default `RightTrigger2`, R2 / RT): while
+  either is held the window paces up to that many frames per console frame, shows one picture in that many and drops
+  the sound (never played pitched up). Only the host's pacing changes: the emulated frames, and with `--fixed-clock`
+  the clock, are the same. `touch_pad` (default `RightThumb`, R3): the right stick moves a cursor over the bottom
+  screen (a cross, hidden two seconds after its last use) and that button touches there; a finger on a controller's
+  touchpad (DualShock 4, DualSense) touches its spot; the mouse's left button still touches as before and wins over
+  both. A controller in use that is unplugged pauses the game with a note in the corner, until a controller is
+  plugged in or a key or button is pressed. The launcher's 3DS Controls section sets these keys. The free camera's
+  (`free_camera`, `camera_stick`, `camera_mouse`, `camera_invert_y`, `cursor_pad`) are below.
 - **`<data>/cheats/<TITLEID>.txt`** (Citra's format): the cheats that are on run once a frame before the frame, as
   Classic runs them. The launcher's enhancements are such cheats: each writes its control byte (`0x004EFF00`-`05`),
   which the overrides prepare compiled in (`games/smt4/overrides`) read, so Widescreen 16:9 / 21:9, Hero and Demon
   EXP, Macca and Easy Recruit work as on Classic. Only plain writes (code types 0, 1 and 2) run; a cheat with other
   lines is skipped with a message.
+
+### Free camera
+
+SMT IV USA 1.0 only: the right stick, or the mouse while its right button is held, turns and tilts the field camera
+(`src/ctr/camera.{h,cpp}`, adapted from the rig of mido, THIRD_PARTY_NOTICES.md; `unit_test_ctr_camera`).
+
+- **How.** The game orbits the player at a yaw angle, tests that position against the walls and eases the view to it.
+  Four `kCodePatches` call `smt4_camera`, which calls the pointer `smt4_camera_hook` the library exports: at the start
+  and end of the field's controls (0x002D1DA0, 0x002D27EC), the end of the smaller character controller's
+  (0x00264638) and the camera's placing (0x00276CAC). The hook adds the turn to the yaw, where L and R add theirs, and
+  the tilt as the height the game adds on slopes, inside the game's own limits. Orbit, walls, easing and the walking
+  direction stay the game's. They are calls at instructions rather than around the functions, because a function can
+  stop midway for its budget and go on later; the interpreter's loop calls the same hook at the same addresses.
+- **When.** Only while the field's controls run and nothing locks them (the three flags the game itself checks), so
+  not in battles, menus or scenes. Without camera input nothing is written to the game's memory, and with the option
+  off never. The runtime sets the pointer only when the code's hash is that version's (`kCameraCodeHash`); on any
+  other game or version the camera and its menu page do not exist.
+- **Controls.** 165 degrees a second to turn and 85 to tilt at full deflection and 100%, dead zone 0.18; a mouse
+  count is 0.12 degrees. B, which centres the view, also levels it. In the field the right stick is the camera's and
+  `cursor_pad` (default `LeftTrigger2`) held gives it to the touch cursor; everywhere else, and with the camera off,
+  it is the cursor's. The pointer is captured only while the right button is held, and is back when it is let go, a
+  menu opens, the window loses focus or the field's controls stop.
+- **Preparation.** The patches are part of the library, so the first PLAY after the update prepares it again by itself.
+- Input scripts take `stick x y` and `mouse x y` (motion each frame), to test it headless.
+
+Checked headless on a save in Naraku (USA): turning, tilting to both limits beside a wall, walking after a turn, a
+battle and its return, the game's menu. The whole machine after 300 frames of walking, L and R is byte-identical
+without camera input, with the option off and the stick held, and with a library without the hooks; so is it in a
+battle and in the menu with the stick held or not. The same turn all interpreted (61 million instructions) draws the
+same pictures as compiled. Not met yet in the game: the smaller character controller (unit test only).
 
 Checked headless (USA, `--fixed-clock`, the title menu script of the section above, 2,400 frames): with the
 Widescreen 16:9 cheat the opening's 3D notice is drawn with a wider view (628 more triangles over the run, frames from
@@ -687,9 +727,24 @@ door. A warp to the overworld (map 41) from Naraku loads its streets but leaves 
 the ground even with his position poked (`0x4BCCEC`..`0x4BCD18`, four copies): not a story step, left out. The map
 tour (docs/SMT4_MAP_TOUR.md) loads every field area, overworld included, without playing there.
 
-Seen on the way, the same on both renderers (so not a renderer's difference; real hardware would tell whether it
-is the game's look): the demons walking the field are drawn as blocks of cyan and white noise, and the bottom
-screen in Naraku is grey static with a few dots (the map app is not installed yet at this point of the story?).
+Seen on the way, the same on both renderers: the demons walking the field are drawn as blocks of cyan and white
+noise. That is the game's look: `--dump-textures` in a battle shows the field symbol's texture (ETC1A4, 128x128) is
+itself an atlas of cyan and white blocks, decoded with clean edges, and the Centaur's portrait (ETC1A4, 256x256) a
+clean teal picture. The beach dream (the owner's slot 2, frame ~18,900) is blocky for the same reason: its background
+texture (ETC1, 512x256) has the blocks in it.
+
+**Further, from the owner's state on Naraku's 1st stratum** (Training I and II done, the Final Training Exercise:
+"an item hidden on the 2nd stratum, back to Aquila Statue Plaza"): the doors with a red "!" (west of the central
+ring, west of the hub at (-722, 1584)) say "The door is locked"; the west corridor ends at a "!" on the floor at
+(-1492, -1608). The way down is the stairs north of the west corridor: from (-500, -1580) north to (-450, -2400),
+round the top to (190, -2594), where the game loads the 2nd stratum (`m010_03`, "Naraku - 2nd Stratum", ~250 frames,
+arriving at (-1500, -4950)). There, south along the corridor to a door at (-2550, -2020) ("Enter"), into the south
+room; field battles on the way are won with A. The floor map misses the stairs and the stairs' room, so those
+stretches are walked with `nav.py --direct`. Not reached yet: the hidden item, the way back, the shop, fusion.
+
+Measured there (USA, `--fixed-clock`, 600 frames, the owner's PC while other runs used the GPU): GPU renderer 3x
+109-133 fps (1st stratum, 2nd stratum, a battle), software 18-35 fps. A run with the GPU renderer now starts in
+about 1 s instead of 24 s (the D3D12 shaders are built with the program, docs/GPU_RENDERER.md).
 
 Known issues on the way (repro: step or tour command, frame):
 

@@ -171,6 +171,7 @@ struct HostOptions {
     std::string fmv_fill;           // --fmv-fill off|zoom|stretch (empty = the settings file decides)
     std::string widescreen_edges;   // --widescreen-edges off|glow (empty = the settings file decides)
     std::string fmv_quality;        // --fmv-quality original|enhanced (empty = the settings file decides)
+    std::string texture_filter;     // --texture-filter off|smooth|smooth_mip (empty = the settings file decides)
     std::string glyphs;             // --glyphs auto|playstation|xbox|nintendo|off (empty = the settings file decides)
     std::string memcard[2];         // --memcard1/2: raw .mcd per slot, empty = no card
     uint64_t max_frames = 0, dump_from = 0, dump_to = 0;
@@ -193,6 +194,7 @@ struct HostOptions {
     std::string record_input;       // --record-input F: write the played pad presses as an --input-script
     bool skip_fmv = false;          // --skip-fmv: every movie ends at once (false = the settings file decides)
     bool fast_loading = false;      // --fast-loading: faster CD data reads (false = the settings file decides)
+    bool true_color = false;        // --true-color: 24-bit colour, no dithering (false = the settings file decides)
     bool pgxp = false;              // --pgxp: PGXP-style vertex precision (false = the settings file decides)
     bool stats = false, unthrottled = false, hidden = false;
 };

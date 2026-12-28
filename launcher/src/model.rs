@@ -99,6 +99,8 @@ pub struct LauncherConfig {
     pub check_updates: bool,
     /// Make every launcher transition instant.
     pub reduce_motion: bool,
+    /// Backups of saves and settings kept per game (`backup`), made before each game starts; 0 = none.
+    pub backup_keep: u32,
     pub games: Vec<Game>,
     /// Extra folders the user picked for "Find my discs".
     pub scan_dirs: Vec<String>,
@@ -108,6 +110,8 @@ pub struct LauncherConfig {
     pub disc_cache: crate::disc::Cache,
     /// 3DS games: window scale (`--scale`), 0 = the runtime's own setting.
     pub ctr_scale: u32,
+    /// The latest unlock time (unix seconds) the achievements page has shown: newer ones badge its button.
+    pub ach_seen: u64,
     /// 3DS games: screens and enhancements, written to the runtime's files before each PLAY (`ctr_apply`).
     pub ctr: CtrOptions,
 }
@@ -137,16 +141,27 @@ pub struct CtrOptions {
     pub dump_textures: bool,
     /// How Native's GPU renderer enlarges the movies (settings.toml's `movie_filter`): "sharp", "smooth" or "off".
     pub movie_filter: String,
-    /// The controls, both engines: input of `CTR_INPUTS` -> keyboard code ("KeyW") / controller button ("South").
+    /// settings.toml's `achievements`, every 3DS game: "on", "quiet" (tracked, no pop-up) or "off".
+    pub achievements: String,
+    /// The controls, both engines: input of `CTR_INPUTS` -> keyboard code ("KeyW") / controller button ("South");
+    /// also Native's window inputs, `CTR_HOST_INPUTS`.
     pub keys: BTreeMap<String, String>,
     pub pad: BTreeMap<String, String>,
+    /// Native: held fast-forward's speed, 2-16 times the console's (settings.toml's [native] fast_forward_max).
+    pub ff_max: u32,
+    /// Native, SMT IV: the free camera on the right stick and the mouse, its sensitivities in % (25-300) and up/down
+    /// swapped (settings.toml's [native] free_camera, camera_stick, camera_mouse, camera_invert_y).
+    pub free_camera: bool,
+    pub camera_stick: u32,
+    pub camera_mouse: u32,
+    pub camera_invert_y: bool,
 }
 
 impl Default for CtrOptions {
     fn default() -> Self {
-        let keys = CTR_INPUTS.iter().map(|i| (i.0.to_string(), i.2.to_string())).collect();
-        let pad = CTR_INPUTS.iter().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
-        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), keys, pad }
+        let keys = ctr_all().filter(|i| !i.2.is_empty()).map(|i| (i.0.to_string(), i.2.to_string())).collect();
+        let pad = ctr_all().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
+        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), achievements: "on".into(), keys, pad, ff_max: 4, free_camera: true, camera_stick: 100, camera_mouse: 100, camera_invert_y: false }
     }
 }
 
@@ -162,6 +177,18 @@ pub const CTR_INPUTS: [(&str, &str, &str, &str); 16] = [
     ("circle_up", "Circle pad up", "KeyW", ""), ("circle_down", "Circle pad down", "KeyS", ""),
     ("circle_left", "Circle pad left", "KeyA", ""), ("circle_right", "Circle pad right", "KeyD", ""),
 ];
+
+/// Native's window inputs, as `CTR_INPUTS` ("" = none): settings.toml's [native] table, which Classic does not read.
+pub const CTR_HOST_INPUTS: [(&str, &str, &str, &str); 3] = [
+    ("fast_forward", "Fast-forward (hold)", "Tab", "RightTrigger2"),
+    ("touch", "Touch at the cursor", "", "RightThumb"),
+    ("cursor", "Right stick moves the cursor (hold)", "", "LeftTrigger2"),
+];
+
+/// The console's inputs, then Native's window ones.
+pub fn ctr_all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str, &'static str)> {
+    CTR_INPUTS.iter().chain(CTR_HOST_INPUTS.iter())
+}
 
 /// Keys the games' windows keep: Esc the menu, F9 / F10 the screens, F11 fullscreen; F1 pause, F5 / F8 states (Classic).
 pub const CTR_RESERVED_KEYS: [&str; 7] = ["Escape", "F1", "F5", "F8", "F9", "F10", "F11"];
@@ -210,11 +237,11 @@ pub fn ctr_key_label(code: &str) -> Option<String> {
 impl CtrOptions {
     /// An input's key or button, its default when the saved one is missing or not one the runtimes take.
     pub fn key(&self, input: &str) -> String {
-        let d = CTR_INPUTS.iter().find(|i| i.0 == input).map_or("", |i| i.2);
+        let d = ctr_all().find(|i| i.0 == input).map_or("", |i| i.2);
         self.keys.get(input).filter(|k| ctr_key_label(k).is_some()).map_or(d, |k| k.as_str()).to_string()
     }
     pub fn button(&self, input: &str) -> String {
-        let d = CTR_INPUTS.iter().find(|i| i.0 == input).map_or("", |i| i.3);
+        let d = ctr_all().find(|i| i.0 == input).map_or("", |i| i.3);
         self.pad.get(input).filter(|b| !d.is_empty() && CTR_PAD_BUTTONS.iter().any(|p| p.0 == b.as_str())).map_or(d, |b| b.as_str()).to_string()
     }
 
@@ -226,10 +253,10 @@ impl CtrOptions {
             return Err(format!("{label} is kept by the game window (menu, screens, fullscreen)"));
         }
         let old = self.key(input);
-        if !CTR_INPUTS.iter().any(|i| i.0 == input) {
+        if !ctr_all().any(|i| i.0 == input && !i.2.is_empty()) {
             return Err("unknown input".into());
         }
-        if let Some(other) = CTR_INPUTS.iter().find(|i| i.0 != input && self.key(i.0) == code) {
+        if let Some(other) = ctr_all().find(|i| i.0 != input && self.key(i.0) == code) {
             self.keys.insert(other.0.into(), old);
         }
         self.keys.insert(input.into(), code.into());
@@ -241,11 +268,11 @@ impl CtrOptions {
         if !CTR_PAD_BUTTONS.iter().any(|p| p.0 == button) {
             return Err(format!("{button} opens the menu or is not a button"));
         }
-        if !CTR_INPUTS.iter().any(|i| i.0 == input && !i.3.is_empty()) {
+        if !ctr_all().any(|i| i.0 == input && !i.3.is_empty()) {
             return Err("that input is on the left stick".into());
         }
         let old = self.button(input);
-        if let Some(other) = CTR_INPUTS.iter().find(|i| i.0 != input && !i.3.is_empty() && self.button(i.0) == button) {
+        if let Some(other) = ctr_all().find(|i| i.0 != input && !i.3.is_empty() && self.button(i.0) == button) {
             self.pad.insert(other.0.into(), old);
         }
         self.pad.insert(input.into(), button.into());
@@ -255,9 +282,10 @@ impl CtrOptions {
     /// Inputs that share a key or a button (a hand-edited launcher.json): (input, input).
     pub fn ctr_conflicts(&self) -> Vec<(&'static str, &'static str)> {
         let mut out = Vec::new();
-        for (n, a) in CTR_INPUTS.iter().enumerate() {
-            for b in &CTR_INPUTS[n + 1..] {
-                if self.key(a.0) == self.key(b.0) || (!a.3.is_empty() && !b.3.is_empty() && self.button(a.0) == self.button(b.0)) {
+        let all: Vec<_> = ctr_all().collect();
+        for (n, a) in all.iter().enumerate() {
+            for b in &all[n + 1..] {
+                if (!a.2.is_empty() && self.key(a.0) == self.key(b.0)) || (!a.3.is_empty() && !b.3.is_empty() && self.button(a.0) == self.button(b.0)) {
                     out.push((a.0, b.0));
                 }
             }
@@ -279,10 +307,12 @@ impl Default for LauncherConfig {
             resolution: 1,
             check_updates: true,
             reduce_motion: false,
+            backup_keep: 5,
             scan_dirs: Vec::new(),
             scanned: false,
             disc_cache: Default::default(),
             ctr_scale: 0,
+            ach_seen: 0,
             ctr: CtrOptions::default(),
             games: vec![Game {
                 name: "Persona 2: Eternal Punishment".into(),
@@ -434,6 +464,10 @@ pub struct GameSettings {
     pub fmv_quality: String,
     /// `video.pgxp`: precise 3D vertices (2x or more).
     pub pgxp: bool,
+    /// `video.texture_filter`: 3D textures at 2x or more, off | smooth | smooth_mip.
+    pub texture_filter: String,
+    /// `video.true_color`: 24-bit colour without dithering (GPU renderer, 2x or more).
+    pub true_color: bool,
     /// `video.vsync`: one picture per refresh, no tearing; with frame interpolation it paces to the monitor.
     pub vsync: bool,
     pub volume: u32,
@@ -459,6 +493,8 @@ pub struct GameSettings {
     pub save_dir: String,
     pub pause_on_focus_loss: bool,
     pub show_status_icons: bool,
+    /// `general.achievements`: "on", "quiet" (tracked, no pop-up) or "off" (docs/ACHIEVEMENTS.md).
+    pub achievements: String,
     /// Native (recompiled) code: per-game `recomp` key, on unless set to false.
     pub native: bool,
 }
@@ -474,6 +510,8 @@ impl Default for GameSettings {
             fmv_fill: "off".into(),
             fmv_quality: "enhanced".into(),
             pgxp: false,
+            texture_filter: "off".into(),
+            true_color: false,
             vsync: true,
             volume: 100,
             mute: false,
@@ -490,6 +528,7 @@ impl Default for GameSettings {
             save_dir: String::new(),
             pause_on_focus_loss: true,
             show_status_icons: true,
+            achievements: "on".into(),
             native: true,
         }
     }
@@ -573,6 +612,8 @@ impl GameSettings {
             fmv_fill: s(&["video", "fmv_fill"], &d.fmv_fill),
             fmv_quality: s(&["video", "fmv_quality"], &d.fmv_quality),
             pgxp: b(&["video", "pgxp"], d.pgxp),
+            texture_filter: s(&["video", "texture_filter"], &d.texture_filter),
+            true_color: b(&["video", "true_color"], d.true_color),
             vsync: b(&["video", "vsync"], d.vsync),
             volume: u(&["audio", "master_volume"], d.volume).min(100),
             mute: b(&["audio", "mute"], d.mute),
@@ -580,6 +621,7 @@ impl GameSettings {
             save_dir: s(&["general", "save_dir"], ""),
             pause_on_focus_loss: b(&["general", "pause_on_focus_loss"], d.pause_on_focus_loss),
             show_status_icons: b(&["video", "show_status_icons"], d.show_status_icons),
+            achievements: s(&["general", "achievements"], &d.achievements),
         }
     }
 
@@ -595,6 +637,7 @@ impl GameSettings {
         set(doc, &["general", "language"], json!(self.language));
         set(doc, &["general", "save_dir"], json!(self.save_dir));
         set(doc, &["general", "pause_on_focus_loss"], json!(self.pause_on_focus_loss));
+        set(doc, &["general", "achievements"], json!(self.achievements));
         set(doc, &["video", "show_status_icons"], json!(self.show_status_icons));
         set(doc, &["video", "fps_target"], if self.fps == FPS_DISPLAY { json!("display") } else { json!(self.fps) });
         set(doc, &["video", "window_mode"], json!(self.window_mode));
@@ -603,6 +646,8 @@ impl GameSettings {
         set(doc, &["video", "fmv_fill"], json!(self.fmv_fill));
         set(doc, &["video", "fmv_quality"], json!(self.fmv_quality));
         set(doc, &["video", "pgxp"], json!(self.pgxp));
+        set(doc, &["video", "texture_filter"], json!(self.texture_filter));
+        set(doc, &["video", "true_color"], json!(self.true_color));
         set(doc, &["video", "vsync"], json!(self.vsync));
         if (1..=4).contains(&resolution) {
             set(doc, &["video", "resolution_scale"], json!(resolution));
@@ -740,12 +785,20 @@ pub fn exe_name() -> &'static str { if cfg!(windows) { "personarm_sdl.exe" } els
 
 /// `game_exe` if it exists, else `personarm_sdl` next to the launcher.
 pub fn find_game_exe(cfg: &LauncherConfig) -> Option<PathBuf> {
-    let p = PathBuf::from(&cfg.game_exe);
-    if !cfg.game_exe.is_empty() && p.is_file() {
-        return Some(p);
-    }
-    let next = std::env::current_exe().ok()?.parent()?.join(exe_name());
-    next.is_file().then_some(next)
+    let next = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(exe_name()))).filter(|p| p.is_file());
+    pick_game_exe(&cfg.game_exe, next)
+}
+
+/// Whether `game_exe` came with a launcher: not the player's choice, earlier versions stored the one they found.
+fn in_an_install(game_exe: &str) -> bool {
+    let launchers: &[&str] = if cfg!(windows) { &["PersonaRM.exe", "launcher.exe"] } else { &["PersonaRM", "launcher"] };
+    launchers.iter().any(|l| std::path::Path::new(game_exe).with_file_name(l).is_file())
+}
+
+/// An older copy's program never wins over `next`, the one that came with this launcher.
+fn pick_game_exe(stored: &str, next: Option<PathBuf>) -> Option<PathBuf> {
+    let p = Some(PathBuf::from(stored)).filter(|p| p.is_file());
+    if in_an_install(stored) { next.or(p) } else { p.or(next) }
 }
 
 /// `personarm_native` next to the game executable: prepares the native code for a disc.
@@ -862,6 +915,7 @@ pub fn ctr_settings(o: &CtrOptions) -> Vec<(&'static str, String)> {
         ("texture_packs", o.hd_textures.to_string()),
         ("dump_textures", o.dump_textures.to_string()),
         ("movie_filter", format!("\"{}\"", o.movie_filter)),
+        ("achievements", format!("\"{}\"", o.achievements)),
     ]
 }
 
@@ -905,6 +959,21 @@ pub fn ctr_controls(o: &CtrOptions) -> (Vec<(&'static str, String)>, Vec<(&'stat
     let keys = CTR_INPUTS.iter().map(|i| (i.0, format!("\"{}\"", o.key(i.0)))).collect();
     let pad = CTR_INPUTS.iter().filter(|i| !i.3.is_empty()).map(|i| (i.0, format!("\"{}\"", o.button(i.0)))).collect();
     (keys, pad)
+}
+
+/// Native's window inputs, fast-forward speed and free camera, settings.toml's [native] lines.
+pub fn ctr_native(o: &CtrOptions) -> Vec<(&'static str, String)> {
+    vec![
+        ("fast_forward_max", o.ff_max.clamp(2, 16).to_string()),
+        ("fast_forward_key", format!("\"{}\"", o.key("fast_forward"))),
+        ("fast_forward_pad", format!("\"{}\"", o.button("fast_forward"))),
+        ("touch_pad", format!("\"{}\"", o.button("touch"))),
+        ("cursor_pad", format!("\"{}\"", o.button("cursor"))),
+        ("free_camera", o.free_camera.to_string()),
+        ("camera_stick", o.camera_stick.clamp(25, 300).to_string()),
+        ("camera_mouse", o.camera_mouse.clamp(25, 300).to_string()),
+        ("camera_invert_y", o.camera_invert_y.to_string()),
+    ]
 }
 
 /// Sets top-level `key = value` lines of a TOML text, keeping every other line as it is: a key is replaced
@@ -991,7 +1060,7 @@ pub fn ctr_apply(home: &std::path::Path, o: &CtrOptions) -> std::io::Result<()> 
     std::fs::create_dir_all(home.join("zakuro"))?;
     let text = toml_set(&std::fs::read_to_string(&settings).unwrap_or_default(), &ctr_settings(o));
     let (keys, pad) = ctr_controls(o);
-    std::fs::write(&settings, toml_set_in(&toml_set_in(&text, "keys", &keys), "pad", &pad))?;
+    std::fs::write(&settings, toml_set_in(&toml_set_in(&toml_set_in(&text, "keys", &keys), "pad", &pad), "native", &ctr_native(o)))?;
     let title = home.file_name().unwrap_or_default().to_string_lossy();
     if title != SMT4_TITLE {
         return Ok(());
@@ -1036,6 +1105,13 @@ pub fn ctr_read_back(home: &std::path::Path, o: &mut CtrOptions, scale: &mut u32
             "pad" if o.pad.contains_key(k) && !v.is_empty() => {
                 o.pad.insert(k.into(), v);
             }
+            "native" => match (k, v.parse::<u32>()) {
+                ("free_camera", _) => o.free_camera = v != "false",
+                ("camera_stick", Ok(n)) => o.camera_stick = n.clamp(25, 300),
+                ("camera_mouse", Ok(n)) => o.camera_mouse = n.clamp(25, 300),
+                ("camera_invert_y", _) => o.camera_invert_y = v == "true",
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -1045,6 +1121,9 @@ pub fn ctr_read_back(home: &std::path::Path, o: &mut CtrOptions, scale: &mut u32
     // a layout "auto" already gives stays "auto"
     if let Some(l) = top.get("layout").filter(|l| ctr_settings(o)[0].1 != format!("\"{l}\"")) {
         o.layout = l.clone();
+    }
+    if let Some(a) = top.get("achievements").filter(|a| ["on", "quiet", "off"].contains(&a.as_str())) {
+        o.achievements = a.clone();
     }
     if let Some(n) = top.get("scale").and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=8).contains(n)) {
         *scale = n;
@@ -1336,6 +1415,22 @@ mod tests {
     }
 
     #[test]
+    fn texture_filter_and_true_color_settings() {
+        let d = GameSettings::from_value(&json!({}), &serials());
+        assert_eq!(d.texture_filter, "off");
+        assert!(!d.true_color);
+        let mut doc = json!({"video": {"texture_filter": "smooth", "keep": 1}});
+        let mut s = GameSettings::from_value(&doc, &serials());
+        assert_eq!(s.texture_filter, "smooth");
+        s.texture_filter = "smooth_mip".into();
+        s.true_color = true;
+        s.apply(&mut doc, &serials(), 0);
+        assert_eq!(doc["video"]["texture_filter"], "smooth_mip");
+        assert_eq!(doc["video"]["true_color"], true);
+        assert_eq!(doc["video"]["keep"], 1);
+    }
+
+    #[test]
     fn fmv_quality_setting() {
         assert_eq!(GameSettings::from_value(&json!({}), &serials()).fmv_quality, "enhanced");
         let mut doc = json!({"video": {"fmv_quality": "original", "fmv_fill": "zoom"}});
@@ -1522,7 +1617,7 @@ mod tests {
     fn ctr_settings_follow_widescreen() {
         let mut o = CtrOptions::default();
         assert_eq!(ctr_settings(&o)[..3], [("layout", "\"stacked\"".to_string()), ("top_shape", "\"console\"".into()), ("resolution", "3".into())]);
-        assert_eq!(ctr_settings(&o)[3..], [("texture_packs", "true".to_string()), ("dump_textures", "false".into()), ("movie_filter", "\"sharp\"".into())]);
+        assert_eq!(ctr_settings(&o)[3..], [("texture_packs", "true".to_string()), ("dump_textures", "false".into()), ("movie_filter", "\"sharp\"".into()), ("achievements", "\"on\"".into())]);
         o.widescreen = "16:9".into();
         assert_eq!(ctr_settings(&o)[..2], [("layout", "\"top_only\"".to_string()), ("top_shape", "\"wide16x9\"".into())]);
         o.layout = "side_by_side".into();
@@ -1575,8 +1670,19 @@ mod tests {
         // new players move with W A S D; no key or button is on two inputs, none is one the windows keep
         assert_eq!(["circle_up", "circle_left", "circle_down", "circle_right"].map(|i| o.key(i)), ["KeyW", "KeyA", "KeyS", "KeyD"]);
         assert!(o.ctr_conflicts().is_empty());
-        assert!(CTR_INPUTS.iter().all(|i| ctr_key_label(i.2).is_some() && !CTR_RESERVED_KEYS.contains(&i.2)));
-        assert!(CTR_INPUTS.iter().all(|i| i.3.is_empty() || CTR_PAD_BUTTONS.iter().any(|p| p.0 == i.3)));
+        assert!(ctr_all().all(|i| (i.2.is_empty() || ctr_key_label(i.2).is_some()) && !CTR_RESERVED_KEYS.contains(&i.2)));
+        assert!(ctr_all().all(|i| i.3.is_empty() || CTR_PAD_BUTTONS.iter().any(|p| p.0 == i.3)));
+        // Native's window inputs: fast-forward on Tab / R2, touch on R3 with no key; they swap with the console's too
+        assert_eq!((o.key("fast_forward"), o.button("fast_forward"), o.key("touch"), o.button("touch")), ("Tab".into(), "RightTrigger2".into(), String::new(), "RightThumb".into()));
+        assert!(o.bind_ctr_key("touch", "KeyT").is_err());
+        let mut h = o.clone();
+        h.bind_ctr_pad("touch", "South").unwrap();
+        assert_eq!((h.button("touch"), h.button("a")), ("South".to_string(), "RightThumb".to_string()));
+        h.bind_ctr_key("fast_forward", "KeyL").unwrap();
+        assert_eq!((h.key("fast_forward"), h.key("a")), ("KeyL".to_string(), "Tab".to_string()));
+        assert!(h.ctr_conflicts().is_empty());
+        h.keys.insert("b".into(), "KeyL".into());
+        assert_eq!(h.ctr_conflicts(), [("b", "fast_forward")]);
         // the windows' keys are refused, nothing changes
         for k in ["Escape", "F9", "F10", "F11"] {
             assert!(o.bind_ctr_key("a", k).is_err());
@@ -1618,6 +1724,9 @@ mod tests {
         let mut o = CtrOptions::default();
         o.bind_ctr_key("a", "Space").unwrap();
         o.bind_ctr_pad("a", "North").unwrap();
+        o.bind_ctr_key("fast_forward", "KeyF").unwrap();
+        o.ff_max = 8;
+        (o.camera_stick, o.camera_invert_y) = (150, true);
         ctr_apply(&home, &o).unwrap();
         let out = std::fs::read_to_string(&file).unwrap();
         assert_eq!(out, include_str!("../../tests/unit/fixtures/ctr_controls.toml").replace("\r\n", "\n"));
@@ -1661,13 +1770,17 @@ mod tests {
         // the in-game menu: another layout, scale, a key, a button and EXP x3
         let file = home.join("zakuro").join("settings.toml");
         let text = std::fs::read_to_string(&file).unwrap();
-        let text = toml_set(&text, &[("layout", "\"side_by_side\"".into()), ("scale", "4".into())]);
+        let text = toml_set(&text, &[("layout", "\"side_by_side\"".into()), ("scale", "4".into()), ("achievements", "\"quiet\"".into())]);
         std::fs::write(&file, toml_set_in(&toml_set_in(&text, "keys", &[("a", "\"KeyJ\"".into())]), "pad", &[("a", "\"North\"".into())])).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, toml_set_in(&text, "native", &[("free_camera", "false".into()), ("camera_mouse", "9000".into())])).unwrap();
         let cheats = home.join("data").join("cheats").join(format!("{SMT4_TITLE}.txt"));
         std::fs::create_dir_all(cheats.parent().unwrap()).unwrap();
         std::fs::write(&cheats, "[Mine]\n*citra_enabled\n00000000 00000001\n\n[Hero EXP x3]\n*citra_enabled\n204EFF01 00000003\n").unwrap();
         assert!(ctr_read_back(&home, &mut o, &mut scale));
         assert_eq!((o.layout.as_str(), scale, o.key("a"), o.button("a"), o.exp, o.macca), ("side_by_side", 4, "KeyJ".to_string(), "North".to_string(), 3, 1));
+        assert_eq!((o.free_camera, o.camera_stick, o.camera_mouse, o.camera_invert_y), (false, 100, 300, false));
+        assert_eq!(o.achievements, "quiet");
         // and the next PLAY writes them again
         ctr_apply(&home, &o).unwrap();
         assert!(std::fs::read_to_string(&file).unwrap().contains("layout = \"side_by_side\""));
@@ -1691,7 +1804,7 @@ mod tests {
         let o = CtrOptions { widescreen: "21:9".into(), easy_recruit: true, ..Default::default() };
         ctr_apply(&home, &o).unwrap();
         let toml = std::fs::read_to_string(home.join("zakuro").join("settings.toml")).unwrap();
-        assert!(toml.contains("show_fps = true\nconsole_id = 7\nlayout = \"top_only\"\ntop_shape = \"wide21x9\"\nresolution = 3\ntexture_packs = true\ndump_textures = false\nmovie_filter = \"sharp\"\n\n[keys]"));
+        assert!(toml.contains("show_fps = true\nconsole_id = 7\nlayout = \"top_only\"\ntop_shape = \"wide21x9\"\nresolution = 3\ntexture_packs = true\ndump_textures = false\nmovie_filter = \"sharp\"\nachievements = \"on\"\n\n[keys]"));
         let cheats = std::fs::read_to_string(home.join("data").join("cheats").join(format!("{SMT4_TITLE}.txt"))).unwrap();
         assert!(cheats.contains("[Widescreen 21:9]") && cheats.contains("[Easy Recruit]"));
         // the report: logs and settings, never the saves
@@ -1705,6 +1818,27 @@ mod tests {
         std::io::Read::read_to_string(&mut z.by_name("about.txt").unwrap(), &mut about).unwrap();
         assert!(about.contains(SMT4_TITLE) && about.contains("easy_recruit: true"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_version_runs_its_own_program() {
+        let home = std::env::temp_dir().join(format!("prm-exe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let make = |dir: &str, name: &str| {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+            std::fs::write(home.join(dir).join(name), "").unwrap();
+            home.join(dir).join(name)
+        };
+        let (old, new, own) = (make("old", exe_name()), make("new", exe_name()), make("own", exe_name()));
+        make("old", if cfg!(windows) { "PersonaRM.exe" } else { "PersonaRM" });
+        let pick = |p: &std::path::Path, next: Option<&PathBuf>| pick_game_exe(&p.to_string_lossy(), next.cloned());
+        assert_eq!(pick(&old, Some(&new)), Some(new.clone())); // stored by an older version in another folder
+        assert_eq!(pick(&old, None), Some(old.clone())); // all there is
+        assert_eq!(pick(&own, Some(&new)), Some(own.clone())); // the player's own choice
+        assert_eq!(pick(&home.join("gone"), Some(&new)), Some(new.clone()));
+        assert_eq!(pick_game_exe("", Some(new.clone())), Some(new));
+        assert_eq!(pick_game_exe("", None), None);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

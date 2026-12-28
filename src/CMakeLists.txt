@@ -189,7 +189,7 @@ target_compile_features(personarm_ui PUBLIC cxx_std_17)
 add_library(personarm_achievements STATIC achievements/achievements.cpp achievements/achievements.h)
 target_link_libraries(personarm_achievements PUBLIC personarm_ui personarm_core)
 
-add_library(personarm_ctr_lib STATIC ctr/cartridge.cpp ctr/cartridge.h ctr/prepare.cpp ctr/prepare.h ctr/settings.cpp ctr/settings.h ${CMAKE_CURRENT_BINARY_DIR}/ctr_recomp_h.cpp
+add_library(personarm_ctr_lib STATIC ctr/cartridge.cpp ctr/cartridge.h ctr/prepare.cpp ctr/prepare.h ctr/settings.cpp ctr/settings.h ctr/camera.cpp ctr/camera.h ${CMAKE_CURRENT_BINARY_DIR}/ctr_recomp_h.cpp
     ctr/runtime/abi.h ctr/runtime/memory.h ctr/runtime/memory.cpp ctr/runtime/runtime.h ctr/runtime/kernel.cpp
     ctr/runtime/services.cpp ctr/runtime/fs.cpp ctr/runtime/hid.cpp ctr/runtime/y2r.cpp ctr/runtime/loader.cpp ctr/runtime/interpreter.h ctr/runtime/interpreter.cpp
     ctr/runtime/dsp.cpp ctr/audio/dsp_hle.h ctr/audio/dsp_hle.cpp
@@ -327,40 +327,49 @@ if(PRM_WITH_SDL3)
     target_sources(personarm_sdl PRIVATE ${glyph_dir}/glyph_data.h)
     target_include_directories(personarm_sdl PRIVATE ${glyph_dir})
 
-    # GPU renderer on Vulkan: its HLSL compiled to SPIR-V at build time (Windows compiles it at run time for
-    # D3D12). Without glslangValidator (apt: glslang-tools) --renderer gpu falls back to software here.
-    if(NOT WIN32)
+    # GPU renderers' HLSL compiled at build time: SPIR-V for Vulkan, DXBC for D3D12 with the Windows SDK's fxc.
+    # Without glslangValidator (apt: glslang-tools) --renderer gpu falls back to software; without fxc Windows
+    # compiles the HLSL at every start (about 18 s for the 3DS pixel shader).
+    if(WIN32)
+        find_program(PRM_FXC fxc HINTS
+            "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64"
+            "$ENV{WindowsSdkVerBinPath}/x64")
+        set(shader_tool -DFXC=${PRM_FXC})
+        set(have_shader_tool ${PRM_FXC})
+    else()
         find_program(GLSLANG_VALIDATOR glslangValidator)
-        if(GLSLANG_VALIDATOR)
-            set(spirv_dir ${CMAKE_BINARY_DIR}/generated/gpu_spirv)
-            add_custom_command(OUTPUT ${spirv_dir}/gpu_spirv.h
-                COMMAND ${CMAKE_COMMAND} -E make_directory ${spirv_dir}
-                COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/rendering/gpu_renderer.cpp -DOUT=${spirv_dir}
-                        -DGLSLANG=${GLSLANG_VALIDATOR} -P ${PROJECT_SOURCE_DIR}/cmake/gpu_spirv.cmake
-                DEPENDS rendering/gpu_renderer.cpp ${PROJECT_SOURCE_DIR}/cmake/gpu_spirv.cmake
-                COMMENT "GPU renderer shaders: HLSL -> SPIR-V")
-            add_custom_target(prm_gpu_spirv DEPENDS ${spirv_dir}/gpu_spirv.h)
-            add_library(prm_gpu_shaders INTERFACE)
-            target_include_directories(prm_gpu_shaders INTERFACE ${spirv_dir})
-            target_compile_definitions(prm_gpu_shaders INTERFACE PRM_GPU_SPIRV)
-            add_dependencies(prm_gpu_shaders prm_gpu_spirv)
-            target_link_libraries(personarm_sdl PRIVATE prm_gpu_shaders)
-            set(pica_spirv_dir ${CMAKE_BINARY_DIR}/generated/pica_spirv)
-            set(pica_shaders "kShaderVs,vert,kShaderPs,frag,kShaderBlitVs,vert,kShaderBlitPs,frag,kShaderBlitDepthPs,frag")  # commas: a shell splits at semicolons
-            add_custom_command(OUTPUT ${pica_spirv_dir}/pica_spirv.h
-                COMMAND ${CMAKE_COMMAND} -E make_directory ${pica_spirv_dir}
-                COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/ctr/gpu/pica_gpu.cpp -DOUT=${pica_spirv_dir}
-                        "-DSHADERS=${pica_shaders}" -DHEADER=pica_spirv.h
-                        -DGLSLANG=${GLSLANG_VALIDATOR} -P ${PROJECT_SOURCE_DIR}/cmake/gpu_spirv.cmake
-                DEPENDS ctr/gpu/pica_gpu.cpp ${PROJECT_SOURCE_DIR}/cmake/gpu_spirv.cmake
-                COMMENT "3DS GPU renderer shaders: HLSL -> SPIR-V")
-            add_custom_target(prm_pica_spirv DEPENDS ${pica_spirv_dir}/pica_spirv.h)
-            add_dependencies(personarm_ctr_gpu prm_pica_spirv)
-            target_include_directories(personarm_ctr_gpu PRIVATE ${pica_spirv_dir})
-            target_compile_definitions(personarm_ctr_gpu PRIVATE PRM_GPU_SPIRV)
-        else()
-            message(STATUS "glslangValidator not found: no Vulkan shaders, --renderer gpu falls back to software")
-        endif()
+        set(shader_tool -DGLSLANG=${GLSLANG_VALIDATOR})
+        set(have_shader_tool ${GLSLANG_VALIDATOR})
+    endif()
+    if(have_shader_tool)
+        set(spirv_dir ${CMAKE_BINARY_DIR}/generated/gpu_spirv)
+        add_custom_command(OUTPUT ${spirv_dir}/gpu_spirv.h
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${spirv_dir}
+            COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/rendering/gpu_renderer.cpp -DOUT=${spirv_dir}
+                    ${shader_tool} -P ${PROJECT_SOURCE_DIR}/cmake/gpu_spirv.cmake
+            DEPENDS rendering/gpu_renderer.cpp ${PROJECT_SOURCE_DIR}/cmake/gpu_spirv.cmake
+            COMMENT "GPU renderer shaders: HLSL -> SPIR-V")
+        add_custom_target(prm_gpu_spirv DEPENDS ${spirv_dir}/gpu_spirv.h)
+        add_library(prm_gpu_shaders INTERFACE)
+        target_include_directories(prm_gpu_shaders INTERFACE ${spirv_dir})
+        target_compile_definitions(prm_gpu_shaders INTERFACE PRM_GPU_SPIRV)
+        add_dependencies(prm_gpu_shaders prm_gpu_spirv)
+        target_link_libraries(personarm_sdl PRIVATE prm_gpu_shaders)
+        set(pica_spirv_dir ${CMAKE_BINARY_DIR}/generated/pica_spirv)
+        set(pica_shaders "kShaderVs,vert,kShaderPs,frag,kShaderBlitVs,vert,kShaderBlitPs,frag,kShaderBlitDepthPs,frag")  # commas: a shell splits at semicolons
+        add_custom_command(OUTPUT ${pica_spirv_dir}/pica_spirv.h
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${pica_spirv_dir}
+            COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/ctr/gpu/pica_gpu.cpp -DOUT=${pica_spirv_dir}
+                    "-DSHADERS=${pica_shaders}" -DHEADER=pica_spirv.h
+                    ${shader_tool} -P ${PROJECT_SOURCE_DIR}/cmake/gpu_spirv.cmake
+            DEPENDS ctr/gpu/pica_gpu.cpp ${PROJECT_SOURCE_DIR}/cmake/gpu_spirv.cmake
+            COMMENT "3DS GPU renderer shaders: HLSL -> SPIR-V")
+        add_custom_target(prm_pica_spirv DEPENDS ${pica_spirv_dir}/pica_spirv.h)
+        add_dependencies(personarm_ctr_gpu prm_pica_spirv)
+        target_include_directories(personarm_ctr_gpu PRIVATE ${pica_spirv_dir})
+        target_compile_definitions(personarm_ctr_gpu PRIVATE PRM_GPU_SPIRV)
+    else()
+        message(STATUS "no shader compiler (glslangValidator / fxc): shaders compiled at run time on Windows, else --renderer gpu falls back to software")
     endif()
     if(MSVC)
         target_compile_options(personarm_sdl PRIVATE /W4)

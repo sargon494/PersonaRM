@@ -279,6 +279,11 @@ own) contains `PersonaRM`, `personarm_sdl`, `personarm_native`, `personarm_ctr`,
 themselves (RUNPATH `$ORIGIN`). Built on Ubuntu 22.04, so it needs glibc 2.35 or newer. Only a
 published (non-draft, non-pre-release) release counts as "latest" for the updater.
 
+Linux also gets `PersonaRM-vX.Y.Z-x86_64.AppImage` (`scripts/package-appimage.sh`: the same files as the tar.gz,
+checked by the same script) with its `.sha256`, and every archive gets a build provenance attestation. The
+Windows executables carry version info stamped from the tag (`-DPRM_VERSION`). How players check a download, and
+what to do when an antivirus flags it: [RELEASES.md](RELEASES.md).
+
 ### Rename: `launcher.exe` -> `PersonaRM.exe`
 
 Installs from v0.1.x-v0.2.2 run `launcher.exe`, and their updater refuses a zip that lacks that exact name. So the

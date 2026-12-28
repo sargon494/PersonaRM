@@ -28,7 +28,9 @@ SDL3's GPU API (D3D12 / Vulkan / Metal) over OpenGL 3.3:
 Shaders: SDL_gpu takes backend bytecode (DXBC/DXIL, SPIR-V, MSL), not source. One HLSL source per shader
 (`kShaderVs`, `kShaderPs`, `kShaderDisplay` in `gpu_renderer.cpp`):
 
-- Windows (D3D12): compiled at run time with `d3dcompiler_47.dll` (shipped with Windows) to DXBC SM5.1.
+- Windows (D3D12): compiled at build time to DXBC SM5.1 by the Windows SDK's `fxc` (the same script, `-DFXC`),
+  so a start does not wait for it (the 3DS renderer's pixel shader took about 18 s at every start). Without `fxc`
+  CMake says so and the run compiles the HLSL with `d3dcompiler_47.dll` (shipped with Windows).
 - Linux (Vulkan): compiled at build time to SPIR-V by `glslangValidator` (apt `glslang-tools`):
   `cmake/gpu_spirv.cmake` extracts the same strings and writes `build/generated/gpu_spirv/gpu_spirv.h`
   (never committed). Without the tool CMake says so and the GPU renderer is unavailable.
@@ -182,6 +184,32 @@ squeezes (text, icons) keep the rounded positions. Software output and GPU 1x ar
 At 2x or more, GTE-projected polygons can be drawn at the GTE's sub-pixel positions with clip w = SZ3
 (perspective-correct UV and colour) instead of the exact integer lerp; everything else is drawn as above.
 See [PGXP.md](PGXP.md).
+
+## Texture filtering (`--texture-filter`)
+
+`video.texture_filter` `smooth` / `smooth_mip`, at 2x or more: textured 3D polygons (the projection tracker's
+`Is3D`; a replay GPU uses the command log's 3D tags) get `GpuDrawListener::OnTextureFilter`, which sets
+`kFilter` (+ `kFilterMip`) in the vertex flags. The pixel shader then samples four texels around the texel
+coordinate (texel centres on integers, from the exact integer UV or the perspective-correct one), each fetched
+exactly as a nearest sample: texel limits (`UvLimits`, so nothing bleeds in from the next cell of the page),
+8-bit wrap, texture window, CLUT. Transparent texels (`0000h`) are left out of the weights and the pixel is
+discarded when they weigh half or more (alpha test at 0.5); texels with and without bit 15 are accumulated
+apart and only the heavier class is used, so the opaque / semi-transparent passes stay separated and neither
+colour leaks into the other. `kFilterMip` averages up to 4 x 4 such samples over the pixel's footprint (the UV
+screen derivatives, `ddx` / `ddy`) where one fine pixel covers more than a texel. The colour keeps its
+fraction (5-bit << 3) through modulation; dither, blending and the mask bit are unchanged. Rectangles, squeezed
+2D, untagged polygons (sprites, text, HUD) and HD replacements stay nearest. The software renderer's scaled
+pass does the same (`Ps1Gpu::FilteredTexel`, gradient from the edge functions). 1x is never filtered.
+
+## True colour (`--true-color`)
+
+`video.true_color`, GPU renderer at 2x or more: every primitive gets `kTrue`; the pixel shader writes its 8-bit
+colour (texel 5-bit << 3 times the vertex colour / 128, or the vertex colour) unfloored and without dithering,
+and blends semi-transparency at that precision (B/2+F/2 and B+F/4 by halving / quartering in float, the
+mask-checked B/2+F/2 from the destination copy); the display pass shows all 8 bits instead of `>> 3`. Uploads,
+copies and the mask bit (alpha) are as before; the 1x VRAM the game sees is unchanged. Turning dithering off
+alone left 15-bit banding; kept at 8 bits there is none. shortcut: GPU renderer only (the software scaled VRAM
+is 15-bit); a 32-bit scaled mirror would be needed there.
 
 ## Frame interpolation (`--interp 120`, `fps_target` 120)
 

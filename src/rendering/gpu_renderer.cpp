@@ -10,7 +10,7 @@
 #include <cstring>
 #include <iterator>
 
-#if !defined(_WIN32) && defined(PRM_GPU_SPIRV)
+#if defined(PRM_GPU_SPIRV)
 #include "gpu_spirv.h"
 #endif
 
@@ -21,6 +21,8 @@ namespace {
 constexpr uint32_t kTex = 1, kRaw = 2, kDither = 4, kPassOpaque = 8, kPassSemi = 16, kMaskSet = 32, kDstRead = 64;
 constexpr uint32_t kUvLimit = 128;  // texel limits (Ps1Gpu::UvLimits): u in attr[0] bits 16-31, v in attr[1] bits 16-31
 constexpr uint32_t kBlend = 1u << 14, kBlit = 1u << 15, kExact = 1u << 16;
+constexpr uint32_t kFilter = 1u << 17, kFilterMip = 1u << 18;  // Ps1Gpu::SetTextureFilter (kSmooth, kMip)
+constexpr uint32_t kTrue = 1u << 19;  // SetTrueColor
 
 const char* kShaderVs = R"(
 struct VIn { float2 pos : TEXCOORD0; float3 col : TEXCOORD1; float2 uv : TEXCOORD2; uint4 attr : TEXCOORD3; uint2 hd : TEXCOORD4;
@@ -64,9 +66,27 @@ int lerpx(int3 w, int A, int3 a) {
     return q;
 }
 int fdiv(int a, int b) { return a >= 0 ? a / b : -((b - 1 - a) / b); }
+// Texel (iu, iv) as Ps1Gpu::FetchTexel: texel limits (kUvLimit), 8-bit wrap, texture window, CLUT.
+uint fetch(int iu, int iv, uint tp, uint clut, uint tw, uint fl, out uint wx, out uint wy, out uint ppw, out uint uo) {
+    if (fl & 128u) {
+        iu = clamp(iu, (int)((tp >> 16) & 255u), (int)(tp >> 24));
+        iv = clamp(iv, (int)((clut >> 16) & 255u), (int)(clut >> 24));
+    }
+    uint u = (uint)iu & 255u, v = (uint)iv & 255u;
+    uint mx = tw & 31u, my = (tw >> 5) & 31u, ox = (tw >> 10) & 31u, oy = (tw >> 15) & 31u;
+    u = (u & ~(mx * 8u)) | ((ox & mx) * 8u);
+    v = (v & ~(my * 8u)) | ((oy & my) * 8u);
+    uint px = (tp & 15u) * 64u, py = ((tp >> 4) & 1u) * 256u, mode = (tp >> 7) & 3u;
+    uint cx = (clut & 63u) * 16u, cy = (clut >> 6) & 511u;
+    uo = u, ppw = mode == 0u ? 4u : mode == 1u ? 2u : 1u, wx = px + u / ppw, wy = py + v;
+    if (mode == 0u) { uint w = rd(wx, wy); return rd(cx + ((w >> ((u & 3u) * 4u)) & 15u), cy); }
+    if (mode == 1u) { uint w = rd(wx, wy); return rd(cx + ((w >> ((u & 1u) * 8u)) & 255u), cy); }
+    return rd(wx, wy);
+}
 float4 main(VOut i) : SV_Target {
     uint tp = i.attr.x, clut = i.attr.y, tw = i.attr.z, fl = i.attr.w;
     uint s = (fl >> 8) & 15u;
+    float2 gx = ddx(i.uv), gy = ddy(i.uv);  // texture filtering: texels per fine pixel (uniform control flow here)
     if (fl & 0x8000u) {  // blit: nearest upscale of the 1x VRAM
         uint2 p = uint2(i.pos.xy) / s;
         uint t = rd(p.x, p.y);
@@ -75,6 +95,7 @@ float4 main(VOut i) : SV_Target {
     int3 c8 = int3(floor(i.col + (0.5 + kTie)));
     float2 sub = frac(i.uv);  // HD: position inside the texel
     int iu = (int)floor(i.uv.x + kTie), iv = (int)floor(i.uv.y + kTie);
+    float2 tc = i.uv - 0.5;  // texture filtering: texel centres on integers
     if (fl & 0x10000u) {  // weights of the fine pixel: the CPU samples at the integer point the GPU's centre stands for
         int2 P = int2(i.pos.xy), a = xy16(i.ta.x), b = xy16(i.ta.y), c = xy16(i.ta.z);
         int A = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
@@ -90,25 +111,37 @@ float4 main(VOut i) : SV_Target {
             int ru = lerpx(w, A, int3(uv & 255u) * q + h), rv = lerpx(w, A, int3((uv >> 8u) & 255u) * q + h);
             iu = fdiv(ru, q), iv = fdiv(rv, q);
             sub = float2(ru - iu * q, rv - iv * q) / float(q);
+            tc = float2(ru - h, rv - h) / float(q);
         }
     }
     uint stp = 0;
     bool blend = (fl & 0x4000u) != 0;
-    if (fl & 1u) {
-        if (fl & 128u) {
-            iu = clamp(iu, (int)((tp >> 16) & 255u), (int)(tp >> 24));
-            iv = clamp(iv, (int)((clut >> 16) & 255u), (int)(clut >> 24));
+    if ((fl & 1u) && (fl & 0x20000u)) {  // texture filtering, as Ps1Gpu::FilteredTexel
+        int nx = 1, ny = 1;
+        if (fl & 0x40000u) nx = clamp((int)ceil(length(gx) - 0.01), 1, 4), ny = clamp((int)ceil(length(gy) - 0.01), 1, 4);
+        float4 acc0 = 0, acc1 = 0;  // per class (bit 15): rgb (5-bit) times weight, weight
+        uint wx, wy, ppw, uo;
+        [loop] for (int j = 0; j < ny; ++j) [loop] for (int k = 0; k < nx; ++k) {
+            float2 p = tc + ((float(k) + 0.5) / float(nx) - 0.5) * gx + ((float(j) + 0.5) / float(ny) - 0.5) * gy;
+            float2 b = floor(p), f = p - b;
+            [unroll] for (int e = 0; e < 4; ++e) {
+                uint t = fetch((int)b.x + (e & 1), (int)b.y + (e >> 1), tp, clut, tw, fl, wx, wy, ppw, uo);
+                float w = ((e & 1) != 0 ? f.x : 1.0 - f.x) * ((e >> 1) != 0 ? f.y : 1.0 - f.y);
+                float4 c = float4(float(t & 31u), float((t >> 5) & 31u), float((t >> 10) & 31u), 1.0) * w;
+                if ((t >> 15) != 0u) acc1 += c;
+                else if (t != 0u) acc0 += c;
+            }
         }
-        uint u = (uint)iu & 255u, v = (uint)iv & 255u;
-        uint mx = tw & 31u, my = (tw >> 5) & 31u, ox = (tw >> 10) & 31u, oy = (tw >> 15) & 31u;
-        u = (u & ~(mx * 8u)) | ((ox & mx) * 8u);
-        v = (v & ~(my * 8u)) | ((oy & my) * 8u);
-        uint px = (tp & 15u) * 64u, py = ((tp >> 4) & 1u) * 256u, mode = (tp >> 7) & 3u;
-        uint cx = (clut & 63u) * 16u, cy = (clut >> 6) & 511u;
-        uint t, ppw = mode == 0u ? 4u : mode == 1u ? 2u : 1u, wx = px + u / ppw, wy = py + v;
-        if (mode == 0u) { uint w = rd(wx, wy); t = rd(cx + ((w >> ((u & 3u) * 4u)) & 15u), cy); }
-        else if (mode == 1u) { uint w = rd(wx, wy); t = rd(cx + ((w >> ((u & 1u) * 8u)) & 255u), cy); }
-        else t = rd(wx, wy);
+        if (acc0.w + acc1.w < 0.5 * float(nx * ny)) discard;
+        stp = acc1.w > acc0.w ? 1u : 0u;
+        float4 a = stp != 0u ? acc1 : acc0;
+        if ((fl & 8u) && stp != 0u) discard;
+        if ((fl & 16u) && stp == 0u) discard;
+        blend = blend && stp != 0u;
+        int3 t8 = int3(a.rgb / a.w * 8.0 + 0.5);
+        c8 = (fl & 2u) ? t8 : ((t8 * c8) >> 7);
+    } else if (fl & 1u) {
+        uint wx, wy, ppw, u, t = fetch(iu, iv, tp, clut, tw, fl, wx, wy, ppw, u);
         if (i.hd.x >> 31) {  // HD replacement, as VramTextureHook::Texel (sub-texel position from the UV)
             uint tx = ((wx - (i.hd.x & 1023u)) & 1023u) * ppw + u % ppw, ty = (wy - ((i.hd.x >> 10) & 511u)) & 511u;
             uint W = (i.hd.y & 0xFFFFu) * ppw, H = i.hd.y >> 16, hw, hh;
@@ -137,9 +170,17 @@ float4 main(VOut i) : SV_Target {
     if (fl & 4u) { uint2 q = uint2(i.pos.xy), p = q / s + q % s; d = kD[(p.y & 3u) * 4u + (p.x & 3u)]; }
     int3 c5 = clamp(c8 + d, 0, 255) >> 3;
     float3 f = float3(c5) * (8.0 / 255.0);
+    // True colour: the 8-bit colour as is (no dither, no 5-bit floor), blended at that precision.
+    const bool truec = (fl & 0x80000u) != 0u;
+    if (truec) f = float3(clamp(c8, 0, 255)) / 255.0;
     if (blend) {
         uint m = (fl >> 12) & 3u;
-        if (fl & 64u) f = float3(((int3(dst.Load(int3(i.pos.xy, 0)).rgb * 255.0 + 0.5) >> 3) + c5) >> 1) * (8.0 / 255.0);
+        if (truec) {
+            if (fl & 64u) f = (dst.Load(int3(i.pos.xy, 0)).rgb + f) * 0.5;
+            else if (m == 0u) f *= 0.5;
+            else if (m == 3u) f *= 0.25;
+        }
+        else if (fl & 64u) f = float3(((int3(dst.Load(int3(i.pos.xy, 0)).rgb * 255.0 + 0.5) >> 3) + c5) >> 1) * (8.0 / 255.0);
         else if (m == 0u) f = float3(c5) * (4.0 / 255.0);
         else if (m == 3u) f = float3(c5 >> 2) * (8.0 / 255.0);
     }
@@ -154,18 +195,20 @@ Texture2D<float4> hi : register(t0, space2);
 SamplerState smp : register(s0, space2);
 float4 main(VOut i) : SV_Target {
     uint2 p = (uint2(i.pos.xy) + i.attr.xy) % i.attr.zw;
-    float3 c = float3(uint3(hi.Load(int3(p, 0)).rgb * 255.0 + 0.5) >> 3);
+    float3 t = hi.Load(int3(p, 0)).rgb;
+    if (i.col.x > 0.5) return float4(t, 1.0);  // true colour (SetTrueColor): all 8 bits
+    float3 c = float3(uint3(t * 255.0 + 0.5) >> 3);
     return float4(c * 8.0 / 255.0, 1.0);
 }
 )";
 
 // The renderer's shaders through the common module (rendering/gpu_device.h): HLSL on Windows, the build's SPIR-V elsewhere.
 SDL_GPUShader* CompileShader(SDL_GPUDevice* dev, const char* src, bool vertex, uint32_t samplers, std::string* err) {
-#if !defined(_WIN32) && defined(PRM_GPU_SPIRV)
-    const uint32_t* code = src == kShaderVs ? kShaderVs_spv : src == kShaderPs ? kShaderPs_spv : kShaderDisplay_spv;
+#if defined(PRM_GPU_SPIRV)
+    const void* code = src == kShaderVs ? kShaderVs_spv : src == kShaderPs ? kShaderPs_spv : kShaderDisplay_spv;
     const size_t size = src == kShaderVs ? sizeof kShaderVs_spv : src == kShaderPs ? sizeof kShaderPs_spv : sizeof kShaderDisplay_spv;
 #else
-    const uint32_t* code = nullptr;
+    const void* code = nullptr;
     const size_t size = 0;
 #endif
     return gpu_device::Compile(dev, src, code, size, vertex, samplers, 0, err);
@@ -449,7 +492,7 @@ void GpuRenderer::Polygon(const Ps1Gpu& gpu, uint8_t cmd, const uint32_t* w) {
     if (tex && m_hook) LookupHd(tp, gpu.GetTexWindow(), u0, u1, v0, v1);
     const bool dither = ((tp >> 9) & 1) && (gouraud || (tex && !raw));
     p.attr[0] = tp, p.attr[1] = clut, p.attr[2] = gpu.GetTexWindow();
-    p.attr[3] = (tex ? kTex : 0) | (raw ? kRaw : 0) | (dither ? kDither : 0) | (gpu.GetMaskSet() ? kMaskSet : 0) | m_s << 8;
+    p.attr[3] = (tex ? kTex : 0) | (raw ? kRaw : 0) | (dither ? kDither : 0) | (gpu.GetMaskSet() ? kMaskSet : 0) | m_s << 8 | (m_true ? kTrue : 0);
     if (tex && m_s > 1) {  // as the CPU's scaled pass (1x: no clamp, as the 1x raster)
         int32_t lim[4];
         Ps1Gpu::UvLimits(p.x, p.y, tu, tv, p.n, lim);
@@ -488,7 +531,7 @@ void GpuRenderer::Rectangle(const Ps1Gpu& gpu, uint8_t cmd, const uint32_t* w) {
     p.v[0] = float(fy ? v0 + 1 : v0), p.v[1] = float(fy ? v0 + 1 - rh : v0 + rh);
     p.r[0] = float(w[0] & 0xFF), p.g[0] = float((w[0] >> 8) & 0xFF), p.b[0] = float((w[0] >> 16) & 0xFF);
     p.attr[0] = tp, p.attr[1] = clut, p.attr[2] = gpu.GetTexWindow();
-    p.attr[3] = (tex ? kTex : 0) | (raw ? kRaw : 0) | (gpu.GetMaskSet() ? kMaskSet : 0) | m_s << 8;
+    p.attr[3] = (tex ? kTex : 0) | (raw ? kRaw : 0) | (gpu.GetMaskSet() ? kMaskSet : 0) | m_s << 8 | (m_true ? kTrue : 0);
     p.hd_tex = -1;
     if (tex && m_hook)  // rectangle UV box: u0 .. u0 + w - 1 (flipped: u0 - w + 1 .. u0)
         LookupHd(tp, p.attr[2], fx ? u0 - rw + 1 : u0, fx ? u0 : u0 + rw - 1, fy ? v0 - rh + 1 : v0, fy ? v0 : v0 + rh - 1);
@@ -505,6 +548,12 @@ void GpuRenderer::OnSqueeze(const int32_t* x, int n, const float* exact, float d
     m_pending.exact_x = exact && m_s > 1;
     if (m_pending.exact_x) std::copy(exact, exact + n, m_pending.sx);
     m_pending.sy = m_pending.exact_x ? dy : 0.f;
+}
+
+void GpuRenderer::OnTextureFilter(int mode) {
+    Pending& p = m_pending;
+    if (!p.on || p.rect || !p.tex || m_s < 2 || p.hd_tex >= 0) return;  // HD replacements keep their own sampling
+    p.attr[3] |= kFilter | (mode == Ps1Gpu::kFilterMip ? kFilterMip : 0);
 }
 
 void GpuRenderer::OnPrecise(const float* x, const float* y, const float* w, int n) {
@@ -633,7 +682,7 @@ void GpuRenderer::OnLine(const Ps1Gpu& gpu, int32_t ax, int32_t ay, uint32_t ac,
     const float cbx = (float(bx) + 0.5f + ex) * s, cby = (float(by) + 0.5f + ey) * s;
     const float ox = xmajor ? 0 : s / 2, oy = xmajor ? s / 2 : 0;  // half thickness across the minor axis
     const uint32_t tp = gpu.GetTexpage();
-    const uint32_t a[4] = {tp, 0, 0, ((((tp >> 9) & 1) && gouraud) ? kDither : 0) | (gpu.GetMaskSet() ? kMaskSet : 0) | m_s << 8};
+    const uint32_t a[4] = {tp, 0, 0, ((((tp >> 9) & 1) && gouraud) ? kDither : 0) | (gpu.GetMaskSet() ? kMaskSet : 0) | m_s << 8 | (m_true ? kTrue : 0)};
     auto vtx = [&](float x, float y, uint32_t c) {
         return Vtx{x / W * 2 - 1, 1 - y / H * 2, float(c & 0xFF), float((c >> 8) & 0xFF), float((c >> 16) & 0xFF), 0, 0,
                    {a[0], a[1], a[2], a[3]}};
@@ -739,7 +788,7 @@ bool GpuRenderer::Present(const GpuDisplayArea& d, bool show, std::vector<uint32
     if (show) {
         const uint32_t a[4] = {(d.x & 1023u) * m_s, (d.y & 511u) * m_s, PS1_VRAM_WIDTH * m_s, PS1_VRAM_HEIGHT * m_s};
         const float c[6][2] = {{-1, 1}, {1, 1}, {-1, -1}, {1, 1}, {1, -1}, {-1, -1}};
-        for (auto& p : c) m_vtx.push_back({p[0], p[1], 0, 0, 0, 0, 0, {a[0], a[1], a[2], a[3]}});
+        for (auto& p : c) m_vtx.push_back({p[0], p[1], m_true ? 1.f : 0.f, 0, 0, 0, 0, {a[0], a[1], a[2], a[3]}});
     }
     const uint32_t vbytes = uint32_t(m_vtx.size() * sizeof(Vtx)), soff = AlignUp(vbytes, 512);
     const uint32_t total = soff + uint32_t(m_staging.size() * 2), down = rgba ? ow * oh * 4 : 0;

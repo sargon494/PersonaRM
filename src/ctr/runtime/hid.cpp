@@ -139,6 +139,11 @@ bool ParseInputScript(const std::string& text, std::vector<ScriptedInput>* out, 
         } else if (what == "CIRCLE") {
             if (!(ls >> s.input.circle_x >> s.input.circle_y) || std::fabs(s.input.circle_x) > 1 || std::fabs(s.input.circle_y) > 1)
                 return false;
+        } else if (what == "STICK") {
+            if (!(ls >> s.input.stick_x >> s.input.stick_y) || std::fabs(s.input.stick_x) > 1 || std::fabs(s.input.stick_y) > 1) return false;
+        } else if (what == "MOUSE") {
+            if (!(ls >> s.input.mouse_x >> s.input.mouse_y)) return false;
+            s.input.looking = true;
         } else {
             std::istringstream names(what);
             for (std::string name; std::getline(names, name, '+');) {
@@ -165,6 +170,8 @@ HidInput ScriptedAt(const std::vector<ScriptedInput>& script, uint64_t frame) {
         in.buttons |= s.input.buttons;
         if (s.input.touch) { in.touch = true; in.touch_x = s.input.touch_x; in.touch_y = s.input.touch_y; }
         if (s.input.circle_x || s.input.circle_y) { in.circle_x = s.input.circle_x; in.circle_y = s.input.circle_y; }
+        if (s.input.stick_x || s.input.stick_y) { in.stick_x = s.input.stick_x; in.stick_y = s.input.stick_y; }
+        if (s.input.looking) { in.looking = true; in.mouse_x = s.input.mouse_x; in.mouse_y = s.input.mouse_y; }
     }
     return in;
 }

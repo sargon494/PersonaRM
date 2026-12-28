@@ -134,6 +134,11 @@ pub fn verify_sha256(data: &[u8], sha_text: &str) -> bool {
     want.len() == 64 && want == got
 }
 
+pub const RELEASES_URL: &str = "https://github.com/sargon494/PersonaRM/releases";
+
+/// Whether this copy can replace its own files: not inside an AppImage (`APPIMAGE` set), whose folder is read-only.
+pub fn can_self_update(appimage: Option<&std::ffi::OsStr>) -> bool { appimage.is_none_or(|v| v.is_empty()) }
+
 /// Download, verify and install. On success the caller restarts the launcher.
 pub fn download_and_apply(r: &Release) -> Result<(), String> {
     let zip = fetch(&r.zip_url, asset_url_ok, MAX_ZIP, Duration::from_secs(120))?;
@@ -307,6 +312,14 @@ pub fn write_file(p: &Path, data: &[u8]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn appimage_never_self_updates() {
+        use super::can_self_update;
+        assert!(can_self_update(None));
+        assert!(can_self_update(Some("".as_ref())));
+        assert!(!can_self_update(Some("/home/a/PersonaRM-x86_64.AppImage".as_ref())));
+    }
+
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {

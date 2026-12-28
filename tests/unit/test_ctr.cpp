@@ -382,6 +382,8 @@ static void TestCodePatches() {
     std::string none = generated;
     CHECK(!ApplyCodePatch(&none, kCodePatches[4], &err) && err.find("is not in the code") != std::string::npos);
     for (const CodePatch& p : kCodePatches) CHECK(std::string(p.new_text).find("smt4_") != std::string::npos);
+    std::string end = "\nvoid f_002D1DA0(Context *ctx) {\n    /* 002D27EC E28DD01C */\n    {\n    uint32_t b = 0x0000001Cu;\n    }\n}\n";
+    CHECK(ApplyCodePatch(&end, kCodePatches[6], &err) && end.find("smt4_camera(ctx, 0x002D27ECu);\n    }") != std::string::npos);
 }
 
 // Our recomp.h and libtcc on a synthetic piece of generated code (no game data): the compiled library loads,

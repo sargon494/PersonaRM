@@ -203,6 +203,8 @@ static int Extract(Cartridge& c, const fs::path& out, bool code, bool romfs) {
 namespace personarm::ctr {
 bool SdlInputOpen(const CtrSettings& s);  // sdl_input.cpp
 HidInput SdlInputRead();
+SdlHostInput SdlHostRead();
+int SdlInputEvent(const SDL_Event& e);
 }
 #endif
 
@@ -399,22 +401,27 @@ static int Run(int argc, char** argv) {
     PauseMenu menu(ren, settings, data.empty() ? "" : (fs::u8path(data) / ".." / "zakuro" / "settings.toml").u8string(),
                    data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id, &cheats, rt.get());
 #endif
-    bool quit = false, paused = false, quit_all = false;
+    bool quit = false, paused = false, quit_all = false, ff = false;  // ff: fast-forward held (the window's)
 #ifdef PRM_CTR_WINDOW
-    // Achievements (docs/ACHIEVEMENTS.md): <save dir>/achievements-smt4.json. Only a player's run unlocks them: a shown
-    // window; headless and --hidden runs (tests, tools) do not, unless PRM_ACHIEVEMENTS is set.
+    // Achievements (docs/ACHIEVEMENTS.md): <save dir>/achievements-<game>.json. Only a player's run unlocks them: a
+    // shown window; headless and --hidden runs (tests, tools) do not, unless PRM_ACHIEVEMENTS is set.
     namespace ach = personarm::ach;
-    const ach::Mode ach_mode = ach::ParseMode(settings.achievements);
+    const uint64_t tid = c.exheader.program_id;
+    const std::string ach_game = tid == kSmt4TitleId ? "smt4" : tid == 0x000400000019A200ull || tid == 0x00040000001A6B00ull ? "smt4a" : "";
+    ach::Mode ach_mode = ach::ParseMode(settings.achievements);  // the pause menu may change it
     ach::Tracker achievements;
     ach::Toaster toaster;
     ach::Smt4Detector ach_detector;
-    if (c.exheader.program_id == kSmt4TitleId && ach_mode != ach::Mode::kOff && ((window && !hidden) || std::getenv("PRM_ACHIEVEMENTS"))) {
+    ach::Smt4aDetector ach_detector_a;
+    auto open_achievements = [&] {
+        if (achievements.Active() || ach_game.empty() || ach_mode == ach::Mode::kOff || !((window && !hidden) || std::getenv("PRM_ACHIEVEMENTS"))) return;
         std::vector<ach::Def> defs;
         std::error_code ec;
-        if (ach::LoadDefs("smt4", {fs::u8path(argv[0]).parent_path(), fs::current_path(ec)}, &defs, &err))
-            achievements.Open("smt4", std::move(defs), fs::u8path(rt->save_dir) / "achievements-smt4.json");
+        if (ach::LoadDefs(ach_game, {fs::u8path(argv[0]).parent_path(), fs::current_path(ec)}, &defs, &err))
+            achievements.Open(ach_game, std::move(defs), fs::u8path(rt->save_dir) / ("achievements-" + ach_game + ".json"));
         else std::fprintf(stderr, "[achievements] off: %s\n", err.c_str());
-    }
+    };
+    open_achievements();
     // the software renderer's window, behind time for 3 frames in a row, skips every other picture so the game and
     // its sound keep their speed. Never two in a row: the screen would swap to a buffer holding an older picture.
     // The GPU renderer draws fast enough not to need it: a late frame there only runs late.
@@ -426,6 +433,11 @@ static int Run(int argc, char** argv) {
     const bool pacing = std::getenv("PRM_CTR_PACING");
     Uint64 t_run = 0, t_draw = 0, t_present = 0, t_delay = 0, t_from = SDL_GetTicksNS(), frames_from = 0, lates = 0;
     personarm::ctr::gpu::Stats was = rt->Gpu().stats;
+    TouchCursor cursor;     // the controller's touch: right stick and settings' touch_pad
+    bool look = false;      // the free camera's mouse: the right button held in the field, the pointer hidden meanwhile
+    float look_x = 0, look_y = 0;  // its motion since the last frame
+    float look_from_x = 0, look_from_y = 0;  // where the pointer was, and goes back to
+    bool pad_lost = false;  // a controller in use was unplugged: paused until one comes back or a key or button is pressed
 #endif
     if (skip_pictures) rt->Gpu().skip_picture = PerFrame(*rt, [n = 0]() mutable { return ++n % 2 == 0; });
     const std::vector<uint8_t> boot = SaveState(*rt);  // the machine before its first frame, for a jump to itself
@@ -439,7 +451,7 @@ static int Run(int argc, char** argv) {
             if (long(rt->frames) >= p.first && long(rt->frames) < p.first + 8) rt->hid_input.buttons |= p.second;
 #ifdef PRM_CTR_SDL
 #ifdef PRM_CTR_WINDOW
-        paused = menu.IsOpen();
+        paused = menu.IsOpen() || pad_lost;
         sound.Gain(paused ? 0.0f : menu.Gain());
         if (pads && !menu.Blocking()) {  // the player's input on top of the script's
 #else
@@ -452,17 +464,51 @@ static int Run(int argc, char** argv) {
 #endif
         ApplyCheats(cheats, rt->mem);  // once a frame, as Classic does
 #ifdef PRM_CTR_WINDOW
+        const CameraSettings camera = menu.Camera();
+        {   // the free camera's mouse: the pointer is back as soon as the button is let go, a menu opens, the window
+            // loses focus or the field's controls stop
+            const bool want = window && camera.on && rt->camera.Field() && !paused && !menu.Blocking() &&
+                              (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
+            if (want != look) {
+                if (want) SDL_GetMouseState(&look_from_x, &look_from_y);
+                SDL_SetWindowRelativeMouseMode(win, look = want);
+                if (!want && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS)) SDL_WarpMouseInWindow(win, look_from_x, look_from_y);
+                look_x = look_y = 0;
+            }
+            if (look) rt->hid_input.looking = true, rt->hid_input.mouse_x = look_x, rt->hid_input.mouse_y = look_y;
+            look_x = look_y = 0;
+        }
         if (window && !menu.Blocking()) {  // the left mouse button on the bottom screen, wherever the layout puts it, touches it
             const Rect& b = screens.bottom;
             float mx = 0, my = 0, x = 0, y = 0;
-            if (b.w > 0 && (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK) && SDL_RenderCoordinatesFromWindow(ren, mx, my, &x, &y) &&
+            if (!look && b.w > 0 && (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK) && SDL_RenderCoordinatesFromWindow(ren, mx, my, &x, &y) &&
                 x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) {
                 rt->hid_input.touch = true;
                 rt->hid_input.touch_x = uint16_t((x - b.x) * 320 / b.w);
                 rt->hid_input.touch_y = uint16_t((y - b.y) * 240 / b.h);
             }
+            // else the controller's: a finger on its touchpad, or the touch button at the right stick's cursor
+            const SdlHostInput host = pads && !paused ? SdlHostRead() : SdlHostInput();
+            // in the field the right stick is the camera's, unless the cursor's button is held
+            const bool turns = camera.on && rt->camera.Field() && !host.cursor;
+            if (turns && (host.stick_x || host.stick_y)) rt->hid_input.stick_x = host.stick_x, rt->hid_input.stick_y = -host.stick_y;
+            const bool tap = cursor.Step(turns ? 0 : host.stick_x, turns ? 0 : host.stick_y, host.tap);
+            if (!rt->hid_input.touch && (host.finger || tap)) {
+                rt->hid_input.touch = true;
+                rt->hid_input.touch_x = uint16_t(host.finger ? std::min(host.finger_x * 320, 319.0f) : cursor.x);
+                rt->hid_input.touch_y = uint16_t(host.finger ? std::min(host.finger_y * 240, 239.0f) : cursor.y);
+            }
+            ff = host.fast_forward;
+        } else {
+            ff = false;
         }
+#else
+        const CameraSettings camera = settings.camera;
 #endif
+        if (!paused) {
+            const HidInput& in = rt->hid_input;
+            rt->camera.Frame(camera, {in.stick_x, in.stick_y, in.looking, in.mouse_x, in.mouse_y, (in.buttons & kHidB) != 0});
+        }
         if (fast_until) rt->Gpu().skip_draws = long(rt->frames) < fast_until;
         if (fast_until && long(rt->frames) == fast_until) drawn_from = std::chrono::steady_clock::now();
         const auto ran_from = std::chrono::steady_clock::now();
@@ -476,15 +522,25 @@ static int Run(int argc, char** argv) {
             rt->frames = ran;
             continue;
         }
-        sound.Put(rt->audio_out);
+        if (ff) rt->audio_out.clear();  // fast-forward drops the sound rather than play it pitched up
+        else sound.Put(rt->audio_out);
 #ifdef PRM_CTR_WINDOW
-        if (achievements.Active() && !paused) {
+        if (ach::ParseMode(menu.Achievements()) != ach_mode) ach_mode = ach::ParseMode(menu.Achievements()), open_achievements();
+        if (achievements.Active() && ach_mode != ach::Mode::kOff && !paused) {
             const int64_t now_s = int64_t(std::time(nullptr));
-            const uint32_t exp = rt->mem.Read32(ach::Smt4Detector::kHeroExp), macca = rt->mem.Read32(ach::Smt4Detector::kMacca);
-            static uint64_t seen = ~0ull;  // PRM_ACHIEVEMENTS=trace: what the detectors read, when it changes
-            if (!std::strcmp(std::getenv("PRM_ACHIEVEMENTS") ? std::getenv("PRM_ACHIEVEMENTS") : "", "trace") && (uint64_t(exp) << 32 | macca) != seen)
-                seen = uint64_t(exp) << 32 | macca, std::printf("[achievements] frame %llu: exp %u macca %u\n", static_cast<unsigned long long>(rt->frames), exp, macca);
-            ach_detector.Step(achievements, exp, macca, now_s);
+            const ach::ReadMem read = [&](uint32_t a, int n) { uint32_t v = 0; rt->mem.Read(a, &v, uint32_t(n)); return v; };
+            if (ach_game == "smt4") {
+                const uint32_t exp = read(ach::Smt4Detector::kHeroExp, 4), macca = read(ach::Smt4Detector::kMacca, 4);
+                static uint64_t seen = ~0ull;  // PRM_ACHIEVEMENTS=trace: what the detectors read, when it changes
+                if (!std::strcmp(std::getenv("PRM_ACHIEVEMENTS") ? std::getenv("PRM_ACHIEVEMENTS") : "", "trace") && (uint64_t(exp) << 32 | macca) != seen)
+                    seen = uint64_t(exp) << 32 | macca, std::printf("[achievements] frame %llu: exp %u macca %u level %u\n", static_cast<unsigned long long>(rt->frames), exp, macca, read(ach::Smt4Detector::kHeroLevel, 2));
+                ach_detector.Step(achievements, read, now_s);
+            } else if (rt->frames % 60 == 0) {  // the IV save bonus: a file of the game's own save data, looked at once a second
+                char name[24];
+                std::snprintf(name, sizeof name, "%016llX", static_cast<unsigned long long>(tid));
+                std::ifstream f(fs::u8path(rt->save_dir) / "savedata" / name / "sdds4game0.sav", std::ios::binary);
+                ach_detector_a.Step(achievements, ach::Smt4aDetector::HasIvBonus(std::string(std::istreambuf_iterator<char>(f), {})), now_s);
+            }
             achievements.Play(double(kCyclesPerFrame) / double(kCpuHz), now_s);
             if (!achievements.toasts.empty()) std::printf("[achievements] at frame %llu\n", static_cast<unsigned long long>(rt->frames));
             for (; !achievements.toasts.empty(); achievements.toasts.pop_front())
@@ -514,6 +570,12 @@ static int Run(int argc, char** argv) {
             };
             for (SDL_Event e; SDL_PollEvent(&e);) {
                 if (e.type == SDL_EVENT_QUIT) quit = true;
+                if (e.type == SDL_EVENT_MOUSE_MOTION && look) look_x += e.motion.xrel, look_y += e.motion.yrel;
+                if (const int plugged = SdlInputEvent(e)) pad_lost = plugged < 0;
+                else if (pad_lost && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN)) {
+                    pad_lost = false;  // played on without it
+                    continue;
+                }
                 if (menu.Event(e) || e.type != SDL_EVENT_KEY_DOWN || e.key.repeat) continue;  // Esc, Guide or Start+Select open the menu
                 const bool full = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN;
                 if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))) SDL_SetWindowFullscreen(win, !full);
@@ -522,9 +584,12 @@ static int Run(int argc, char** argv) {
                     relayout();
                 }
             }
+            // fast-forward shows one picture in fast_forward_max
+            const int speed = ff ? settings.fast_forward_max : 1;
+            const bool show = speed == 1 || rt->frames % uint64_t(speed) == 0;
             SDL_RenderClear(ren);
             const Rect* place[2] = {&screens.top, &screens.bottom};
-            for (int i = 0; i < 2; ++i) {
+            for (int i = 0; i < 2 && show; ++i) {
                 if (place[i]->w <= 0) continue;
                 SDL_Texture* shown = nullptr;
                 uint32_t address = 0, stride = 0;
@@ -562,11 +627,36 @@ static int Run(int argc, char** argv) {
                 personarm::ui::OutputSize(ren, &ow, &oh);
                 personarm::ui::Render(ren, toaster.Frame(SDL_GetTicks(), ow, oh));
             }
+            if (show) {  // the window's own notes, over everything and never in a dump
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                const Rect& b = screens.bottom;
+                if (cursor.Shown() && b.w > 0) {  // a white cross outlined in black, visible on any picture
+                    const float cx = b.x + cursor.x * b.w / 320, cy = b.y + cursor.y * b.h / 240;
+                    const SDL_FRect outline[2] = {{cx - 5, cy - 1, 11, 3}, {cx - 1, cy - 5, 3, 11}}, cross[2] = {{cx - 4, cy, 9, 1}, {cx, cy - 4, 1, 9}};
+                    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+                    SDL_RenderFillRects(ren, outline, 2);
+                    SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
+                    SDL_RenderFillRects(ren, cross, 2);
+                }
+                if (pad_lost) {
+                    const SDL_FRect box{4, 4, 8 * 31 + 8, 28};
+                    SDL_SetRenderDrawColor(ren, 0, 0, 0, 200);
+                    SDL_RenderFillRect(ren, &box);
+                    SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
+                    SDL_RenderDebugText(ren, 8, 8, "Controller disconnected: paused");
+                    SDL_RenderDebugText(ren, 8, 20, "Reconnect it or press any key");
+                }
+                if (ff) {
+                    SDL_SetRenderDrawColor(ren, 255, 255, 255, 200);
+                    SDL_RenderDebugText(ren, std::ceil(screens.width) - 44, 4, "FF >>");
+                }
+                SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);  // SDL_RenderClear's colour
+            }
             const Uint64 drawn_at = SDL_GetTicksNS();
-            SDL_RenderPresent(ren);
+            if (show) SDL_RenderPresent(ren);
             // a frame each 1/59.83 s; behind time, the frames run back to back to catch up (the software renderer's
             // skip pictures too), and only after a stall of a quarter second do they go on from now instead
-            const Uint64 frame_ns = kCyclesPerFrame * 1000000000ull / kCpuHz, now = SDL_GetTicksNS();
+            const Uint64 frame_ns = kCyclesPerFrame * 1000000000ull / kCpuHz / Uint64(speed), now = SDL_GetTicksNS();
             // due_ns: when this frame began; late once the next is due
             late = due_ns && now > due_ns + frame_ns ? late + 1 : 0;
             due_ns += frame_ns;
@@ -574,7 +664,7 @@ static int Run(int argc, char** argv) {
             // the sound about to run dry after late frames: no wait until it is three frames ahead again. Paced by the clock
             // alone it stayed under a frame ahead, and each late frame (the opening movie's decoder takes most of one)
             // played a gap, heard as distorted sound; --dump-audio has none
-            if (!paused && sound.Short(0.05)) due_ns = now;
+            if (!paused && !ff && sound.Short(0.05)) due_ns = now;
             if (due_ns > now) SDL_DelayPrecise(due_ns - now);
             if (pacing) {
                 const Uint64 end = SDL_GetTicksNS();

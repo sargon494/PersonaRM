@@ -55,12 +55,14 @@ vertices that use them, and let the GPU renderer draw with them.
    (`SetPrecisionReplay`) hands them to the renderer, so synthesized pictures are not snapped either.
 6. **Widescreen**: the GTE widens X before OFX is added, so the precise X is already widened; 3D is never
    squeezed, and a squeezed 2D primitive never takes precise positions.
-7. **Characters on their shadow** (squeezed pieces: widescreen, not with `--interp`; unsqueezed ones: see 3): character sprites are 2D quads
+7. **Characters on their shadow** (squeezed pieces: widescreen; unsqueezed ones: see 3): character sprites are 2D quads
    the game places from the whole-pixel SXY of their shadow's centre (the GTE fan the widescreen classifier
    anchors them on), so with precise 3D around them they hopped a whole PS1 pixel at a time. The tracker
    keeps the shadow centre's sub-pixel offset, and a scene sprite on it is moved by that offset (less the
    half pixel precise 3D is drawn up-left by) in the high-resolution picture: the GPU renderer's exact
-   squeezed X plus a Y offset (`OnSqueeze`), and the software scaled pass. 1x VRAM unchanged.
+   squeezed X plus a Y offset (`OnSqueeze`), and the software scaled pass. 1x VRAM unchanged. With
+   `--interp` the offset rides in the squeeze entry (`[5, 00AB0001h, .., dx, dy]`) and the interpolator
+   redoes it for the lerped shadow fan (its lerped precise centre less its lerped word).
 
 Debug: `PRM_PGXP_WHY=<file>` writes one line per polygon that falls back to native: frame, command,
 vertex count, then per vertex `x,y,reason,dx,dy` (vertex word; reason 0 precise, 1 never projected, 2

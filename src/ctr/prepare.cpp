@@ -173,6 +173,12 @@ const char* const kSupport =
     "void *memset(void *d, int c, size_t n) { unsigned char *a = d; while (n--) *a++ = (unsigned char)c; return d; }\n"
     "void *memmove(void *d, const void *s, size_t n) { unsigned char *a = d; const unsigned char *b = s;\n"
     "  if (a < b) while (n--) *a++ = *b++; else { a += n; b += n; while (n--) *--a = *--b; } return d; }\n"
+    // the free camera's hook, which the runtime sets where it has one (src/ctr/runtime/loader.cpp)
+#ifdef _WIN32
+    "__declspec(dllexport)\n"
+#endif
+    "void (*smt4_camera_hook)(void *, unsigned) = 0;\n"
+    "void smt4_camera(void *ctx, unsigned address) { if (smt4_camera_hook) smt4_camera_hook(ctx, address); }\n"
 #ifdef _WIN32
     "int _dllstart(void *dll, unsigned long reason, void *reserved) { (void)dll; (void)reason; (void)reserved; return 1; }\n"
     "__asm__(\".globl __chkstk\\n__chkstk:\\n xchg (%rsp),%rbp\\n push %rbp\\n lea 8(%rsp),%rbp\\n"
@@ -193,7 +199,7 @@ struct InFolder {
 
 } // namespace
 
-// Adapted from smt4-recomp's tools/build/src/patch.rs (MIT). The hooks are in games/smt4/overrides.
+// Adapted from smt4-recomp's tools/build/src/patch.rs (MIT). The hooks are in games/smt4/overrides, the camera's in kSupport.
 const CodePatch kCodePatches[kCodePatchCount] = {
     {"hero EXP from a battle (0x0018CF84)", "/* 0018CF84 E0817000 */", "    uint32_t m = reg0_;",
      "    uint32_t m = smt4_boost_exp(ctx, reg0_);"},
@@ -209,6 +215,19 @@ const CodePatch kCodePatches[kCodePatchCount] = {
     // r4 is the talk context, oa = r4 + 0x22A8 + index * 4
     {"easy recruit: a negotiation check (0x002F1298)", "/* 002F1298 E59002A8 */", "    uint32_t v = mem_read32(ctx, oa);",
      "    uint32_t v = smt4_talk_debug(ctx, (oa - reg4_ - 0x22A8u) >> 2, mem_read32(ctx, oa));"},
+    // the free camera (camera.h): at instructions rather than around the functions, which a budget stop may leave midway
+    {"free camera: the field's controls (0x002D1DA0)", "/* 002D1DA0 E92D4FF0 */",
+     "    { uint32_t base = reg13_, p = base - 36, fin = base - 36;",
+     "    smt4_camera(ctx, 0x002D1DA0u);\n    { uint32_t base = reg13_, p = base - 36, fin = base - 36;"},
+    {"free camera: their end (0x002D27EC)", "/* 002D27EC E28DD01C */",
+     "    uint32_t b = 0x0000001Cu;",
+     "    uint32_t b = 0x0000001Cu;\n    smt4_camera(ctx, 0x002D27ECu);"},
+    {"free camera: the walk controls' end (0x00264638)", "/* 00264638 ECBD8B04 */",
+     "    { uint32_t base = reg13_, p = base;",
+     "    smt4_camera(ctx, 0x00264638u);\n    { uint32_t base = reg13_, p = base;"},
+    {"free camera: the camera's placing (0x00276CAC)", "/* 00276CAC E92D43F0 */",
+     "    { uint32_t base = reg13_, p = base - 28, fin = base - 28;",
+     "    smt4_camera(ctx, 0x00276CACu);\n    { uint32_t base = reg13_, p = base - 28, fin = base - 28;"},
 };
 
 bool ApplyCodePatch(std::string* text, const CodePatch& p, std::string* err) {
@@ -216,7 +235,8 @@ bool ApplyCodePatch(std::string* text, const CodePatch& p, std::string* err) {
         "extern uint32_t smt4_boost_exp(Context *ctx, uint32_t gain);\n"
         "extern uint32_t smt4_boost_demon_exp(Context *ctx, uint32_t address);\n"
         "extern uint32_t smt4_widen_aspect(Context *ctx, uint32_t bits);\n"
-        "extern uint32_t smt4_talk_debug(Context *ctx, uint32_t index, uint32_t value);\n";
+        "extern uint32_t smt4_talk_debug(Context *ctx, uint32_t index, uint32_t value);\n"
+        "extern void smt4_camera(Context *ctx, uint32_t address);\n";
     const size_t at = text->find(p.anchor);
     if (at == std::string::npos) { *err = std::string(p.what) + ": " + p.anchor + " is not in the code"; return false; }
     const size_t body = at + std::strlen(p.anchor);

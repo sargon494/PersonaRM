@@ -9,6 +9,8 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/PersonaRM.ico")
             .set("ProductName", "PersonaRM")
+            .set("CompanyName", "PersonaRM contributors")
+            .set("LegalCopyright", "PersonaRM contributors, GPL-3.0-or-later")
             .set("FileDescription", "PersonaRM")
             .set("OriginalFilename", "PersonaRM.exe")
             .set("FileVersion", &ver)

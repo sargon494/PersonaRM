@@ -88,7 +88,7 @@ struct CodePatch {
     const char* old_text;
     const char* new_text;
 };
-constexpr int kCodePatchCount = 5;
+constexpr int kCodePatchCount = 9;
 extern const CodePatch kCodePatches[kCodePatchCount];
 
 /// Applies one patch to a generated file's text and declares the hooks before its first function. False with

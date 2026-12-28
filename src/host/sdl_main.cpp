@@ -77,6 +77,10 @@ static void Usage() {
                          "                       from the connected gamepad), playstation, xbox, nintendo or off (original)\n"
                          "  --pgxp               PGXP-style vertex precision (video.pgxp): sub-pixel 3D vertices and\n"
                          "                       perspective-correct textures (gpu); at 2x or more only (docs/PGXP.md)\n"
+                         "  --true-color         24-bit colour without dithering (video.true_color): gpu renderer at 2x or\n"
+                         "                       more; display only\n"
+                         "  --texture-filter M   3D textures at 2x or more (video.texture_filter): off (default, original),\n"
+                         "                       smooth, or smooth_mip (also averaged in the distance); display only\n"
                          "  --dump-dir D --dump-from F --dump-to G   every presented picture of frames F..G as PNG\n"
                          "  --texture-dump D     write every VRAM texture the game samples as <HASH>_<bits>bit_<WxH>.png into D\n"
                          "  --mods D             mods: D/<mod>/textures/<HASH>.png, D/<mod>/files/Fnnnn.BIN (+ manifest.json priority/serial)\n"
@@ -338,6 +342,13 @@ int main(int argc, char** argv) {
     } else if (cfg.video.pgxp) {
         std::printf("[video] pgxp ignored: it needs --resolution-scale 2 or more\n");
     }
+    // video.texture_filter: display only, the high-resolution picture's 3D textures (1x: the original pixels).
+    const std::string& tf = cfg.video.texture_filter;
+    const int tex_filter = scale < 2 ? 0 : tf == "smooth_mip" ? Ps1Gpu::kFilterMip : tf == "smooth" ? Ps1Gpu::kFilterSmooth : 0;
+    if (tex_filter) engine.SetTextureFilter(tex_filter), std::printf("[video] texture filter %s\n", tf.c_str());
+    else if (tf != "off") std::printf("[video] texture filter ignored: it needs --resolution-scale 2 or more\n");
+    if (cfg.video.true_color && use_gpu && scale > 1) gpu_renderer.SetTrueColor(true), std::printf("[video] true colour\n");
+    else if (cfg.video.true_color) std::printf("[video] true colour ignored: it needs --renderer gpu at 2x or more\n");
     const bool widescreen = win_aw * 3 != win_ah * 4;
     if (widescreen) {
         engine.SetWidescreen(4 * win_ah, 3 * win_aw);
@@ -420,6 +431,7 @@ int main(int argc, char** argv) {
     std::vector<uint32_t> cmd_log;
     if (interp_hz) engine.GetGpu().SetCommandLog(&cmd_log), engine.TrackProjections(true);
     interp.Scratch().SetPrecisionReplay(pgxp);  // the replays draw the logged precise vertices
+    interp.Scratch().SetTextureFilter(tex_filter, nullptr);  // by the logged 3D tags
     uint64_t run_ns = 0, interp_ns = 0, interp_frames = 0, last_hash = 0, gpu_ns = 0, wall_t0 = SDL_GetTicksNS();
     uint32_t gpu_draws = 0;  // most draw calls in one picture this second
     uint64_t last_present_ns = 0;
@@ -501,6 +513,7 @@ int main(int argc, char** argv) {
         cmd_log.clear();
         interp = interp::FrameInterpolator();
         interp.Scratch().SetPrecisionReplay(pgxp);
+        interp.Scratch().SetTextureFilter(tex_filter, nullptr);
         next = SDL_GetTicksNS();
         std::fprintf(stderr, "[state] frame %llu\n", (unsigned long long)engine.GetFrameCount());
         notify("loaded " + slot_name());
@@ -529,12 +542,14 @@ int main(int argc, char** argv) {
     // --hidden one (tests, tools) does not, unless PRM_ACHIEVEMENTS is set.
     const std::string& serial = engine.DiscSerial();
     const std::string ach_game = serial == "SLPS-02785" || serial == "SLUS-01158" ? "p2ep" : serial == "SLPS-02100" ? "p2is" : "";
-    const ach::Mode ach_mode = ach::ParseMode(eff.achievements);
+    ach::Mode ach_mode = ach::ParseMode(eff.achievements);  // the in-game menu may change it
     ach::Tracker achievements;
     ach::Toaster toaster;
     ach::P2Detector ach_detector;
+    const P2StateAddrs p2_addrs = P2StateAddresses(engine.StateDiscId());
     std::vector<uint8_t> card_seen;  // memory card 1's save blocks as last seen: a change is the game saving
-    if (!ach_game.empty() && ach_mode != ach::Mode::kOff && scene_mode_addr && (!hidden || std::getenv("PRM_ACHIEVEMENTS"))) {
+    auto open_achievements = [&] {
+        if (achievements.Active() || ach_game.empty() || ach_mode == ach::Mode::kOff || !scene_mode_addr || (hidden && !std::getenv("PRM_ACHIEVEMENTS"))) return;
         std::vector<ach::Def> defs;
         std::string err;
         std::error_code ec;
@@ -542,7 +557,8 @@ int main(int argc, char** argv) {
         if (ach::LoadDefs(ach_game, {fs::u8path(base ? base : ""), fs::current_path(ec)}, &defs, &err))
             achievements.Open(ach_game, std::move(defs), fs::u8path(state_dir) / ("achievements-" + ach_game + ".json"));
         else std::fprintf(stderr, "[achievements] off: %s\n", err.c_str());
-    }
+    };
+    open_achievements();
 
     // Hotkeys (input.hotkeys / input.gamepad_hotkeys): every host action, "Ctrl+S"-style chords on the keyboard,
     // hotkey button + another on a gamepad. F1-F4 cycle a gameplay option live and write it to settings.json.
@@ -752,6 +768,7 @@ int main(int argc, char** argv) {
                     cmd_log.clear();
                     interp = interp::FrameInterpolator();
                     interp.Scratch().SetPrecisionReplay(pgxp);
+                    interp.Scratch().SetTextureFilter(tex_filter, nullptr);
                     notify("reset");
                     menu.Close();
                 } else notify("could not reset: " + err);
@@ -772,6 +789,7 @@ int main(int argc, char** argv) {
                     else if (k == "game.encounter_rate") toggle_option(host::Hotkey::EncounterRate, &g);
                     else if (k == "game.battle_speed") toggle_option(host::Hotkey::BattleSpeed, &g);
                     else if (k == "game.skip_fmv") toggle_option(host::Hotkey::SkipFmv, &g);
+                    else if (k == "general.achievements") ach_mode = ach::ParseMode(pm.edit.achievements), open_achievements();
                 }
                 std::string err;
                 if (settings_path.empty() || !host::SaveSettings(settings_path, disk, &err)) std::fprintf(stderr, "[settings] not saved: %s\n", err.c_str());
@@ -835,7 +853,7 @@ int main(int argc, char** argv) {
         ForceTextWindows(text_force, [&](uint32_t a, int n) { return engine.Read(a, uint32_t(n)); },
                          [&](uint32_t a, uint32_t v, int n) { engine.Write(a, v, uint32_t(n)); });
         run_ns += SDL_GetTicksNS() - run_t0;
-        if (achievements.Active()) {
+        if (achievements.Active() && ach_mode != ach::Mode::kOff) {
             bool saved = false;
             if (!card_path[0].empty()) {
                 // blocks 1-15 only: the game also writes a frame of block 0 (the directory's) at boot
@@ -845,11 +863,18 @@ int main(int argc, char** argv) {
                 if (saved || card_seen.empty()) card_seen.assign(d.begin() + from, d.end());
             }
             const int64_t now_s = int64_t(std::time(nullptr));
-            const uint32_t mode = engine.Read(scene_mode_addr, 4);
-            static uint32_t seen = ~0u;  // PRM_ACHIEVEMENTS=trace: what the detectors read, when it changes
-            if (!std::strcmp(std::getenv("PRM_ACHIEVEMENTS") ? std::getenv("PRM_ACHIEVEMENTS") : "", "trace") && (mode != seen || saved))
-                seen = mode, std::printf("[achievements] frame %llu: scene mode 0x%X%s\n", (unsigned long long)engine.GetFrameCount(), mode, saved ? ", card saved" : "");
-            ach_detector.Step(achievements, mode, saved, now_s);
+            ach::P2State st;
+            st.scene_mode = engine.Read(scene_mode_addr, 4), st.card_written = saved;
+            if (p2_addrs.money) {
+                st.money = engine.Read(p2_addrs.money, 4), st.level = engine.Read(p2_addrs.party + 9, 1);
+                st.exp = engine.Read(p2_addrs.party + 0x18, 4), st.area = engine.Read(p2_addrs.area, 2);
+            }
+            static std::string seen;  // PRM_ACHIEVEMENTS=trace: what the detectors read, when it changes
+            char now_seen[128];
+            std::snprintf(now_seen, sizeof now_seen, "scene mode 0x%X, area %u, level %u, exp %u, yen %u", st.scene_mode, st.area, st.level, st.exp, st.money);
+            if (!std::strcmp(std::getenv("PRM_ACHIEVEMENTS") ? std::getenv("PRM_ACHIEVEMENTS") : "", "trace") && (now_seen != seen || saved))
+                seen = now_seen, std::printf("[achievements] frame %llu: %s%s\n", (unsigned long long)engine.GetFrameCount(), now_seen, saved ? ", card saved" : "");
+            ach_detector.Step(achievements, st, now_s);
             achievements.Play(1.0 / 60, now_s);
             if (!achievements.toasts.empty()) std::printf("[achievements] at frame %llu\n", (unsigned long long)engine.GetFrameCount());
             for (; !achievements.toasts.empty(); achievements.toasts.pop_front())
