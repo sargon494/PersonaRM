@@ -718,14 +718,11 @@ Every step reaches its goals on both renderers (the GPU renderer at 3x; the rang
 it was in use). No unimplemented service call and no `stopped:` line on the way. The battles, menus, walks and
 Hope's call run all in generated code (0 instructions interpreted); the movie of New Game interprets 9.9 million.
 
-**Not reached yet, and why.** The story asks for Training Exercise II before the rest of Naraku (the quest menu:
-recruit three demons; the party has the Centaur only), and the demons met on the 1st stratum so far (a Gryphon) are
-above Flynn's level 2, so Talk ends with a gift, not a recruit. Until the party is levelled or a lower demon is met,
-the first boss (Training III and on), the way back to the capital and its shop, and the overworld as a story step
-stay out of reach; the west of the stratum is closed by Hope's call (the `naraku` step), the east room is behind a
-door. A warp to the overworld (map 41) from Naraku loads its streets but leaves Flynn on the Naraku camera and below
-the ground even with his position poked (`0x4BCCEC`..`0x4BCD18`, four copies): not a story step, left out. The map
-tour (docs/SMT4_MAP_TOUR.md) loads every field area, overworld included, without playing there.
+**Not steps of the tour.** The west of the stratum is closed by Hope's call (the `naraku` step) until the story opens
+it; how far the story was played is below ("Played further"). A warp to the overworld (map 41) from Naraku loads its
+streets but leaves Flynn on the Naraku camera and below the ground even with his position poked
+(`0x4BCCEC`..`0x4BCD18`, four copies): not a story step, left out. The map tour (docs/SMT4_MAP_TOUR.md) loads every
+field area, overworld included, without playing there.
 
 Seen on the way, the same on both renderers: the demons walking the field are drawn as blocks of cyan and white
 noise. That is the game's look: `--dump-textures` in a battle shows the field symbol's texture (ETC1A4, 128x128) is
@@ -740,7 +737,45 @@ ring, west of the hub at (-722, 1584)) say "The door is locked"; the west corrid
 round the top to (190, -2594), where the game loads the 2nd stratum (`m010_03`, "Naraku - 2nd Stratum", ~250 frames,
 arriving at (-1500, -4950)). There, south along the corridor to a door at (-2550, -2020) ("Enter"), into the south
 room; field battles on the way are won with A. The floor map misses the stairs and the stairs' room, so those
-stretches are walked with `nav.py --direct`. Not reached yet: the hidden item, the way back, the shop, fusion.
+stretches are walked with `nav.py --direct`.
+
+**Played further** (USA, headless, `--fixed-clock`, GPU renderer; the software one compared where said). Played step
+by step with `personarm_ctr run ... --console` and `tools/smt4_tour/console.py`: one run stays alive and takes `input
+<script line>`, `run N` (draws only its last 12 frames), `runall N`, `shot`, `state`, `load`, `mem`, `poke` and `quit`
+on stdin, so a walk costs no process start or save state per round, as `nav.py` does; its log is an `--input-script`.
+The party's HP was topped up by memory pokes from the 2nd stratum on (to 900 in the boss fights), and the items of two
+delivery quests were poked in: this checks the runtime, not the game's balance.
+
+- **Save and load**: Burroughs' Save over slot 1 and into a new slot, a new process, Load Game: the same picture, map,
+  position, Macca, experience, level and party. The save blocks differ in the play time's
+  counters, and slot 1's also in working data past 0x24F00.
+- **Shop** (B's Apothecary): a relic appraised (+282 Macca), two Healing Water bought (-50 each), a Medicine sold (+25);
+  the Macca and the item counts follow.
+- **Final Training Exercise**: the item is in a chest over the 2nd stratum's south room: from the ledge at (-2063, -154)
+  look up (UP), climb (A), chest at (-744, 40). Back at the plaza the quest ends; then the roof with its movie, the
+  dreams, the next day and K's Tavern.
+- **Fusion**: Burroughs' app opens once K's Tavern is open and Naraku is entered again. Centaur and Napaea become an
+  Angel, the whole animation drawn.
+- **The first boss, Orthrus** (challenge quest): the pink noise at (533, -3863) on the 2nd stratum, struck with X. The
+  reward comes in the field after the fight. A lost fight goes to Charon, who brings the party back.
+- **The deliveries** in K's Tavern, then the quest "A Missing Fellow Samurai". On the 3rd stratum the way past the place
+  where two Samurai stopped the party before now leads through a portal into the first Domain (map 24, 2), a maze of
+  500-unit cells from (750, 750) to the door at (818, 4150).
+- **The Domain's boss, Alraune**, behind that door: beaten, the missing Samurai found, the reward received (Macca 3480),
+  and out on the 3rd stratum again. That is as far as it was played.
+
+Two bugs met and fixed: white dots over the shop's lower-screen panels on the software renderer (a flat triangle's depth
+was off by a bit here and there, so what is drawn at the same depth failed "equal"), and a black box around a dying boss
+on both renderers. For that effect the game draws the boss into a buffer cleared to opaque black, then cuts the
+background out with a quad that writes alpha alone, by min with the source times zero. A host GPU's min and max ignore
+the blend factors, and so did both renderers; the PICA's must count them, or that quad would do nothing (read from the
+game's own use, not measured on a console).
+
+No unimplemented GPU command and no `stopped:` line on the way. All frames drawn, 600 frames on the GPU renderer and 200
+on the software one, on the owner's PC while other work ran on it: the shop 434 / 109 fps, the fusion's animation
+187 / 29, the 2nd stratum 153 / 35, the Domain 142 / 21, with 0 instructions interpreted in all four.
+The story up to the dreams interprets 1.9 million instructions in all, and Charon's scene about 2.9 million; a library
+prepared again with these runs' hints gives the same count (why was not looked into).
 
 Measured there (USA, `--fixed-clock`, 600 frames, the owner's PC while other runs used the GPU): GPU renderer 3x
 109-133 fps (1st stratum, 2nd stratum, a battle), software 18-35 fps. A run with the GPU renderer now starts in
