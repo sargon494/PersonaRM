@@ -400,6 +400,31 @@ fn drive() {
     d.change_all("SMT IV game");
     d.shot("6-smt4-game.png");
 
+    // Import a save, from the list to the yes: it starts on Close and on Cancel, and B goes back one dialog
+    import::tests::other(&tmp.join("Fork"), SMT4_TITLE, &[("sdds4game1.sav", import::tests::file(1, 700))]);
+    let mine = ctr_dir(SMT4_TITLE).join("data/user/savedata").join(SMT4_TITLE).join("sdds4game1.sav");
+    std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+    std::fs::write(&mine, import::tests::file(2, 700)).unwrap();
+    let button = d.controls().into_iter().find(|f| d.nodes[&f.accesskit_id()].label() == Some("Import a save...")).unwrap();
+    d.focus_on(button);
+    d.press(Go);
+    d.walk("import a save");
+    [Left, Up].map(|a| d.press(a));
+    d.go_on("Import...");
+    d.walk("import a save: yes or no");
+    d.go_on("CANCEL");
+    [Left, Up].map(|a| d.press(a));
+    d.go_on("Import...");
+    d.press(Back);
+    [Left, Up].map(|a| d.press(a));
+    d.go_on("Import...");
+    assert_eq!(std::fs::read(&mine).unwrap(), import::tests::file(2, 700));
+    d.press(Left);
+    d.go_on("REPLACE");
+    assert_eq!(std::fs::read(&mine).unwrap(), import::tests::file(1, 700));
+    assert!(d.app.imp.done.is_some() && d.app.page == Page::Game);
+    assert_eq!(d.focus(), Some(button));
+
     // Rebinding a key: A starts it, nothing navigates, B cancels, a key ends it and the focus is back on the button
     for sel in [0, 2] {
         d.open(Page::Game, sel);

@@ -109,10 +109,10 @@ SetAttributes, Close, Flush, SetPriority, GetPriority, OpenLinkFile. Directories
 Writes go to the host file at once, as on Zakuro; the commit has nothing left to do. A crash in the middle of a save
 can leave it half written (the console's duplicate-data saves would not); marked `shortcut:` in `fs.cpp`.
 
-**A Citra/Azahar save** (not done yet, and not tried with a real save; from their source's layout): a cartridge title's save there is the folder
+**A Citra/Azahar save** (from their source's layout, not tried with a save they wrote): a cartridge title's save there is the folder
 `sdmc/Nintendo 3DS/<id0>/<id1>/title/00040000/000e5c00/data/00000001/` with its files, and its format next to it in
-`00000001.metadata`, the same four words. Importing is copying that folder to `savedata/00040000000E5C00/` and the
-metadata file to `savedata/00040000000E5C00.format`.
+`00000001.metadata`, the same four words. The launcher imports it (docs/LAUNCHER.md, "Import a save"):
+the files into `savedata/00040000000E5C00/`, and the four words, always the same, as `savedata/00040000000E5C00.format`.
 
 ## What SMT IV does (USA, the hinted library, 4,200 frames)
 
