@@ -360,7 +360,8 @@ void Engine::WriteBus(uint32_t address, uint32_t value, uint32_t size) {
 
 void Engine::WriteIo(uint32_t physical, uint32_t value, uint32_t size) {
     // 3. SIO0 (psx-spx "Controller and Memory Card I/O Ports" / "Controllers - Communication Sequence"):
-    // a DualShock in digital mode on /JOY1 (input/ps1_pad.h), nothing else on /JOY2; a memory card answers address 81h on its port when
+    // a DualShock in digital mode on /JOY1 (input/ps1_pad.h), nothing else on /JOY2; a memory card answers
+    // address 81h on its port when
     // inserted (SetMemoryCard), otherwise 81h gets no /ACK -> "no card".
     if (physical == 0x1F801040) {
         const uint8_t tx = static_cast<uint8_t>(value & 0xFF);
