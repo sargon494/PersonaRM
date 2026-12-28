@@ -249,8 +249,8 @@ impl App {
         style(&cc.egui_ctx);
         let logo = load_logo().map(|i| cc.egui_ctx.load_texture("logo", i, egui::TextureOptions::LINEAR));
         let mut cfg = load_launcher();
-        if let Some(p) = find_game_exe(&cfg) {
-            cfg.game_exe = p.to_string_lossy().into_owned();
+        if find_game_exe(&cfg).is_some_and(|p| p != std::path::Path::new(&cfg.game_exe)) {
+            cfg.game_exe.clear(); // gone, or stored by an older copy: automatic again
         }
         if cfg.games.is_empty() {
             cfg.games = LauncherConfig::default().games;
@@ -2587,6 +2587,7 @@ mod shots {
                 backup::backup_set(&backup::backups_dir().join(set), &roots, 5, t).unwrap();
             }
         }
+        app.bk.list = None; // read when there were none, above
         app.page = Page::Settings;
         render(&mut app, &ctx, &mut tex, egui::vec2(960.0, 1100.0), &dir.join("30-settings-backups.png"));
         let first = app.bk.list.as_ref().unwrap().iter().find(|s| !s.1.is_empty()).map(|s| (s.0.clone(), s.1[1].clone())).unwrap();

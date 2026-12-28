@@ -785,12 +785,20 @@ pub fn exe_name() -> &'static str { if cfg!(windows) { "personarm_sdl.exe" } els
 
 /// `game_exe` if it exists, else `personarm_sdl` next to the launcher.
 pub fn find_game_exe(cfg: &LauncherConfig) -> Option<PathBuf> {
-    let p = PathBuf::from(&cfg.game_exe);
-    if !cfg.game_exe.is_empty() && p.is_file() {
-        return Some(p);
-    }
-    let next = std::env::current_exe().ok()?.parent()?.join(exe_name());
-    next.is_file().then_some(next)
+    let next = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(exe_name()))).filter(|p| p.is_file());
+    pick_game_exe(&cfg.game_exe, next)
+}
+
+/// Whether `game_exe` came with a launcher: not the player's choice, earlier versions stored the one they found.
+fn in_an_install(game_exe: &str) -> bool {
+    let launchers: &[&str] = if cfg!(windows) { &["PersonaRM.exe", "launcher.exe"] } else { &["PersonaRM", "launcher"] };
+    launchers.iter().any(|l| std::path::Path::new(game_exe).with_file_name(l).is_file())
+}
+
+/// An older copy's program never wins over `next`, the one that came with this launcher.
+fn pick_game_exe(stored: &str, next: Option<PathBuf>) -> Option<PathBuf> {
+    let p = Some(PathBuf::from(stored)).filter(|p| p.is_file());
+    if in_an_install(stored) { next.or(p) } else { p.or(next) }
 }
 
 /// `personarm_native` next to the game executable: prepares the native code for a disc.
@@ -1810,6 +1818,27 @@ mod tests {
         std::io::Read::read_to_string(&mut z.by_name("about.txt").unwrap(), &mut about).unwrap();
         assert!(about.contains(SMT4_TITLE) && about.contains("easy_recruit: true"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_version_runs_its_own_program() {
+        let home = std::env::temp_dir().join(format!("prm-exe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let make = |dir: &str, name: &str| {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+            std::fs::write(home.join(dir).join(name), "").unwrap();
+            home.join(dir).join(name)
+        };
+        let (old, new, own) = (make("old", exe_name()), make("new", exe_name()), make("own", exe_name()));
+        make("old", if cfg!(windows) { "PersonaRM.exe" } else { "PersonaRM" });
+        let pick = |p: &std::path::Path, next: Option<&PathBuf>| pick_game_exe(&p.to_string_lossy(), next.cloned());
+        assert_eq!(pick(&old, Some(&new)), Some(new.clone())); // stored by an older version in another folder
+        assert_eq!(pick(&old, None), Some(old.clone())); // all there is
+        assert_eq!(pick(&own, Some(&new)), Some(own.clone())); // the player's own choice
+        assert_eq!(pick(&home.join("gone"), Some(&new)), Some(new.clone()));
+        assert_eq!(pick_game_exe("", Some(new.clone())), Some(new));
+        assert_eq!(pick_game_exe("", None), None);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
