@@ -37,6 +37,9 @@ public:
     /// (drawing offset applied) and depths w (SZ3; 0: unknown), one per vertex. Only GTE-projected polygons
     /// whose every vertex is known; never for squeezed 2D.
     virtual void OnPrecise(const float* /*x*/, const float* /*y*/, const float* /*w*/, int /*n*/) {}
+    /// Texture filtering (Ps1Gpu::SetTextureFilter): the polygon of the last OnGp0 is a textured 3D one, to be
+    /// drawn with this filter mode in the high-resolution picture.
+    virtual void OnTextureFilter(int /*mode*/) {}
     /// A display-start change logged as a flip (SetCommandLog on): the next segment starts drawing now.
     virtual void OnFlip(const Ps1Gpu&) {}
 };
@@ -150,6 +153,14 @@ public:
     /// (mirrored sprites) and the 1x rounding (stretched textures reach their far texel).
     static void UvLimits(const int32_t* x, const int32_t* y, const int32_t* u, const int32_t* v, int n, int32_t lim[4]);
 
+    /// Texture filtering, display only (high-resolution picture; the 1x VRAM is untouched): textured 3D polygons
+    /// (tracker->Is3D; a replay GPU without one: the command log's 3D tags) are sampled smooth instead of nearest.
+    /// kFilterSmooth: bilinear between the texels after the CLUT, inside the polygon's texel limits and the texture
+    /// window, transparent texels left out (drawn where they cover under half); kFilterMip: also averaged over the
+    /// pixel's footprint where the texture is minified. 2D (sprites, text, HUD) stays nearest. Off by default.
+    static constexpr int kFilterOff = 0, kFilterSmooth = 1, kFilterMip = 2;
+    void SetTextureFilter(int mode, const Widescreen2D* tracker) { m_filter = mode, m_filter_trk = tracker; }
+
     /// Texture dump / replacement (rendering/vram_texture_hook.h); null = off (default), no effect on VRAM.
     void SetTextureHook(VramTextureHook* hook);
 
@@ -205,6 +216,8 @@ private:
         uint16_t clut = 0;     // CLUT attribute (X/16 in bits 0-5, Y in bits 6-14)
         bool uv_limit = false; // scaled polygon: fine samples clamped to the texels lim (UvLimits)
         int32_t lim[4] = {0, 255, 0, 255};
+        int filter = 0;        // scaled pass: SetTextureFilter mode
+        float grad[4] = {};    // kFilterMip: du/dx, dv/dx, du/dy, dv/dy in texels per target pixel
     };
 
     void ExecuteGP0Command();
@@ -230,6 +243,7 @@ private:
     void PlotSqueezed(int32_t x, int32_t y, int32_t r, int32_t g, int32_t b, int32_t u0, bool flip_x, int32_t v,
                       int32_t dx, int32_t w, int32_t dw, const DrawFlags& f);
     uint16_t FetchTexel(int32_t u, int32_t v, uint32_t fu, uint32_t fv, uint32_t s, uint16_t clut) const;
+    bool FilteredTexel(int32_t s, int32_t u, int32_t v, const DrawFlags& f, int32_t t8[3], uint16_t& stp) const;
     void UpscaleRect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);  // 1x rect -> scaled VRAM (nearest)
     Vertex ParseVertex(uint32_t xy_word, uint32_t color_word) const;
     void UpdateStatDrawBits();
@@ -248,6 +262,9 @@ private:
     const Widescreen2D* m_proj = nullptr;
     const Widescreen2D* m_pgxp = nullptr;
     bool m_prec_replay = false;
+    int m_filter = 0;
+    const Widescreen2D* m_filter_trk = nullptr;
+    bool m_tag3d = false;  // replay: the command log's 3D tag for the next polygon
     int m_prec_n = 0, m_prec_left = 0;  // replay: vertices of the precise entry being read, its words left
     bool m_prec_ready = false;          // replay: a whole precise entry for the next polygon
     uint32_t m_prec_words[12] = {};
@@ -276,13 +293,17 @@ private:
     /// x squeezed around the last Squeeze's centre, unrounded.
     float SqueezedExact(int32_t x) const { return float(m_sq_cx) + float(x - m_sq_cx) * float(m_sq_num) / float(m_sq_den); }
     bool m_sq_hud = false;  // the squeezed primitive is HUD, not a scene sprite
+    bool m_sq_sub = false;  // PGXP: the squeezed polygon is a scene sprite moved by its shadow's sub-pixel offset
+    float m_sq_dx = 0, m_sq_dy = 0;
     int32_t m_rsq_off = 0, m_rsq_num = 1, m_rsq_den = 1;
     int m_rsq_words = 0;
-    bool m_rsq_ready = false, m_rsq_keep = false;
+    bool m_rsq_ready = false, m_rsq_keep = false, m_rsq_sub = false;
+    float m_rsq_dx = 0, m_rsq_dy = 0;
     /// Squeezes x[0..n) of a 2D primitive (returns the centre, or Widescreen2D::kNone). Live: Widescreen2D
     /// decides and the command log gets the decision as a GP0 NOP entry [3, 00AB0000h, centre - x[0]
     /// | kept width << 16, num | den << 12] before the primitive's packet; a replay (no Widescreen2D) applies that entry to its
-    /// (lerped) vertices, so interpolated pictures keep 2D at 4:3 too.
+    /// (lerped) vertices, so interpolated pictures keep 2D at 4:3 too. A polygon moved by its shadow's sub-pixel
+    /// offset (PGXP, m_sq_sub) logs [5, 00AB0001h, the same two words, dx, dy] (signed 24-bit, 1/kPreciseOne px).
     int32_t Squeeze(const uint32_t* xy, int32_t* x, const int32_t* y, int n, bool textured, bool semi, uint32_t tex);
 
     // VRAM to CPU (C0h) transfer state

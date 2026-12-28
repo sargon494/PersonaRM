@@ -128,6 +128,16 @@ pub fn load(game: &'static str, defs_dir: &Path, saves: &[PathBuf]) -> Progress 
     p
 }
 
+/// The latest unlock time of all games (0 = none).
+pub fn newest(all: &[Progress]) -> u64 {
+    all.iter().flat_map(|p| p.unlocked.values()).copied().max().unwrap_or(0)
+}
+
+/// How many unlocks are newer than `seen` (the header badge).
+pub fn new_since(all: &[Progress], seen: u64) -> usize {
+    all.iter().flat_map(|p| p.unlocked.values()).filter(|t| **t > seen).count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +157,9 @@ mod tests {
         let order: Vec<&str> = p.rows().iter().map(|r| r.0.id.as_str()).collect();
         assert_eq!(order, ["second_step", "first_step", "long_road", "far_shore", "secret_door"]);
         assert_eq!(p.rows()[0].1, Some(1_766_000_000));
+        let all = [p];
+        assert_eq!((newest(&all), new_since(&all, 0), new_since(&all, newest(&all))), (1_766_000_000, 2, 0));
+        assert_eq!(new_since(&all, newest(&all) - 1), 1);
     }
 
     #[test]

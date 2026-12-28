@@ -105,6 +105,18 @@ CtrSettings ParseSettings(const std::string& toml) {
             if (to.count(key) && !v.empty()) to[key] = v;
             continue;
         }
+        if (table == "native") {
+            if (key == "fast_forward_max" && number) s.fast_forward_max = std::clamp(int(n), 2, 16);
+            else if (key == "fast_forward_key" && KeyScancode(v)) s.fast_forward_key = v;
+            else if (key == "fast_forward_pad" && !v.empty()) s.fast_forward_pad = v;
+            else if (key == "touch_pad" && !v.empty()) s.touch_pad = v;
+            else if (key == "cursor_pad" && !v.empty()) s.cursor_pad = v;
+            else if (key == "free_camera") s.camera.on = v != "false";
+            else if (key == "camera_stick" && number) s.camera.stick = std::clamp(int(n), 25, 300);
+            else if (key == "camera_mouse" && number) s.camera.mouse = std::clamp(int(n), 25, 300);
+            else if (key == "camera_invert_y") s.camera.invert_y = v == "true";
+            continue;
+        }
         if (!table.empty()) continue;
         if (key == "layout") s.layout = v;
         else if (key == "top_shape") s.top_shape = v;
@@ -119,6 +131,17 @@ CtrSettings ParseSettings(const std::string& toml) {
         else if (key == "achievements" && (v == "on" || v == "quiet" || v == "off")) s.achievements = v;
     }
     return s;
+}
+
+bool TouchCursor::Step(float stick_x, float stick_y, bool tap) {
+    const float m = std::sqrt(stick_x * stick_x + stick_y * stick_y), dead = 0.2f;
+    if (m > dead) {  // up to 6 pixels a frame, slower near the dead zone for fine aim
+        const float k = 6.0f * (std::min(m, 1.0f) - dead) / (1.0f - dead) / m;
+        x = std::clamp(x + stick_x * k, 0.0f, 319.0f);
+        y = std::clamp(y + stick_y * k, 0.0f, 239.0f);
+    }
+    idle = m > dead || tap ? 0 : std::min(idle + 1, 1 << 20);
+    return tap;
 }
 
 std::string TomlSet(const std::string& text, const std::string& table, const std::vector<std::pair<std::string, std::string>>& kv) {
@@ -159,14 +182,18 @@ std::string WriteSettings(const std::string& toml, const CtrSettings& s) {
     char volume[16];
     std::snprintf(volume, sizeof volume, "%g", double(s.volume));
     std::vector<std::pair<std::string, std::string>> top = {
-        {"layout", "\"" + s.layout + "\""}, {"top_shape", "\"" + s.top_shape + "\""}, {"volume", volume}, {"mute", s.mute ? "true" : "false"}};
+        {"layout", "\"" + s.layout + "\""}, {"top_shape", "\"" + s.top_shape + "\""}, {"volume", volume}, {"mute", s.mute ? "true" : "false"},
+        {"achievements", "\"" + s.achievements + "\""}};
     if (s.scale) top.emplace_back("scale", std::to_string(s.scale));
     std::vector<std::pair<std::string, std::string>> keys, pad;
     for (const CtrInput& i : kCtrInputs) {
         if (s.keys.count(i.name)) keys.emplace_back(i.name, "\"" + s.keys.at(i.name) + "\"");
         if (*i.pad && s.pad.count(i.name)) pad.emplace_back(i.name, "\"" + s.pad.at(i.name) + "\"");
     }
-    return TomlSet(TomlSet(TomlSet(toml, "", top), "keys", keys), "pad", pad);
+    const std::vector<std::pair<std::string, std::string>> native = {  // what the menu changes of that table
+        {"free_camera", s.camera.on ? "true" : "false"}, {"camera_stick", std::to_string(s.camera.stick)},
+        {"camera_mouse", std::to_string(s.camera.mouse)}, {"camera_invert_y", s.camera.invert_y ? "true" : "false"}};
+    return TomlSet(TomlSet(TomlSet(TomlSet(toml, "", top), "keys", keys), "pad", pad), "native", native);
 }
 
 std::string MergeCheats(const std::string& text, const std::vector<std::string>& managed,

@@ -1,4 +1,8 @@
 {
   "game": "smt4a",
-  "achievements": []
+  "achievements": [
+    {"id": "iv_legacy", "title": "Echoes of Another Hero", "description": "Bring a Shin Megami Tensei IV save into this game from the title menu.", "hidden": false, "icon": "save"},
+    {"id": "play_1h", "title": "Settling In", "description": "Play for one hour.", "hidden": false, "icon": "clock"},
+    {"id": "play_10h", "title": "Devoted", "description": "Play for ten hours.", "hidden": false, "icon": "clock"}
+  ]
 }

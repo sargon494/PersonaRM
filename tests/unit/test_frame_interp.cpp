@@ -594,7 +594,8 @@ static void TestPreciseSpriteOnShadow() {
     for (uint32_t r : ring) t.NotePrecise(r, int64_t(r & 0xFFFF) << 16, int64_t(r >> 16) << 16, 500);
     Ps1Gpu plain, g;
     SpriteShiftSpy spy;
-    plain.SetWidescreen2D(&plain_t), g.SetWidescreen2D(&t), g.SetPrecision(&t), g.SetDrawListener(&spy);
+    std::vector<uint32_t> log;
+    plain.SetWidescreen2D(&plain_t), g.SetWidescreen2D(&t), g.SetPrecision(&t), g.SetDrawListener(&spy), g.SetCommandLog(&log);
     for (Ps1Gpu* p : {&plain, &g}) {
         p->SetResolutionScale(4);
         for (uint32_t w : {0xE3000000u, 0xE4000000u | 319 | 239 << 10, 0xE5000000u}) p->WriteGP0(w);
@@ -611,6 +612,15 @@ static void TestPreciseSpriteOnShadow() {
     const auto px = [](const Ps1Gpu& p, int x, int y) { return p.GetScaledVram()[size_t(y) * 1024 * 4 + size_t(x)]; };
     assert(px(plain, 456, 340) != 0 && px(g, 456, 340) == 0 && px(g, 457, 340) != 0);  // left edge 456 -> 457
     assert(px(plain, 460, 279) == 0 && px(g, 460, 279) != 0);                           // top edge 280 -> 279
+    // --interp: the shift is logged with the squeeze ([5, 00AB0001h, .., dx, dy]) and a replay applies it.
+    size_t subs = 0;
+    for (size_t i = 0; i < log.size(); i += 1 + log[i]) subs += log[i] == 5 && log[i + 1] == 0x00AB0001u;
+    assert(subs == 1);
+    Ps1Gpu r;
+    SpriteShiftSpy rspy;
+    r.SetPrecisionReplay(true), r.SetDrawListener(&rspy);
+    Replay(r, log);
+    assert(rspy.ex0 == 114.25f && rspy.dy == -0.25f && r.GetVram() == g.GetVram());
     std::printf("  precise sprite on shadow ok\n");
 }
 
@@ -662,8 +672,33 @@ static void TestPreciseLerp() {
     std::printf("  precise lerp ok\n");
 }
 
+// PGXP + --interp: a squeezed sprite's logged sub-pixel offset is redone for the lerped shadow fan (its lerped
+// precise centre less its lerped word), so in-between pictures keep it on its precise shadow.
+static void TestSpriteSubLerp() {
+    const auto P = [](double v) { return uint32_t(std::lround(v * Ps1Gpu::kPreciseOne)) & 0xFFFFFF; };
+    auto frame = [&](std::vector<uint32_t>& c, int dx, double fx) {
+        for (int k = 0; k < 2; ++k) {
+            Packet(c, {Ps1Gpu::kLogPrecise | 3, P(50 + dx + fx), P(50), 100, P(60 + dx), P(40 + 20 * k), 100, P(70 + dx), P(50), 100});
+            Tag(c), Packet(c, {0x20101010, XY(50 + dx, 50), XY(60 + dx, 40 + 20 * k), XY(70 + dx, 50)});
+        }
+        Packet(c, {0x00AB0001, 0, 3 | 4 << 12, P(fx), 0});
+        Packet(c, {0x2C808080, XY(52 + dx, 20), 0, XY(68 + dx, 20), 16, XY(52 + dx, 50), 16 << 8, XY(68 + dx, 50), 16 | 16 << 8});
+    };
+    std::vector<uint32_t> prev, cur, out;
+    frame(prev, -8, 0.25), frame(cur, 0, 0.75);  // fan centre 42.25 -> 50.75
+    const Match m = MatchPrimitives(prev, cur, 48);
+    LerpCommands(prev, cur, m, 0.25, 48, out);
+    const size_t sub = 2 * 18;
+    assert(cur[sub] == 5 && X0(out, 13) == 44);  // the fan is 6 px back (word 44); precise 50.75 - 8.5 * 0.75 = 44.375
+    assert(out[sub + 4] == P(0.375) && out[sub + 5] == 0);
+    LerpCommands(prev, cur, m, 1.0, 48, out);
+    assert(out == cur);
+    std::printf("  sprite sub-pixel lerp ok\n");
+}
+
 int main() {
     std::printf("frame_interp tests\n");
+    TestSpriteSubLerp();
     TestPreciseStore();
     TestPreciseGpuAndReplay();
     TestPreciseSoftwareScaled();

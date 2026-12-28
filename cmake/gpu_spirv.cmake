@@ -3,6 +3,8 @@
 # compiles at run time) to SPIR-V for SDL_gpu's Vulkan backend: OUT/HEADER with one uint32_t array per shader
 # (<name>_spv). Persona 2's renderer (the defaults) and the 3DS one (ctr/gpu/pica_gpu.cpp) use it. Generated at
 # build time, never committed (docs/GPU_RENDERER.md).
+# With -DFXC=fxc instead of GLSLANG (Windows) the arrays are D3D12's DXBC, so the run does not compile them: the 3DS
+# pixel shader takes D3DCompile about 18 s at every start. The arrays keep the _spv name either way.
 file(READ "${SRC}" text)
 string(REPLACE "," ";" SHADERS "${SHADERS}")
 if(NOT SHADERS)
@@ -28,11 +30,27 @@ foreach(i RANGE 0 ${last} 2)
     string(FIND "${rest}" ")\";" end)
     string(SUBSTRING "${rest}" 0 ${end} hlsl)
     file(WRITE "${OUT}/${name}.hlsl" "${hlsl}")
-    execute_process(
-        COMMAND "${GLSLANG}" -D -V -S ${stage} -e main --vn ${name}_spv -o "${OUT}/${name}.h" "${OUT}/${name}.hlsl"
-        RESULT_VARIABLE rc OUTPUT_VARIABLE log ERROR_VARIABLE log)
+    if(FXC)
+        # the profiles and flags gpu_device::Compile gives D3DCompile; BYTE as windows.h has it
+        if(stage STREQUAL "vert")
+            set(profile vs_5_1)
+        else()
+            set(profile ps_5_1)
+        endif()
+        execute_process(
+            COMMAND "${FXC}" /nologo /T ${profile} /E main /O3 /Vn ${name}_spv /Fh "${OUT}/${name}.fxc.h" "${OUT}/${name}.hlsl"
+            RESULT_VARIABLE rc OUTPUT_VARIABLE log ERROR_VARIABLE log)
+        if(rc EQUAL 0)
+            file(READ "${OUT}/${name}.fxc.h" body)
+            file(WRITE "${OUT}/${name}.h" "typedef unsigned char BYTE;\n${body}")
+        endif()
+    else()
+        execute_process(
+            COMMAND "${GLSLANG}" -D -V -S ${stage} -e main --vn ${name}_spv -o "${OUT}/${name}.h" "${OUT}/${name}.hlsl"
+            RESULT_VARIABLE rc OUTPUT_VARIABLE log ERROR_VARIABLE log)
+    endif()
     if(NOT rc EQUAL 0)
-        message(FATAL_ERROR "glslangValidator failed on ${name}:\n${log}")
+        message(FATAL_ERROR "shader compiler failed on ${name}:\n${log}")
     endif()
     string(APPEND header "#include \"${name}.h\"\n")
 endforeach()

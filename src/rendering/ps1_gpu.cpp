@@ -375,10 +375,16 @@ void Ps1Gpu::ExecuteGP0Command() {
         } else {
             m_prec_n = std::clamp<int>(w0 & 0xF, 0, 4), m_prec_left = 3 * m_prec_n, m_prec_ready = false;
         }
-    } else if (cmd == 0x00 && !m_ws2d) {  // replay: a recorded widescreen squeeze (see Squeeze), NOPs otherwise
-        if (((w0 >> 16) & 0xFF) == 0xAB && !m_rsq_words) m_rsq_words = 2;
-        else if (m_rsq_words == 2) m_rsq_off = int16_t(w0 & 0xFFFF), m_rsq_keep = (w0 >> 16) & 1, m_rsq_words = 1;
-        else if (m_rsq_words == 1) m_rsq_num = w0 & 0xFFF, m_rsq_den = std::max<int32_t>(1, (w0 >> 12) & 0xFFF), m_rsq_words = 0, m_rsq_ready = true;
+    } else if (cmd == 0x00 && !m_ws2d) {  // replay: a recorded widescreen squeeze (see Squeeze) or 3D tag, NOPs otherwise
+        const int k = (m_rsq_sub ? 4 : 2) - m_rsq_words;  // word of the squeeze entry being read
+        if (!m_rsq_words && w0 == kLog3D) m_tag3d = true;
+        else if (((w0 >> 16) & 0xFF) == 0xAB && !m_rsq_words) m_rsq_sub = w0 & 1, m_rsq_words = m_rsq_sub ? 4 : 2;
+        else if (m_rsq_words) {
+            if (k == 0) m_rsq_off = int16_t(w0 & 0xFFFF), m_rsq_keep = (w0 >> 16) & 1;
+            else if (k == 1) m_rsq_num = w0 & 0xFFF, m_rsq_den = std::max<int32_t>(1, (w0 >> 12) & 0xFFF);
+            else (k == 2 ? m_rsq_dx : m_rsq_dy) = float(int32_t(w0 << 8) >> 8) / kPreciseOne;
+            m_rsq_ready = --m_rsq_words == 0;
+        }
     }
     if (cmd >= 0x20 && cmd <= 0x3F) { DrawPolygon(cmd); return; }
     if (cmd >= 0x40 && cmd <= 0x5F) { DrawLineCommand(cmd); return; }
@@ -667,13 +673,11 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
             for (int i = 0; i < n; ++i) ex[i] = SqueezedExact(v[i].x), v[i].x = x[i];
             // PGXP: a character sprite is placed from its shadow centre's whole-pixel SXY; move it by that centre's
             // sub-pixel offset (less the half pixel precise 3D is drawn up-left by), so it rides its precise shadow
-            // instead of hopping whole pixels. High-resolution picture only. shortcut: off with --interp (the command
-            // log does not carry the shift yet); log it with the squeeze record to extend it there.
-            float dx = 0, dy = 0;
-            sub = !m_sq_hud && m_pgxp && m_ws2d && !m_cmd_log && m_ws2d->AnchorSub(dx, dy);
+            // instead of hopping whole pixels. High-resolution picture only; logged with the squeeze (Squeeze).
+            sub = m_sq_sub;
             if (sub) {
-                for (int i = 0; i < n; ++i) ex[i] += dx - 0.5f;
-                sdy = dy - 0.5f;
+                for (int i = 0; i < n; ++i) ex[i] += m_sq_dx - 0.5f;
+                sdy = m_sq_dy - 0.5f;
             }
             if (m_listener) m_listener->OnSqueeze(x, n, m_sq_hud ? nullptr : ex, sdy);
             precise = false;
@@ -684,6 +688,10 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
         for (int i = 0; i < n; ++i) gx[i] += float(m_drawing.offset_x), gy[i] += float(m_drawing.offset_y);
         if (m_listener) m_listener->OnPrecise(gx, gy, gw, n);
     }
+    // Texture filtering: textured 3D only (2D sprites, text and HUD stay nearest).
+    const bool filt = m_filter && f.textured && (m_filter_trk ? m_filter_trk->Is3D(xyw, n) : m_tag3d);
+    m_tag3d = false;
+    if (filt && m_listener) m_listener->OnTextureFilter(m_filter);
 
     // psx-spx "GPU Render Polygon Commands": a quad is drawn as triangles (v0,v1,v2) and (v1,v2,v3).
     // Scaled pass first so that it samples the same VRAM the 1x pass starts from.
@@ -695,6 +703,7 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
             for (int i = 0; i < n; ++i) px[i] = v[i].x, py[i] = v[i].y, pu[i] = v[i].u, pv[i] = v[i].v;
             UvLimits(px, py, pu, pv, n, f.lim);
             f.uv_limit = true;
+            f.filter = filt && !m_hook ? m_filter : 0;  // HD replacements keep their own sampling
         }
         for (int i = 0; i < n; ++i) {
             hv[i] = v[i];
@@ -775,16 +784,20 @@ int32_t Ps1Gpu::Squeeze(const uint32_t* xy, int32_t* x, const int32_t* y, int n,
         if (cx == Widescreen2D::kNone) return cx;
         m_sq_cx = cx;
         m_sq_num = m_ws2d->Num(), m_sq_den = m_ws2d->Den(), m_sq_hud = !textured || m_ws2d->KeptWidth();
+        m_sq_sub = xy && !m_sq_hud && m_pgxp && m_ws2d->AnchorSub(m_sq_dx, m_sq_dy);  // polygons only
         if (m_cmd_log && !m_cmd_log->empty()) {  // before the primitive's packet, the log's last entry
-            const uint32_t rec[4] = {3, 0x00AB0000u, (uint32_t(cx - x0) & 0xFFFF) | uint32_t(m_ws2d->KeptWidth()) << 16,
-                                     uint32_t(m_sq_num & 0xFFF) | uint32_t(m_sq_den & 0xFFF) << 12};
-            m_cmd_log->insert(m_cmd_log->end() - std::ptrdiff_t(m_gp0_packet.size() + 1), rec, rec + 4);
+            const uint32_t rec[6] = {m_sq_sub ? 5u : 3u, 0x00AB0000u | uint32_t(m_sq_sub),
+                                     (uint32_t(cx - x0) & 0xFFFF) | uint32_t(m_ws2d->KeptWidth()) << 16,
+                                     uint32_t(m_sq_num & 0xFFF) | uint32_t(m_sq_den & 0xFFF) << 12,
+                                     uint32_t(std::lround(m_sq_dx * kPreciseOne)) & 0xFFFFFF, uint32_t(std::lround(m_sq_dy * kPreciseOne)) & 0xFFFFFF};
+            m_cmd_log->insert(m_cmd_log->end() - std::ptrdiff_t(m_gp0_packet.size() + 1), rec, rec + 1 + rec[0]);
         }
         return cx;
     }
     if (m_ws2d || !m_rsq_ready) return Widescreen2D::kNone;
     m_rsq_ready = false;
     m_sq_num = m_rsq_num, m_sq_den = m_rsq_den, m_sq_hud = !textured || m_rsq_keep;
+    m_sq_sub = xy && !m_sq_hud && m_rsq_sub, m_sq_dx = m_rsq_dx, m_sq_dy = m_rsq_dy;
     const int32_t cx = x0 + m_rsq_off;
     m_sq_cx = cx;
     Widescreen2D::SqueezeX(x, n, cx, m_sq_num, m_sq_den, m_rsq_keep);
@@ -815,6 +828,18 @@ void Ps1Gpu::DrawTriangle(const Target& t, const Vertex& a, const Vertex& b_in, 
     const int64_t bias0 = top_left(b, c) ? 0 : -1;
     const int64_t bias1 = top_left(c, a) ? 0 : -1;
     const int64_t bias2 = top_left(a, b) ? 0 : -1;
+    // kFilterMip: the UV's screen gradient (texels per target pixel) from the edge functions' derivatives.
+    DrawFlags fm;
+    const DrawFlags& fl = f.filter == kFilterMip && t.s > 1 ? fm : f;
+    if (&fl == &fm) {
+        fm = f;
+        const float q = float(area) * float(t.s * kSubUv);
+        const int32_t ex[3] = {c.y - b.y, a.y - c.y, b.y - a.y}, ey[3] = {b.x - c.x, c.x - a.x, a.x - b.x};
+        fm.grad[0] = -float(int64_t(ex[0]) * a.u + int64_t(ex[1]) * b.u + int64_t(ex[2]) * c.u) / q;
+        fm.grad[1] = -float(int64_t(ex[0]) * a.v + int64_t(ex[1]) * b.v + int64_t(ex[2]) * c.v) / q;
+        fm.grad[2] = -float(int64_t(ey[0]) * a.u + int64_t(ey[1]) * b.u + int64_t(ey[2]) * c.u) / q;
+        fm.grad[3] = -float(int64_t(ey[0]) * a.v + int64_t(ey[1]) * b.v + int64_t(ey[2]) * c.v) / q;
+    }
 
     // Linear interpolation of an attribute by barycentric weights, rounded to nearest.
     // approximate: hardware uses per-span fixed-point stepping, interior values may differ by 1.
@@ -840,7 +865,7 @@ void Ps1Gpu::DrawTriangle(const Target& t, const Vertex& a, const Vertex& b_in, 
                 u = lerp(w0, w1, w2, a.u, b.u, c.u);
                 v = lerp(w0, w1, w2, a.v, b.v, c.v);
             }
-            PlotPixel(t, x, y, r, g, bl, u, v, f);
+            PlotPixel(t, x, y, r, g, bl, u, v, fl);
         }
     }
 }
@@ -1037,6 +1062,42 @@ uint16_t Ps1Gpu::FetchTexel(int32_t u, int32_t v, uint32_t fu, uint32_t fv, uint
     return texel;
 }
 
+// Texture filtering (SetTextureFilter) at the fine sample u, v (1/(256 s) texels, half-texel shifted as PlotPixel's):
+// texels after the CLUT, bilinear (kFilterMip: at up to 4 x 4 points over the pixel's footprint), each tap clamped
+// to the polygon's texel limits and wrapped by the texture window as a nearest sample. Transparent texels are left
+// out (none drawn where they weigh half or more) and only the semi-transparency class (bit 15) weighing more is
+// mixed, so neither colour leaks into the other's pixels. t8: the colour, 5-bit << 3 with its fraction.
+bool Ps1Gpu::FilteredTexel(int32_t s, int32_t u, int32_t v, const DrawFlags& f, int32_t t8[3], uint16_t& stp) const {
+    const float q = float(s * kSubUv), cu = float(u) / q - 0.5f, cv = float(v) / q - 0.5f;  // texel centres on integers
+    int nx = 1, ny = 1;
+    if (f.filter == kFilterMip) {
+        nx = std::clamp(int(std::ceil(std::hypot(f.grad[0], f.grad[1]) - 0.01f)), 1, 4);
+        ny = std::clamp(int(std::ceil(std::hypot(f.grad[2], f.grad[3]) - 0.01f)), 1, 4);
+    }
+    float acc[2][4] = {};  // per class: r, g, b (5-bit) times weight, weight
+    for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i) {
+            const float a = (float(i) + 0.5f) / float(nx) - 0.5f, b = (float(j) + 0.5f) / float(ny) - 0.5f;
+            const float pu = cu + a * f.grad[0] + b * f.grad[2], pv = cv + a * f.grad[1] + b * f.grad[3];
+            const float ku = std::floor(pu), kv = std::floor(pv), fu = pu - ku, fv = pv - kv;
+            for (int k = 0; k < 4; ++k) {
+                int32_t tu = int32_t(ku) + (k & 1), tv = int32_t(kv) + (k >> 1);
+                if (f.uv_limit) tu = std::clamp(tu, f.lim[0], f.lim[1]), tv = std::clamp(tv, f.lim[2], f.lim[3]);
+                const uint16_t tx = FetchTexel(tu, tv, 0, 0, 1, f.clut);
+                if (!tx) continue;
+                const float w = ((k & 1) ? fu : 1 - fu) * ((k >> 1) ? fv : 1 - fv);
+                float* c = acc[tx >> 15];
+                for (int e = 0; e < 3; ++e) c[e] += w * float((tx >> (5 * e)) & 0x1F);
+                c[3] += w;
+            }
+        }
+    if (acc[0][3] + acc[1][3] < 0.5f * float(nx * ny)) return false;
+    const int c = acc[1][3] > acc[0][3];
+    stp = uint16_t(c << 15);
+    for (int e = 0; e < 3; ++e) t8[e] = int32_t(acc[c][e] / acc[c][3] * 8.0f + 0.5f);
+    return true;
+}
+
 // Shade, blend and write one pixel already inside the drawing area
 // (psx-spx "GPU Rendering Attributes", "GPU Semi-Transparency", "GPU Dithering", "GPU Mask Bit").
 void Ps1Gpu::PlotPixel(const Target& t, int32_t x, int32_t y, int32_t r, int32_t g, int32_t b,
@@ -1058,23 +1119,28 @@ void Ps1Gpu::PlotPixel(const Target& t, int32_t x, int32_t y, int32_t r, int32_t
     uint16_t stp = 0;
     int32_t c8[3] = {r, g, b}; // 8-bit-scale color before dithering/truncation
     if (f.textured) {
-        uint16_t texel;
-        if (hi) {  // u, v in 1/(256 s) texel units: texel (wrapped like the 8-bit UV) and 1/s sub-texel
-            const int32_t q = t.s * kSubUv, m = 256 * q;
-            if (f.uv_limit)
-                u = std::clamp(u, f.lim[0] * q, f.lim[1] * q + q - 1), v = std::clamp(v, f.lim[2] * q, f.lim[3] * q + q - 1);
-            u = ((u % m) + m) % m, v = ((v % m) + m) % m;
-            texel = FetchTexel(u / q, v / q, uint32_t(u % q / kSubUv), uint32_t(v % q / kSubUv), uint32_t(t.s), f.clut);
+        int32_t t8[3];  // texel colour, 5-bit << 3 (filtered: with its fraction)
+        if (hi && f.filter) {
+            if (!FilteredTexel(t.s, u, v, f, t8, stp)) return;
         } else {
-            texel = FetchTexel(u, v, 0, 0, 1, f.clut);
+            uint16_t texel;
+            if (hi) {  // u, v in 1/(256 s) texel units: texel (wrapped like the 8-bit UV) and 1/s sub-texel
+                const int32_t q = t.s * kSubUv, m = 256 * q;
+                if (f.uv_limit)
+                    u = std::clamp(u, f.lim[0] * q, f.lim[1] * q + q - 1), v = std::clamp(v, f.lim[2] * q, f.lim[3] * q + q - 1);
+                u = ((u % m) + m) % m, v = ((v % m) + m) % m;
+                texel = FetchTexel(u / q, v / q, uint32_t(u % q / kSubUv), uint32_t(v % q / kSubUv), uint32_t(t.s), f.clut);
+            } else {
+                texel = FetchTexel(u, v, 0, 0, 1, f.clut);
+            }
+            if (texel == 0) return; // 0000h is the fully transparent texel
+            stp = texel & 0x8000;
+            for (int i = 0; i < 3; ++i) t8[i] = ((texel >> (5 * i)) & 0x1F) << 3;
         }
-        if (texel == 0) return; // 0000h is the fully transparent texel
-        stp = texel & 0x8000;
         blend = f.semi && stp; // textured: only texels with bit 15 set are semi-transparent
-        int32_t t5[3] = {texel & 0x1F, (texel >> 5) & 0x1F, (texel >> 10) & 0x1F};
         for (int i = 0; i < 3; ++i) {
             // Modulation: texel * color / 128 (80h = unchanged), kept at 8-bit scale for dithering.
-            c8[i] = f.raw ? (t5[i] << 3) : ((t5[i] * c8[i]) >> 4);
+            c8[i] = f.raw ? t8[i] : ((t8[i] * c8[i]) >> 7);
         }
     }
     int32_t c5[3];

@@ -54,6 +54,16 @@ static void TestControls() {
     const CtrSettings s = ParseSettings(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
     CHECK(s.layout == "stacked" && s.keys.at("a") == "Space" && s.pad.at("a") == "North" && s.pad.at("y") == "South");
     CHECK(!s.keys.count("zl"));  // Classic's own, not an input here
+    CHECK(s.fast_forward_max == 8 && s.fast_forward_key == "KeyF" && s.fast_forward_pad == "RightTrigger2" && s.touch_pad == "RightThumb");
+    CHECK(s.cursor_pad == "LeftTrigger2" && s.camera.on && s.camera.stick == 150 && s.camera.mouse == 100 && s.camera.invert_y);
+    CHECK(d.camera.on && d.camera.stick == 100 && !d.camera.invert_y);
+    const CtrSettings cam = ParseSettings("free_camera = false\n[native]\ncamera_stick = 9999\ncamera_mouse = 1\n");
+    CHECK(cam.camera.on && cam.camera.stick == 300 && cam.camera.mouse == 25 && !ParseSettings("[native]\nfree_camera = false\n").camera.on);
+    // what the pause menu writes reads back the same, the launcher's own lines of the table kept
+    CtrSettings off = s;
+    off.camera = {false, 75, 225, false};
+    const CtrSettings again = ParseSettings(WriteSettings("[native]\nfast_forward_max = 8\n", off));
+    CHECK(!again.camera.on && again.camera.stick == 75 && again.camera.mouse == 225 && !again.camera.invert_y && again.fast_forward_max == 8);
     for (const CtrInput& i : kCtrInputs) {
         if (!std::strcmp(i.name, "a")) continue;
         CHECK(s.keys.at(i.name) == i.key);
@@ -122,7 +132,30 @@ static void TestLayouts() {
     CHECK(w == 560 && px[0 * 560 + 450] == 0xFF000000 && px[200 * 560 + 450] == 0xFFFF0000);
 }
 
+// Native's window: fast-forward and the controller's touch cursor ([native] table), and the cursor's moves
+static void TestNativeInput() {
+    const CtrSettings d = ParseSettings("");
+    CHECK(d.fast_forward_max == 4 && d.fast_forward_key == "Tab" && d.fast_forward_pad == "RightTrigger2" && d.touch_pad == "RightThumb");
+    const CtrSettings s = ParseSettings("fast_forward_max = 9\n[native]\nfast_forward_max = 8\nfast_forward_key = \"KeyF\"\n"
+                                        "fast_forward_pad = \"LeftThumb\"\ntouch_pad = \"West\"\n[keys]\nfast_forward_max = 3\n");
+    CHECK(s.fast_forward_max == 8 && s.fast_forward_key == "KeyF" && s.fast_forward_pad == "LeftThumb" && s.touch_pad == "West");
+    const CtrSettings bad = ParseSettings("[native]\nfast_forward_max = 99\nfast_forward_key = \"NoSuchKey\"\ntouch_pad = \"\"\n");
+    CHECK(bad.fast_forward_max == 16 && bad.fast_forward_key == "Tab" && bad.touch_pad == "RightThumb");
+    CHECK(ParseSettings("[native]\nfast_forward_max = 1\n").fast_forward_max == 2);
+
+    TouchCursor c;
+    CHECK(!c.Shown() && c.x == 160 && c.y == 120);
+    CHECK(!c.Step(0.1f, -0.1f, false) && !c.Shown() && c.x == 160);  // in the dead zone: nothing
+    CHECK(!c.Step(1, 0, false) && c.Shown() && c.x == 166 && c.y == 120);  // full right: 6 pixels
+    for (int i = 0; i < 100; ++i) c.Step(1, 1, false);
+    CHECK(c.x == 319 && c.y == 239);  // kept on the screen
+    CHECK(c.Step(0, 0, true) && c.idle == 0);  // a tap touches where the cursor is, and shows it
+    for (int i = 0; i < 120; ++i) c.Step(0, 0, false);
+    CHECK(!c.Shown());  // hidden two seconds after the last use
+}
+
 int main() {
+    TestNativeInput();
     TestSettings();
     TestControls();
     TestCheats();

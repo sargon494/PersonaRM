@@ -365,19 +365,34 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
     // to a game frame and slid back every picture (characters jittered at 90/120 fps). Rule as FindFan: the
     // newest fan near the piece's X span and at most 160 px below its top; a piece without one follows its
     // group's (the run of pieces since the last 3D primitive).
-    struct FanAt { int32_t x, y, ox, oy; };
+    // PGXP: a squeezed piece moved by its shadow's sub-pixel offset (Ps1Gpu::Squeeze's [5, 00AB0001h, .., dx, dy]
+    // entry) gets the offset of the lerped fan centre: its lerped precise point less its lerped word.
+    struct FanAt { int32_t x, y, ox, oy; bool sub; uint32_t sx, sy; };
     std::vector<FanAt> fans;
     uint32_t prev_v0 = 0xFFFFFFFFu;
     bool scene = false, in_fan = false;
     int32_t anchor = -1;  // index in fans of the current group's anchor
+    size_t sub_at = SIZE_MAX;  // the sub-pixel squeeze entry of the next packet
     for (size_t i = 0, tag = 0; i < cur.size(); tag = Tag3D(&cur[i]), i += 1 + cur[i]) {
-        if (!cur[i] || cur[i + 1] >> 24 == 0) continue;  // log entries (3D tag, precise, squeeze), NOP
+        if (!cur[i] || cur[i + 1] >> 24 == 0) {  // log entries (3D tag, precise, squeeze), NOP
+            if (cur[i] == 5 && cur[i + 1] == 0x00AB0001u) sub_at = i;
+            continue;
+        }
+        const size_t sub = sub_at;
+        sub_at = SIZE_MAX;
         const uint8_t cmd = cur[i + 1] >> 24;
         const int nv = Slots(&cur[i], slot);
         if (tag && nv >= 3) {
             const uint32_t v0 = cur[i + 1 + slot[0]], o0 = out[i + 1 + slot[0]];
             const bool fan = nv == 3 && v0 == prev_v0;
-            if (fan && !in_fan) fans.push_back({Sx(v0), Sx(v0 >> 16), Sx(v0) - Sx(o0), Sx(v0 >> 16) - Sx(o0 >> 16)});
+            if (fan && !in_fan) {
+                FanAt a{Sx(v0), Sx(v0 >> 16), Sx(v0) - Sx(o0), Sx(v0 >> 16) - Sx(o0 >> 16), false, 0, 0};
+                if (const size_t r = PreciseOf(out, i, 3); r != SIZE_MAX) {  // vertex 0: the fan centre
+                    auto frac = [&](int c, int32_t word) { return uint32_t(Round((PreciseAt(out, r, 0, c) - word) * Ps1Gpu::kPreciseOne)) & 0xFFFFFF; };
+                    a.sub = true, a.sx = frac(0, Sx(o0)), a.sy = frac(1, Sx(o0 >> 16));
+                }
+                fans.push_back(a);
+            }
             in_fan = fan, prev_v0 = nv == 3 ? v0 : 0xFFFFFFFFu, scene = true, anchor = -1;
             continue;
         }
@@ -410,6 +425,7 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
         const FanAt& a = fans[size_t(anchor)];
         if (a.ox || a.oy)
             for (int k = 0; k < nv; ++k) put(i + 1 + slot[k], a.ox, a.oy);
+        if (a.sub && sub != SIZE_MAX) out[sub + 4] = a.sx, out[sub + 5] = a.sy;
     }
 }
 

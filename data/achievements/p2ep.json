@@ -4,6 +4,14 @@
     {"id": "journey_begins", "title": "The Story Begins", "description": "Begin your story in Sumaru City.", "hidden": false, "icon": "field"},
     {"id": "first_battle", "title": "Into the Fray", "description": "Face your first battle.", "hidden": false, "icon": "battle"},
     {"id": "first_save", "title": "Memories Kept", "description": "Save your game to a memory card.", "hidden": false, "icon": "save"},
+    {"id": "level_10", "title": "Finding Your Feet", "description": "Raise the lead character to level 10.", "hidden": false, "icon": "level"},
+    {"id": "level_25", "title": "Seasoned", "description": "Raise the lead character to level 25.", "hidden": false, "icon": "level"},
+    {"id": "level_50", "title": "Veteran of the Other Side", "description": "Raise the lead character to level 50.", "hidden": false, "icon": "level"},
+    {"id": "level_75", "title": "Beyond the Ordinary", "description": "Raise the lead character to level 75.", "hidden": false, "icon": "level"},
+    {"id": "level_99", "title": "Nothing Left to Learn", "description": "Raise the lead character to level 99.", "hidden": false, "icon": "level"},
+    {"id": "yen_50k", "title": "Rainy Day Fund", "description": "Hold 50,000 yen at once.", "hidden": false, "icon": "money"},
+    {"id": "yen_1m", "title": "Sumaru Millionaire", "description": "Hold 1,000,000 yen at once.", "hidden": false, "icon": "money"},
+    {"id": "yen_10m", "title": "Deep Pockets", "description": "Hold 10,000,000 yen at once.", "hidden": false, "icon": "money"},
     {"id": "play_1h", "title": "Settling In", "description": "Play for one hour.", "hidden": false, "icon": "clock"},
     {"id": "play_10h", "title": "Devoted", "description": "Play for ten hours.", "hidden": false, "icon": "clock"}
   ]

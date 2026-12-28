@@ -18,9 +18,10 @@ SDL_GPUShaderFormat ShaderFormat();
 /// (*own = true: the caller destroys it). Null + err when there is none.
 SDL_GPUDevice* Open(SDL_GPUDevice* shared, bool* own, std::string* err);
 
-/// One shader: `hlsl` compiled on Windows, `spirv` (spirv_bytes long, from gpu_spirv.cmake) elsewhere.
-/// `samplers` and `uniforms` are the counts of texture-sampler pairs and uniform buffers it declares.
-SDL_GPUShader* Compile(SDL_GPUDevice* dev, const char* hlsl, const uint32_t* spirv, size_t spirv_bytes, bool vertex,
+/// One shader: `code` (code_bytes long, from gpu_spirv.cmake: DXBC on Windows, SPIR-V elsewhere) when the build made
+/// it, else `hlsl` compiled on Windows. `samplers` and `uniforms` are the counts of texture-sampler pairs and uniform
+/// buffers it declares.
+SDL_GPUShader* Compile(SDL_GPUDevice* dev, const char* hlsl, const void* code, size_t code_bytes, bool vertex,
                        uint32_t samplers, uint32_t uniforms, std::string* err);
 
 /// A 2D texture of one level.

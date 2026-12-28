@@ -156,6 +156,9 @@ void Interface(ui::Menu& m, P2Menu& p) {
     m.Header("Interface", "Settings");
     if (m.Toggle("Status icons", &p.edit.video.show_status_icons)) p.changed.push_back("video.show_status_icons");
     if (m.Toggle("Pause when in the background", &p.edit.pause_on_focus_loss)) p.changed.push_back("pause_on_focus_loss");
+    if (Pick(m, "Achievements", &p.edit.achievements, {"on", "quiet", "off"}, {"ON", "NO POP-UP", "OFF"},
+             p.edit.achievements == "off" ? "Nothing is tracked" : p.edit.achievements == "quiet" ? "Tracked without the pop-up" : ""))
+        p.changed.push_back("general.achievements");
 }
 
 } // namespace
@@ -189,6 +192,7 @@ void CopySetting(const Settings& from, Settings& to, const std::string& serial, 
     else if (key == "audio.master_volume") to.audio.master_volume = from.audio.master_volume;
     else if (key == "audio.mute") to.audio.mute = from.audio.mute;
     else if (key == "pause_on_focus_loss") to.pause_on_focus_loss = from.pause_on_focus_loss;
+    else if (key == "general.achievements") to.achievements = from.achievements;
     else if (key == "input.keyboard") to.keyboard = from.keyboard;
     else if (key == "input.gamepad") to.gamepad = from.gamepad;
     else if (key.rfind("game.", 0) == 0 && !serial.empty()) {

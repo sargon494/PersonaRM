@@ -7,8 +7,9 @@ name: Release
 # archives carry instead. For SMT IV the archives carry two prebuilt Rust programs, the recompiler (3dsrecomp,
 # at the commit pinned in games/smt4/Cargo.toml) and the runtime program smt4 (games/smt4, Zakuro's program with
 # Mido's engine); the game's code is compiled on the player's PC, by personarm_ctr + libtcc for Native and by smt4
-# itself as it starts for Classic (docs/CTR_RUNTIME.md). Both builds
-# upload their archive; the publish job creates the release once.
+# itself as it starts for Classic (docs/CTR_RUNTIME.md). Both builds upload their archive; the publish job creates
+# the release once. Linux also gets an AppImage. Every archive gets a build provenance attestation (players check it
+# with `gh attestation verify`, docs/RELEASES.md).
 
 on:
   push:
@@ -21,6 +22,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write      # build provenance attestations
+  attestations: write
 
 jobs:
   windows:
@@ -40,7 +43,7 @@ jobs:
       - name: Build game (SDL3 host, personarm_native + TinyCC, personarm_ctr, no recompiled code)
         shell: pwsh
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DPRM_WITH_SDL3=ON
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DPRM_WITH_SDL3=ON "-DPRM_VERSION=$($env:TAG.TrimStart('v'))"
           cmake --build build --config Release --target personarm personarm_sdl personarm_native personarm_ctr
 
       # Static CRT: the programs need only Windows' own DLLs. Stripped.
@@ -85,6 +88,11 @@ jobs:
       - name: Check the zip holds no generated game code
         shell: pwsh
         run: ./scripts/check-release-files.ps1 -Zip (Get-ChildItem dist -Filter "PersonaRM-*.zip" | Select-Object -First 1).FullName
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/PersonaRM-*.zip
 
       - name: Upload archive
         uses: actions/upload-artifact@v4
@@ -147,6 +155,17 @@ jobs:
 
       - name: Check the archive holds no generated game code
         run: ./scripts/check-release-files.sh --archive "dist/PersonaRM-$TAG-linux-x64.tar.gz"
+
+      # The same files as the tar.gz, in one runnable file; the script checks its contents the same way.
+      - name: Package AppImage
+        run: ./scripts/package-appimage.sh "$TAG" "dist/PersonaRM-$TAG-linux-x64.tar.gz" dist
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/PersonaRM-*.tar.gz
+            dist/PersonaRM-*.AppImage
 
       - name: Upload archive
         uses: actions/upload-artifact@v4

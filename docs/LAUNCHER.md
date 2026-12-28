@@ -11,7 +11,7 @@ Dark theme, resizable window (minimum 480x520), no repaint loop while idle (idle
   missing**. Ready cards have a **PLAY** button that launches directly; **Set up** opens the game page. With a cover the
   card shows it; without one it is the red-bar title card (a 3DS card adds a faint two-screen outline drawn in
   code). No box art is shipped. The muted line under the badge says what the game still needs ("Needs your disc
-  image", "Needs your .3ds cartridge image", "First PLAY prepares it (about 15 s)"), otherwise its playtime.
+  image", "Needs your .3ds cartridge image", "First PLAY prepares it (about 15 s)", the last one with the Native engine only), otherwise its playtime.
 - **Game page**: a one-line explanation (pick the `.cue` or `.chd` of your own disc image or let **Find my discs** do it, Japanese and/or US release; the
   Language option chooses which disc boots; a game released only in Japan, *Innocent Sin* (docs/INNOCENT_SIN.md), shows the
   Japanese field only and boots it whatever the language), the discs, language, text speed, cover picker and PLAY. Every path
@@ -50,7 +50,8 @@ empty field, the US release first; an image of the other card's game gets "set i
 enhancements are the US SMT IV's only (they hook into its code); the other releases' pages say so.
 
 The game page starts with a **First time** checklist until the image is set and, for Native, the game was prepared on this PC
-(`ctr_prepared`: `native/smt4.dll` exists): pick the image, PLAY prepares (once, about 15 s, nothing to install), play.
+(`ctr_prepared`: `native/smt4.dll` exists): pick the image, play. With Native the list also has PLAY preparing the game
+(once, about 15 s, nothing to install).
 Then the image field and the sections **Engine**, **Display** (**Window scale**, `--scale`; Default = the runtime's own
 setting; fullscreen is F11 in the game, there is no flag or setting for it; Screens; Internal resolution),
 **Enhancements**, **HD textures**, **Sound** (**Mute**, the same switch as Settings > Mute, adds `--mute`), **Controls**, **Files** (the
@@ -116,7 +117,7 @@ is shown in red with the log's path and an **Open the log folder** button. A fin
 the image, the recompiler, our `recomp.h`, the compiler or the enhancements change.
 
 The first PLAY after updating from a version that built the game with git, Rust and gcc deletes that version's
-`<data>/ctr/<title>/build` folder (1.8 GB, `remove_old_build`; only that folder, never `data`) and says so at the top
+`<data>/ctr/<title>/build` folder (1.8 GB, `remove_old_build`; only that folder, never `data`); Native says so at the top
 of `logs/prepare.log`.
 
 Then the game runs through the watcher like Persona 2: the prebuilt program next to the launcher,
@@ -278,6 +279,11 @@ own) contains `PersonaRM`, `personarm_sdl`, `personarm_native`, `personarm_ctr`,
 `licenses/`, and is checked by `scripts/check-release-files.sh`. The programs find the two libraries next to
 themselves (RUNPATH `$ORIGIN`). Built on Ubuntu 22.04, so it needs glibc 2.35 or newer. Only a
 published (non-draft, non-pre-release) release counts as "latest" for the updater.
+
+Linux also gets `PersonaRM-vX.Y.Z-x86_64.AppImage` (`scripts/package-appimage.sh`: the same files as the tar.gz,
+checked by the same script) with its `.sha256`, and every archive gets a build provenance attestation. The
+Windows executables carry version info stamped from the tag (`-DPRM_VERSION`). How players check a download, and
+what to do when an antivirus flags it: [RELEASES.md](RELEASES.md).
 
 ### Rename: `launcher.exe` -> `PersonaRM.exe`
 

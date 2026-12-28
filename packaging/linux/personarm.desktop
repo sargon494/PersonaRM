@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PersonaRM
+Comment=Game library, settings and Play button for PersonaRM
+Exec=PersonaRM
+Icon=personarm
+Terminal=false
+Categories=Game;
