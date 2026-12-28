@@ -16,6 +16,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -426,6 +427,8 @@ int main(int argc, char** argv) {
     const uint64_t frame_ns = SDL_NS_PER_SECOND / 60;  // engine frame = 564480 cycles = 1/60 s
     uint64_t next = SDL_GetTicksNS();
     bool quit = false, paused = false;
+    bool pad_lost = false;  // a controller in use was unplugged: paused until one comes back or a key or button is pressed
+    bool pad_lost_shot = false;  // the picture to pause over is taken
     // --interp: the GPU logs its packets (display-only capture, emulation unchanged) for the interpolator.
     interp::FrameInterpolator interp;
     std::vector<uint32_t> cmd_log;
@@ -470,10 +473,10 @@ int main(int argc, char** argv) {
     uint64_t movie_ns = 0, movie_up_ns = 0, movie_pictures = 0, movie_hits = 0, movie_tiles = 0;  // cost, reported at exit
     std::string toast_text;  // host overlay (drawn after the picture is presented to the window target)
     uint64_t toast_until = 0;
-    auto state_path = [&] {
-        return (fs::path(state_dir) / ((engine.DiscSerial().empty() ? std::string("unknown") : engine.DiscSerial()) +
-                                       ".state" + std::to_string(state_slot))).string();
+    auto save_file = [&](const std::string& ext) {
+        return (fs::path(state_dir) / ((engine.DiscSerial().empty() ? std::string("unknown") : engine.DiscSerial()) + ext)).string();
     };
+    auto state_path = [&] { return save_file(".state" + std::to_string(state_slot)); };
     auto notify = [&](const std::string& m) {  // stderr + window title for a few seconds + the on-screen toast
         std::fprintf(stderr, "[state] %s\n", m.c_str());
         SDL_SetWindowTitle(window, ("PersonaRM - " + m).c_str());
@@ -486,29 +489,36 @@ int main(int argc, char** argv) {
     auto save_state = [&] {
         std::vector<uint8_t> buf;
         engine.SaveState(buf);
-        const std::string path = state_path(), tmp = path + ".tmp";
-        std::error_code ec;
-        fs::create_directories(fs::path(path).parent_path(), ec);
-        bool ok;
-        {
-            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-            f.write(reinterpret_cast<const char*>(buf.data()), std::streamsize(buf.size()));
-            ok = bool(f);
-        }
-        if (ok) fs::rename(tmp, path, ec);  // atomic: a crash never leaves half a state
-        if (!ok || ec) { fs::remove(tmp, ec); notify("could not save " + slot_name() + ": cannot write " + path); return; }
+        const std::string path = state_path();
+        if (!host::WriteFileAtomic(path, buf)) { notify("could not save " + slot_name() + ": cannot write " + path); return; }
         std::fprintf(stderr, "[state] %s\n", path.c_str());
         show_slot();
         notify("saved to " + slot_name());
     };
-    auto load_state = [&] {
-        const std::string path = state_path();
+    // The autosave: its own file, never a slot or a memory card. Serialised between two frames (a few ms), written on
+    // a thread. Scripted --hidden runs do not (as with achievements) unless PRM_AUTOSAVE is set.
+    const bool autosave_run = !hidden || std::getenv("PRM_AUTOSAVE");
+    host::AutosaveClock autosave_clock;
+    std::future<void> autosave_write;  // its destructor waits for the write
+    auto autosave = [&] {
+        const uint64_t t0 = SDL_GetTicksNS();
+        std::vector<uint8_t> buf;
+        buf.reserve(8u << 20);
+        engine.SaveState(buf);
+        if (autosave_write.valid()) autosave_write.wait();
+        std::fprintf(stderr, "[autosave] frame %llu, %zu bytes, %.2f ms on the frame\n", (unsigned long long)engine.GetFrameCount(),
+                     buf.size(), double(SDL_GetTicksNS() - t0) / 1e6);
+        autosave_write = std::async(std::launch::async, [path = save_file(".autosave"), buf = std::move(buf)] {
+            if (!host::WriteFileAtomic(path, buf)) std::fprintf(stderr, "[autosave] cannot write %s\n", path.c_str());
+        });
+    };
+    auto load_file = [&](const std::string& path, const std::string& what) {
         std::ifstream f(path, std::ios::binary);
-        show_slot();
-        if (!f) { notify("could not load: " + slot_name() + " is empty"); return; }
+        if (!f) { notify("could not load: " + what + " is empty"); return; }
         const std::vector<uint8_t> buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         std::string err;
-        if (!engine.LoadState(buf, &err)) { notify("could not load " + slot_name() + ": " + err); return; }
+        if (!engine.LoadState(buf, &err)) { notify("could not load " + what + ": " + err); return; }
+        autosave_clock.Forget();
         if (audio) SDL_ClearAudioStream(audio);
         cmd_log.clear();
         interp = interp::FrameInterpolator();
@@ -516,7 +526,12 @@ int main(int argc, char** argv) {
         interp.Scratch().SetTextureFilter(tex_filter, nullptr);
         next = SDL_GetTicksNS();
         std::fprintf(stderr, "[state] frame %llu\n", (unsigned long long)engine.GetFrameCount());
-        notify("loaded " + slot_name());
+        notify("loaded " + what);
+    };
+    auto load_state = [&] { show_slot(); load_file(state_path(), slot_name()); };
+    auto load_autosave = [&] {
+        if (autosave_write.valid()) autosave_write.wait();
+        load_file(save_file(".autosave"), "the autosave");
     };
     auto change_slot = [&](int delta) {
         state_slot = (state_slot + delta + 10) % 10;
@@ -547,6 +562,10 @@ int main(int argc, char** argv) {
     ach::Toaster toaster;
     ach::P2Detector ach_detector;
     const P2StateAddrs p2_addrs = P2StateAddresses(engine.StateDiscId());
+    auto in_game = [&](uint32_t& mode, uint32_t& area, uint32_t& level) {
+        mode = engine.Read(scene_mode_addr, 4), area = engine.Read(p2_addrs.area, 2), level = engine.Read(p2_addrs.party + 9, 1);
+        return host::AutosaveClock::InGame(mode, area, level);
+    };
     std::vector<uint8_t> card_seen;  // memory card 1's save blocks as last seen: a change is the game saving
     auto open_achievements = [&] {
         if (achievements.Active() || ach_game.empty() || ach_mode == ach::Mode::kOff || !scene_mode_addr || (hidden && !std::getenv("PRM_ACHIEVEMENTS"))) return;
@@ -660,12 +679,13 @@ int main(int argc, char** argv) {
     pm.title = engine.DiscSerial().empty() ? "PlayStation disc" : "Persona 2 (" + engine.DiscSerial() + ")";
     pm.how = native_on ? "Running its recompiled code" : "Running interpreted";
     pm.from_launcher = std::getenv("PRM_LAUNCHER") != nullptr;
-    pm.slot_age = [&](int slot) -> int64_t {
+    auto file_age = [&](const std::string& path) -> int64_t {
         std::error_code ec;
-        const auto t = fs::last_write_time((fs::path(state_dir) / ((engine.DiscSerial().empty() ? std::string("unknown") : engine.DiscSerial()) +
-                                                                   ".state" + std::to_string(slot))), ec);
+        const auto t = fs::last_write_time(path, ec);
         return ec ? -1 : std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now() - t).count();
     };
+    pm.slot_age = [&](int slot) { return file_age(save_file(".state" + std::to_string(slot))); };
+    pm.autosave_age = [&] { return file_age(save_file(".autosave")); };
     pm.key_name = [](int sc) { return ui::KeyName(sc); };
     pm.pad_name = [](int code) -> std::string {
         if (code >= ui::Input::kTriggerBase) return SDL_GetGamepadStringForAxis(SDL_GamepadAxis(code - ui::Input::kTriggerBase));
@@ -698,6 +718,11 @@ int main(int argc, char** argv) {
                                                     ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev.type == SDL_EVENT_GAMEPAD_BUTTON_UP);
             if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) modifier_alone = !for_menu && ev.gbutton.button == pad_modifier;
             if (for_menu) continue;
+            if (pad_lost && (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN)) {
+                pad_lost = false, modifier_alone = false;  // played on without it
+                set_gain(false), next = SDL_GetTicksNS();
+                continue;
+            }
             if (ev.type == SDL_EVENT_QUIT) quit = true;
             else if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_UP && modifier_alone && ev.gbutton.button == pad_modifier) {
                 modifier_alone = false;  // the hotkey button tapped on its own
@@ -718,7 +743,10 @@ int main(int argc, char** argv) {
                 update_display();
                 next = SDL_GetTicksNS();  // the pacing clock starts over
             } else if (ev.type == SDL_EVENT_GAMEPAD_ADDED) {
-                if (SDL_Gamepad* g = SDL_OpenGamepad(ev.gdevice.which)) gamepads.push_back(g);
+                if (SDL_Gamepad* g = SDL_OpenGamepad(ev.gdevice.which)) {
+                    gamepads.push_back(g);
+                    if (pad_lost) pad_lost = false, set_gain(false), next = SDL_GetTicksNS();
+                }
             } else if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
                 bool mapped = false;
                 for (const PadBit& p : pad_bits) mapped |= p.button == SDL_GamepadButton(ev.gbutton.button);
@@ -729,6 +757,9 @@ int main(int argc, char** argv) {
                     if (SDL_GetGamepadID(gamepads[i]) == ev.gdevice.which) {
                         SDL_CloseGamepad(gamepads[i]);
                         gamepads.erase(gamepads.begin() + i);
+                        pad_lost = true, pad_lost_shot = false;
+                        set_gain(true);
+                        if (audio) SDL_ClearAudioStream(audio);
                         break;
                     }
             }
@@ -769,12 +800,14 @@ int main(int argc, char** argv) {
                     interp = interp::FrameInterpolator();
                     interp.Scratch().SetPrecisionReplay(pgxp);
                     interp.Scratch().SetTextureFilter(tex_filter, nullptr);
+                    autosave_clock.Forget();
                     notify("reset");
                     menu.Close();
                 } else notify("could not reset: " + err);
             } else if (act == "fullscreen") dispatch("toggle_fullscreen");
             else if (act == "save_state") save_state();
             else if (act == "load_state") load_state(), menu.Close();
+            else if (act == "load_autosave") load_autosave(), menu.Close();
             else if (act == "launcher") quit = true;
             else if (act == "quit") quit = quit_all = true;
             if (!pm.changed.empty()) {  // live where the host can, saved for the launcher and the next run
@@ -799,6 +832,27 @@ int main(int argc, char** argv) {
             continue;
         }
         if (menu.Blocking()) menu.Feed(menu_in), menu_in = ui::Input();
+        if (pad_lost && pad_lost_shot) {
+            if (quit) break;  // the last picture and why it stands still; nothing emulated
+            int ww = 0, wh = 0;
+            SDL_GetRenderOutputSize(renderer, &ww, &wh);
+            const float sc = std::max(1.f, float(wh / 360));
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+            SDL_RenderClear(renderer);
+            if (menu_snap) SDL_RenderTexture(renderer, menu_snap, nullptr, nullptr);
+            SDL_SetRenderScale(renderer, sc, sc);
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+            const SDL_FRect box{4, 4, 8 * 31 + 8, 28};
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 200);
+            SDL_RenderFillRect(renderer, &box);
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+            SDL_RenderDebugText(renderer, 8, 8, "Controller disconnected: paused");
+            SDL_RenderDebugText(renderer, 8, 20, "Reconnect it or press any key");
+            SDL_SetRenderScale(renderer, 1.f, 1.f);
+            SDL_RenderPresent(renderer);
+            SDL_Delay(16);
+            continue;
+        }
 
         // Gamepad hotkeys: hold the hotkey button + another; those combo buttons never reach the game.
         uint32_t pad_down = 0;
@@ -853,6 +907,9 @@ int main(int argc, char** argv) {
         ForceTextWindows(text_force, [&](uint32_t a, int n) { return engine.Read(a, uint32_t(n)); },
                          [&](uint32_t a, uint32_t v, int n) { engine.Write(a, v, uint32_t(n)); });
         run_ns += SDL_GetTicksNS() - run_t0;
+        if (uint32_t mode, area, level; p2_addrs.area && pm.edit.autosave && autosave_run && in_game(mode, area, level) &&
+                                        autosave_clock.Due(mode, area, level, int64_t(SDL_GetTicks() / 1000)))
+            autosave();
         if (achievements.Active() && ach_mode != ach::Mode::kOff) {
             bool saved = false;
             if (!card_path[0].empty()) {
@@ -1136,13 +1193,16 @@ int main(int argc, char** argv) {
                     SDL_DestroySurface(shot);
                 }
             }
-            if (menu_wanted && !quit) {  // the picture the in-game menu shows behind it, without the host overlay
-                menu_wanted = false;
+            // the picture the in-game menu or the lost controller's note shows behind it, without the host overlay
+            if ((menu_wanted || (pad_lost && !pad_lost_shot)) && !quit) {
                 if (SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr)) {
                     if (menu_snap) SDL_DestroyTexture(menu_snap);
                     menu_snap = SDL_CreateTextureFromSurface(renderer, shot);
                     SDL_DestroySurface(shot);
                 }
+                pad_lost_shot = pad_lost;
+              if (menu_wanted) {
+                menu_wanted = false;
                 menu.Open("paused");
                 menu_in = ui::Input();
                 if (const char* at = std::getenv("PRM_MENU_AT"); at && std::strchr(at, ':'))  // QA: "N:settings/video"
@@ -1154,6 +1214,7 @@ int main(int argc, char** argv) {
                     }
                 set_gain(true);
                 if (audio) SDL_ClearAudioStream(audio);
+              }
             }
             if (const char* at = std::getenv("PRM_MENU_AT"); at && !menu_qa_done && frame == std::strtoull(at, nullptr, 10))
                 menu_wanted = menu_qa_done = true;  // once: Reset and Load state go back before this frame
@@ -1219,6 +1280,9 @@ int main(int argc, char** argv) {
     }
 
     write_recording(engine.GetFrameCount());
+    // Quit from the menu or the window closed; not from the title screen, which would replace a game's autosave.
+    if (uint32_t mode, area, level; quit && p2_addrs.area && pm.edit.autosave && autosave_run && in_game(mode, area, level))
+        autosave();
     achievements.Save();  // the play time since the last minute
     if (interp_frames)
         std::printf("[interp] %llu synthesized pictures, %.3f ms each\n", (unsigned long long)interp_frames,

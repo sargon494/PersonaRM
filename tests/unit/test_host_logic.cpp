@@ -2,6 +2,9 @@
 #undef NDEBUG
 #include <cmath>
 #include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <cstdlib>
 #include <cstdio>
 #include <cstdlib>
@@ -316,6 +319,52 @@ int main() {
     }
     CHECK(AgoText(0) == "just now" && AgoText(30) == "30 s ago" && AgoText(120) == "2 min ago" && AgoText(7300) == "2 h ago" &&
           AgoText(200000) == "2 d ago");
+
+    // Autosave: a change of area with a game in memory, at most once every 60 s; the first area seen is not a change.
+    {
+        AutosaveClock a;
+        CHECK(!a.Due(0, 0, 0, 0) && !a.Due(4, 0, 1, 1));  // boot, title screen
+        CHECK(!a.Due(1, 0, 1, 2) && a.Due(1, 6, 1, 3));    // 0 is an area: the first seen, then a change
+        CHECK(!a.Due(1, 7, 1, 62) && !a.Due(1, 7, 1, 100));  // too soon: dropped
+        CHECK(!a.Due(1, 0xFFFF, 1, 101) && a.Due(0, 0, 1, 102));  // loading; a dungeon
+        a.Forget();                                                             // a state was loaded
+        CHECK(!a.Due(1, 9, 1, 500) && a.Due(0x1002, 10, 1, 501) && !a.Due(1, 11, 200, 900));
+    }
+    // Timed: a dungeon whose area stays 0 saves after 5 minutes of played frames; time without frames (paused) and
+    // frames outside the game do not count, and a loaded state starts the count again.
+    {
+        AutosaveClock a;
+        auto play = [&](uint32_t frames, int64_t now_s, uint32_t mode = 0) {
+            int saves = 0;
+            while (frames--) saves += a.Due(mode, 0, 1, now_s);
+            return saves;
+        };
+        CHECK(play(AutosaveClock::kTimed, 0, 4) == 0);  // title screen
+        CHECK(play(AutosaveClock::kTimed - 1, 0) == 0 && play(1, 0) == 1);
+        CHECK(play(AutosaveClock::kTimed - 1, 10) == 0 && play(1, 100000) == 1);
+        CHECK(play(AutosaveClock::kTimed - 1, 0) == 0);
+        a.Forget();
+        CHECK(play(AutosaveClock::kTimed - 1, 0) == 0 && play(1, 0) == 1);
+    }
+    // Atomic write: the old file survives a write that fails, and the slot files beside it are untouched.
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / "prm_test_autosave";
+        fs::remove_all(dir);
+        const std::string slot = (dir / "X.state0").string(), autosave = (dir / "X.autosave").string();
+        auto read = [](const std::string& p) {
+            std::ifstream f(p, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(f), {});
+        };
+        CHECK(WriteFileAtomic(slot, {'s'}) && WriteFileAtomic(autosave, {'o', 'l', 'd'}));
+        fs::create_directories(autosave + ".tmp");  // the temporary file cannot be written
+        fs::create_directories(autosave + ".tmp/x");
+        CHECK(!WriteFileAtomic(autosave, {'n', 'e', 'w'}) && read(autosave) == "old");
+        fs::remove_all(autosave + ".tmp");
+        CHECK(WriteFileAtomic(autosave, {'n', 'e', 'w'}) && read(autosave) == "new" && read(slot) == "s");
+        CHECK(!fs::exists(autosave + ".tmp"));
+        fs::remove_all(dir);
+    }
 
     std::puts("test_host_logic: OK");
     return 0;
