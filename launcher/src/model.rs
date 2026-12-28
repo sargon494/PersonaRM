@@ -492,6 +492,8 @@ pub struct GameSettings {
     pub pad_modifier: String,
     /// `input.glyphs`: the games' button icons as controller buttons, auto | playstation | xbox | nintendo | off.
     pub glyphs: String,
+    /// `input.vibration`: controller vibration strength, percent; 0 = off.
+    pub vibration: u32,
     /// Keys the game itself uses (`input.keyboard`, read only): a hotkey may not be one of them on its own.
     pub game_keys: Vec<String>,
     pub save_dir: String,
@@ -530,6 +532,7 @@ impl Default for GameSettings {
             pad_hotkeys: HOST_ACTIONS.iter().map(|h| (h.0.to_string(), h.3.to_string())).collect(),
             pad_modifier: "guide".into(),
             glyphs: "auto".into(),
+            vibration: 50,
             game_keys: GAME_KEYS.map(String::from).to_vec(),
             save_dir: String::new(),
             pause_on_focus_loss: true,
@@ -609,6 +612,7 @@ impl GameSettings {
             pad_hotkeys,
             pad_modifier,
             glyphs: s(&["input", "glyphs"], &d.glyphs),
+            vibration: u(&["input", "vibration"], d.vibration).min(100),
             game_keys,
             native,
             language: s(&["general", "language"], &d.language),
@@ -679,6 +683,7 @@ impl GameSettings {
         }
         set(doc, &["input", "gamepad_hotkeys", "modifier"], json!(self.pad_modifier));
         set(doc, &["input", "glyphs"], json!(self.glyphs));
+        set(doc, &["input", "vibration"], json!(self.vibration));
     }
 
     /// Bind `action` to a key chord. Refuses a bare key the game uses; a chord already on another action swaps
@@ -1464,8 +1469,11 @@ mod tests {
         let mut s = GameSettings::from_value(&doc, &serials());
         assert_eq!(s.glyphs, "nintendo");
         s.glyphs = "off".into();
+        assert_eq!(s.vibration, 50);
+        s.vibration = 0;
         s.apply(&mut doc, &serials(), 0);
         assert_eq!(doc["input"]["glyphs"], "off");
+        assert_eq!(doc["input"]["vibration"], 0);
         assert_eq!(doc["input"]["keyboard"]["cross"][0], "X");
     }
 

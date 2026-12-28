@@ -48,7 +48,8 @@ can read and write the same file. Implementation: `src/host/settings.{h,cpp}`.
     "gamepad":  { "cross": ["a"], "l2": ["lefttrigger"] },
     "hotkeys":  { "save_state": "Ctrl+S", "encounter_rate": "F1", "quit": "Escape" },
     "gamepad_hotkeys": { "modifier": "touchpad", "save_state": "rightshoulder" },
-    "glyphs": "auto"
+    "glyphs": "auto",
+    "vibration": 50
   },
   "game": {
     "SLPS-02192": {
@@ -133,6 +134,20 @@ triangle of the item menu, L1 / R1 of the battle Analyze screen) drawn as the bu
 or another kind keeps the original icons), `playstation`, `xbox`, `nintendo` force a layout, `off` keeps the
 original icons. Each icon shows the button mapped to that PS1 button in `gamepad`, so a remap moves the glyph
 too. See [docs/CONTROLLER_GLYPHS.md](CONTROLLER_GLYPHS.md).
+
+`vibration` (in-game menu Settings > Controller, launcher Settings > Controls "Vibration"): strength of the
+controller vibration, 0-100 percent, default 50; 0 turns it off. Both games drive the DualShock motors and have
+their own switch, Config > Vibration (on by default), which still applies. The motors stop on pause, focus loss,
+the in-game menu, fast-forward, a controller unplugged and quit.
+
+How it works (`src/input/ps1_pad.h`): the emulated pad is a DualShock left in digital mode (ID `41h`, two button
+bytes, as before). At boot both games enter its config mode (`43h`), read its description (`45h`, `46h`, `47h`,
+`4Ch`) and map the motors (`4Dh 00 01 FF FF FF FF`); after that the first byte of each `42h` poll drives the small
+motor (on/off) and the second the large one (0-255). Seen in traces of the US *Eternal Punishment* disc (boot to
+the first field and menu: the setup, motors idle; its Config menu lists Vibration: On) and of the translated
+*Innocent Sin* image (the opening scene drives both motors, frames 5045-6430 of
+`docs/examples/is_new_game_to_field.txt`). A save state made by an older build holds a game that found no
+DualShock: it does not vibrate after loading such a state, only after starting the game again.
 
 ### game
 

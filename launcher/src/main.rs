@@ -1789,6 +1789,10 @@ impl App {
                     dirty |= combo(ui, "glyphs", &mut s.glyphs, &[("auto", "Auto (from the gamepad)"), ("playstation", "PlayStation"), ("xbox", "Xbox"), ("nintendo", "Nintendo"), ("off", "Original (PS1)")]);
                     hint(ui, "The games' button icons drawn as your controller's buttons.");
                 });
+                grid_row(ui, "Vibration", |ui| {
+                    dirty |= ui.add(egui::Slider::new(&mut s.vibration, 0..=100).step_by(25.0).suffix("%")).changed();
+                    hint(ui, "0% turns it off. The game also has its own Vibration switch in Config.");
+                });
             });
             ui.add_space(4.0);
             egui::Grid::new("hotkeys").num_columns(3).min_col_width(130.0).spacing([10.0, 7.0]).show(ui, |ui| {

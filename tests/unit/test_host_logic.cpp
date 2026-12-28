@@ -36,6 +36,11 @@ int main() {
     CHECK(StickToDpad(0, -32768) == (1u << 4) && StickToDpad(0, 32767) == (1u << 6));
     CHECK(StickToDpad(32767, 32767) == ((1u << 5) | (1u << 6)));
 
+    // The pad's motors -> SDL rumble: large = low frequency, small = high, scaled by input.vibration.
+    CHECK(RumbleStrength(1, 255, 100) == std::make_pair(uint16_t(65535), uint16_t(65535)));
+    CHECK(RumbleStrength(0, 128, 50) == std::make_pair(uint16_t(16448), uint16_t(0)));
+    CHECK(RumbleStrength(1, 255, 0) == std::make_pair(uint16_t(0), uint16_t(0)));
+
     std::vector<uint16_t> vram(1024 * 512, 0);
     std::vector<uint32_t> out;
     // 15bpp: pure red, green, blue (BGR555) -> 0xAABBGGRR.

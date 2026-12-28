@@ -895,6 +895,14 @@ int main(int argc, char** argv) {
 
         const uint64_t run_t0 = SDL_GetTicksNS();
         engine.RunFrame();  // with --resolution-scale this includes the scaled raster pass
+        // The motors, renewed each frame with a short life: they stop by themselves whenever no frame runs
+        // (pause, focus loss, menu, controller lost); closing a pad on quit or unplug stops it too.
+        {
+            const bool on = !hidden && !ff && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS);
+            const auto [low, high] = host::RumbleStrength(engine.Pad().small_motor, engine.Pad().large_motor,
+                                                          on ? pm.edit.vibration : 0);
+            for (SDL_Gamepad* g : gamepads) SDL_RumbleGamepad(g, low, high, 100);
+        }
         ForceTextWindows(text_force, [&](uint32_t a, int n) { return engine.Read(a, uint32_t(n)); },
                          [&](uint32_t a, uint32_t v, int n) { engine.Write(a, v, uint32_t(n)); });
         run_ns += SDL_GetTicksNS() - run_t0;
