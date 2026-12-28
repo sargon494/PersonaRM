@@ -5,6 +5,7 @@ mod achievements;
 mod backup;
 mod disc;
 mod failure;
+mod import;
 mod model;
 mod pad;
 mod playtime;
@@ -191,6 +192,8 @@ struct App {
     /// The last game run's failure (or a missing program), shown as a dialog until closed.
     failure: Option<failure::Failure>,
     bk: BackupsView,
+    /// 3DS: "Import a save".
+    imp: import::View,
     pad: pad::Pad,
 }
 
@@ -278,7 +281,7 @@ impl App {
                 }
             });
         }
-        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false, failure: failure::Failure::take(), bk: BackupsView::default(), pad: pad::Pad::new(&cc.egui_ctx) };
+        let mut app = Self { page, sel: 0, covers: HashMap::new(), cfg, settings, doc, capture: None, hk_msg: None, dirty: false, error, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: arg("--shot"), frames: 0, focus_first: std::env::args().any(|a| a == "--focus"), native: None, scanning: false, found: Vec::new(), scan_secs: None, play: playtime::load(), tz: playtime::tz_offset(), confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false, failure: failure::Failure::take(), bk: BackupsView::default(), imp: Default::default(), pad: pad::Pad::new(&cc.egui_ctx) };
         // saves and settings as they are before this session changes them (the game's run makes its own first)
         let (save_dir, keep) = (app.settings.save_dir.clone(), app.cfg.backup_keep as usize);
         std::thread::spawn(move || backup::run_all(&save_dir, keep));
@@ -1496,6 +1499,7 @@ impl App {
             (g.text_speed, g.encounter_rate, g.battle_speed, g.skip_fmv, g.fast_loading);
         self.capture = None;
         self.confirm_reset = false;
+        self.imp = Default::default();
     }
 
     fn go(&mut self, ctx: &egui::Context, page: Page) {
@@ -1517,6 +1521,7 @@ impl App {
         let name = g.name.clone();
         let (pt, now, tz) = (self.play.games.get(&name), playtime::now(), self.tz);
         let (confirm, all) = (&mut self.confirm_reset, &mut self.all_sessions);
+        let imp = &mut self.imp;
         let mut reset = false;
         let ach_game = achievements::game_of(g);
         let (ach, mut view_ach) = (self.ach.iter().find(|p| Some(p.game) == ach_game), false);
@@ -1723,6 +1728,15 @@ impl App {
                                 reveal(&saves, false);
                             }
                         });
+                        // the image says which release's saves these are
+                        let known = disc_for(g, "en").and_then(|p| cache.get(p)).and_then(|c| c.result.as_ref().ok()).is_some_and(|d| g.serials.contains(&d.serial));
+                        if ui.add_enabled(known, egui::Button::new("Import a save...")).clicked() {
+                            imp.start();
+                        }
+                        match &imp.done {
+                            Some(m) if known => _ = icon_line(ui, Icon::Check, PAPER, m),
+                            _ => hint(ui, if known { "From another 3DS emulator on this PC." } else { "To import one from another emulator, set the cartridge image first: it tells which release you play." }),
+                        }
                         hint(ui, "Both engines read and write the same saves. Back this folder up to keep them safe.");
                     });
                     grid_row(ui, "Cover image (PNG)", |ui| {
@@ -1844,6 +1858,11 @@ impl App {
             playtime_section(ui, pt, now, tz, confirm, all, &mut reset);
             pad::follow(ui);
         });
+        if let Some(title) = &ctr_title {
+            if self.imp.show(&ctx, title, self.cfg.backup_keep as usize, self.tz) {
+                self.bk.list = None; // Settings reads them again
+            }
+        }
         ui.add_space(4.0);
         let r = ui.allocate_space(egui::vec2(ui.available_width(), 46.0)).1;
         let play = red_button(ui, r, id("play"), "Play", 24.0, true);
@@ -2021,7 +2040,7 @@ impl App {
             }
         }
         self.screenshot(&ctx);
-        if self.page != Page::Library && self.capture.is_none() && self.failure.is_none() && self.bk.confirm.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
+        if self.page != Page::Library && self.capture.is_none() && self.failure.is_none() && self.bk.confirm.is_none() && !self.imp.open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
             self.back(&ctx);
         }
         self.turn_page(&ctx);
@@ -2296,6 +2315,7 @@ fn record_session(args: &[String], start: u64, secs: u64, ok: bool) {
 
 /// `--run <exe> <args...>`: start the game, wait for it, record a failure for the UI, reopen the UI.
 fn run_watcher(exe: &str, args: &[String]) {
+    let _playing = std::env::var_os("PRM_GAME_HOME").and_then(|home| import::playing(std::path::Path::new(&home)));
     let log_path = log_dir().join("personarm_sdl.log");
     let log = std::fs::create_dir_all(log_dir()).and_then(|_| std::fs::File::create(&log_path));
     let mut cmd = std::process::Command::new(exe);
@@ -2518,7 +2538,7 @@ mod shots {
     pub(super) fn app(cfg: LauncherConfig, logo: Option<egui::TextureHandle>) -> App {
         let (tx, rx) = mpsc::channel();
         let settings = GameSettings::from_value(&Value::Null, &cfg.games[0].serials);
-        App { page: Page::Library, sel: 0, covers: HashMap::new(), cfg, settings, doc: Value::Null, capture: None, hk_msg: None, dirty: false, error: None, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: None, frames: 0, focus_first: false, native: None, scanning: false, found: Vec::new(), scan_secs: None, play: Default::default(), tz: 0, confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false, failure: None, bk: BackupsView::default(), pad: Default::default() }
+        App { page: Page::Library, sel: 0, covers: HashMap::new(), cfg, settings, doc: Value::Null, capture: None, hk_msg: None, dirty: false, error: None, logo, upd: Upd::None, tx, rx, t0: -10.0, dir: 1.0, shot: None, frames: 0, focus_first: false, native: None, scanning: false, found: Vec::new(), scan_secs: None, play: Default::default(), tz: 0, confirm_reset: false, all_sessions: false, prep: None, report_msg: None, ach: Vec::new(), ach_sel: None, ach_back: Page::Library, ach_overview: false, failure: None, bk: BackupsView::default(), imp: Default::default(), pad: Default::default() }
     }
 
     #[test]
@@ -2648,6 +2668,28 @@ mod shots {
         render(&mut app, &ctx, &mut tex, win, &dir.join("25b-library-header-seen.png"));
         app.page = Page::Settings;
         render(&mut app, &ctx, &mut tex, tall, &dir.join("26-settings.png"));
+
+        // Import a save: made-up saves in another emulator's folders, the choice, a refusal and the yes
+        let (yes, no) = (tmp.join("Fork"), tmp.join("Portable").join("user"));
+        import::tests::other(&yes, SMT4_TITLE, &[("sdds4game1.sav", import::tests::file(1, 150_960))]);
+        import::tests::other(&no, "0004000000088A00", &[("sdds4game1.sav", import::tests::file(1, 150_960))]);
+        identify_as(&mut app, SMT4_TITLE);
+        app.page = Page::Game;
+        app.imp = import::View::shot(&[yes.clone(), no], false, None);
+        render(&mut app, &ctx, &mut tex, win, &dir.join("27-import-choose.png"));
+        app.imp = import::View::shot(&[], false, Some("No save of these games in that folder. Choose the emulator's folder: the one with \"sdmc\" or \"user\" in it."));
+        render(&mut app, &ctx, &mut tex, win, &dir.join("27b-import-refused.png"));
+        let mine = ctr_dir(SMT4_TITLE).join("data/user/savedata").join(SMT4_TITLE);
+        std::fs::create_dir_all(&mine).unwrap();
+        for n in ["sdds4game1.sav", "sdds4game2.sav"] {
+            std::fs::write(mine.join(n), import::tests::file(2, 150_960)).unwrap();
+        }
+        app.imp = import::View::shot(&[yes], true, None);
+        render(&mut app, &ctx, &mut tex, win, &dir.join("28-import-confirm.png"));
+        app.imp = Default::default();
+        app.imp.done = Some("Save imported. Choose Load Game in the title menu.".into());
+        render(&mut app, &ctx, &mut tex, egui::vec2(960.0, 3000.0), &dir.join("29-import-done.png"));
+        app.imp = Default::default();
 
         // Backups: three of the Persona 2 saves over the last days, then Settings, a restore to confirm, and the failure dialogs
         let p2 = game_settings_json().with_file_name("");
