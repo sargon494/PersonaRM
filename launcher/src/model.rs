@@ -909,7 +909,7 @@ pub fn ctr_settings(o: &CtrOptions) -> Vec<(&'static str, String)> {
     let layout = match o.layout.as_str() {
         "auto" if o.widescreen != "off" => if o.engine == "native" { "single" } else { "top_only" }, // Classic has no "single"
         "auto" => "stacked",
-        "single" if o.engine != "native" => "top_only",
+        "single" if o.engine != "native" => "large_top", // the nearest that shows the bottom screen
         l => l,
     };
     let shape = match o.widescreen.as_str() {
@@ -1639,11 +1639,11 @@ mod tests {
         o.resolution = 20;
         assert_eq!(ctr_settings(&o)[0].1, "\"side_by_side\"");
         assert_eq!(ctr_settings(&o)[2].1, "8");
-        // Single is Native's: Classic gets the top screen alone, also from Auto with widescreen
-        for layout in ["single", "auto"] {
+        // Single is Native's: Classic gets the bottom screen beside the top one, and from Auto the top screen alone
+        for (layout, classic) in [("single", "\"large_top\""), ("auto", "\"top_only\"")] {
             o.layout = layout.into();
             o.engine = "classic".into();
-            assert_eq!(ctr_settings(&o)[0].1, "\"top_only\"");
+            assert_eq!(ctr_settings(&o)[0].1, classic);
             o.engine = "native".into();
             assert_eq!(ctr_settings(&o)[0].1, "\"single\"");
         }

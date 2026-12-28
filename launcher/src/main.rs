@@ -1633,7 +1633,7 @@ impl App {
                         }
                         dirty |= combo(ui, "ctr_layout", &mut co.layout, &layouts);
                         if co.layout == "single" {
-                            hint(ui, if co.engine == "native" { "The top screen fills the window; the bottom one sits in a corner. A key or button (Controls, below) hides it." } else { "Single screen needs the Native engine: Classic shows the top screen only." });
+                            hint(ui, if co.engine == "native" { "The top screen fills the window; the bottom one sits in a corner. A key or button (Controls, below) hides it." } else { "Single screen needs the Native engine: Classic shows a big top screen with the small bottom one beside it." });
                         }
                         hint(ui, if co.engine == "native" { "Auto: single screen with widescreen, else top over bottom. F9 / F10 in the game change it until the next PLAY." } else { "Auto: top screen only with widescreen, else both. F9 / F10 in the game change it until the next PLAY." });
                     });

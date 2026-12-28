@@ -486,7 +486,7 @@ options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr
   of the top screen's height) and `overlay_corner` (`bottom_right`, `bottom_left`, `top_right`, `top_left`) place it.
   A mouse press belongs to the screen it began on: dragged onto the overlay it does not touch, and the right button
   pressed on the overlay does not turn the camera. All four keys are in `[native]`; Classic has no such layout, so the
-  launcher writes `top_only` for it.
+  launcher writes `large_top` for it.
 - **`<data>/cheats/<TITLEID>.txt`** (Citra's format): the cheats that are on run once a frame before the frame, as
   Classic runs them. The launcher's enhancements are such cheats: each writes its control byte (`0x004EFF00`-`05`),
   which the overrides prepare compiled in (`games/smt4/overrides`) read, so Widescreen 16:9 / 21:9, Hero and Demon
