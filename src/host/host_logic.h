@@ -160,6 +160,23 @@ private:
 /// "just now", "30 s ago", "2 min ago", "3 h ago", "4 d ago".
 std::string AgoText(int64_t seconds);
 
+/// When the autosave is due on a map change (docs/SETTINGS.md "Autosave"), from the game's scene mode, field area
+/// word (0 is an area; 0xFFFF while one loads) and protagonist's level (outside 1..99 = no game in memory).
+struct AutosaveClock {
+    static constexpr int64_t kEvery = 60;  // seconds between map-change autosaves
+    // Field (1), dungeon (0) or battle (& 0xFF == 2). The title screen is 4, with a level and area 0 in memory.
+    static bool InGame(uint32_t mode, uint32_t area, uint32_t level) {
+        return (mode <= 1 || (mode & 0xFFu) == 2) && area != 0xFFFF && level >= 1 && level <= 99;
+    }
+    bool MapChanged(uint32_t mode, uint32_t area, uint32_t level, int64_t now_s);
+    void Forget() { last_area = -1; }  // a state was loaded: the area it brings is not a change of map
+    int64_t last_area = -1;
+    int64_t saved_at = -kEvery;
+};
+
+/// Writes `path` through `path`.tmp and a rename: a crash or a full disk leaves the old file as it was.
+bool WriteFileAtomic(const std::string& path, const std::vector<uint8_t>& data);
+
 /// personarm_sdl command line.
 struct HostOptions {
     std::string disc, screenshot, input_script, dump_dir;

@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -421,6 +423,30 @@ std::string AgoText(int64_t s) {
     if (s < 3600) return std::to_string(s / 60) + " min ago";
     if (s < 86400) return std::to_string(s / 3600) + " h ago";
     return std::to_string(s / 86400) + " d ago";
+}
+
+bool AutosaveClock::MapChanged(uint32_t mode, uint32_t area, uint32_t level, int64_t now_s) {
+    if (!InGame(mode, area, level)) return false;
+    const bool changed = last_area >= 0 && area != last_area;
+    last_area = area;
+    if (!changed || now_s - saved_at < kEvery) return false;
+    saved_at = now_s;
+    return true;
+}
+
+bool WriteFileAtomic(const std::string& path, const std::vector<uint8_t>& data) {
+    namespace fs = std::filesystem;
+    const std::string tmp = path + ".tmp";
+    std::error_code ec;
+    fs::create_directories(fs::path(path).parent_path(), ec);
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+    f.close();  // a full disk may only show here
+    const bool ok = !f.fail();
+    if (ok) fs::rename(tmp, path, ec);
+    if (ok && !ec) return true;
+    fs::remove(tmp, ec);
+    return false;
 }
 
 } // namespace personarm::host

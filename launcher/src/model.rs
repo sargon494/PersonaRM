@@ -492,6 +492,8 @@ pub struct GameSettings {
     pub game_keys: Vec<String>,
     pub save_dir: String,
     pub pause_on_focus_loss: bool,
+    /// `general.autosave`: the game's own state file on a new map and on quit (docs/SETTINGS.md).
+    pub autosave: bool,
     pub show_status_icons: bool,
     /// `general.achievements`: "on", "quiet" (tracked, no pop-up) or "off" (docs/ACHIEVEMENTS.md).
     pub achievements: String,
@@ -527,6 +529,7 @@ impl Default for GameSettings {
             game_keys: GAME_KEYS.map(String::from).to_vec(),
             save_dir: String::new(),
             pause_on_focus_loss: true,
+            autosave: true,
             show_status_icons: true,
             achievements: "on".into(),
             native: true,
@@ -620,6 +623,7 @@ impl GameSettings {
             text_speed,
             save_dir: s(&["general", "save_dir"], ""),
             pause_on_focus_loss: b(&["general", "pause_on_focus_loss"], d.pause_on_focus_loss),
+            autosave: b(&["general", "autosave"], d.autosave),
             show_status_icons: b(&["video", "show_status_icons"], d.show_status_icons),
             achievements: s(&["general", "achievements"], &d.achievements),
         }
@@ -638,6 +642,7 @@ impl GameSettings {
         set(doc, &["general", "save_dir"], json!(self.save_dir));
         set(doc, &["general", "pause_on_focus_loss"], json!(self.pause_on_focus_loss));
         set(doc, &["general", "achievements"], json!(self.achievements));
+        set(doc, &["general", "autosave"], json!(self.autosave));
         set(doc, &["video", "show_status_icons"], json!(self.show_status_icons));
         set(doc, &["video", "fps_target"], if self.fps == FPS_DISPLAY { json!("display") } else { json!(self.fps) });
         set(doc, &["video", "window_mode"], json!(self.window_mode));

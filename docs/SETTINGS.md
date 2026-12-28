@@ -42,7 +42,7 @@ can read and write the same file. Implementation: `src/host/settings.{h,cpp}`.
     "true_color": false
   },
   "audio": { "master_volume": 100, "mute": false },
-  "general": { "pause_on_focus_loss": true, "language": "ja", "save_dir": "", "achievements": "on" },
+  "general": { "pause_on_focus_loss": true, "language": "ja", "save_dir": "", "achievements": "on", "autosave": true },
   "input": {
     "keyboard": { "cross": ["X"], "start": ["Return"], "select": ["Backspace", "Right Shift"] },
     "gamepad":  { "cross": ["a"], "l2": ["lefttrigger"] },
@@ -108,6 +108,7 @@ blocked presents, if faster an occasional vblank repeats a picture); vsync adds 
 | `pause_on_focus_loss` | bool | true | honoured: when the game window loses focus, emulation pauses and audio goes silent; both resume on focus. The window is never minimized and never steals focus |
 | `save_dir` | directory path | `""` | honoured: memory card directory. With a recognised disc and no explicit `memcard1`, slot 1 is the disc image's own card `<save_dir>/<serial>-<boot EXE hash>-1.mcd` (created if missing; the 16 hex digits also name the native code cache, so two images of one game, such as Innocent Sin Rev 1 and the fan-translated image, keep separate cards: a translated save does not load on Rev 1). A card from older builds, `<save_dir>/<serial>-1.mcd`, is copied to that name the first time (logged; the old file is kept, never moved or deleted), so existing saves carry over, and with two images of a game each gets its own copy. Slot 2 and explicit `game.<serial>.memcard1/2` are unaffected / win. Save states go to `<save_dir>/<serial>.state<N>` (settings directory when empty) |
 | `achievements` | `on`, `quiet`, `off` | `"on"` | honoured: achievements ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)) unlocked with a pop-up, unlocked silently, or not tracked. Unlocks go to `<save folder>/achievements-<game>.json` |
+| `autosave` | bool | true | the game's own save state on a new map and on quit, see [Autosave](#autosave) |
 | `language` | string | `"ja"` | **reserved**: stored only, no effect yet |
 
 ### input
@@ -216,12 +217,13 @@ Backspace, B, Guide or the right mouse button go back (from the first page: resu
 drags no sliders but clicks on their track, and the wheel scrolls. `MORE` in the footer means rows below.
 
 - **Paused**: Resume, Reset (back to the game's first frame, from a state taken at boot), Fullscreen, the save-state
-  slot with "Saved 3 min ago" / "Empty", Save state, Load state (the same files as F5 / F8), Settings, Back to the
+  slot with "Saved 3 min ago" / "Empty", Save state, Load state (the same files as F5 / F8), Load autosave (only when
+  there is one, with its age), Settings, Back to the
   launcher (only when the launcher started the game) and Quit.
 - **Settings**: Video (renderer, internal resolution, frame rate, VSync, widescreen, room edges, movies fill, movie
   quality, window mode), Gameplay (text speed, encounters, battle speed, skip movies, fast loading; for this disc),
   Sound (volume, mute), Controls and Controller (each pad input: choose it, press a key or button; Esc cancels;
-  Default controls / Default controller), Interface (status icons, pause in the background).
+  Default controls / Default controller), Interface (status icons, pause in the background, achievements, autosave).
 - **Live**: window mode, everything in Gameplay, Sound and Interface, and the bindings. The rest of Video says
   "Applies after restart" once it differs from what this run started with.
 - Every change is written at once to this file, only the keys changed and onto the file as it is then (the launcher
@@ -251,6 +253,19 @@ Default keys in `personarm_sdl` (rebindable, see [Hotkeys](#hotkeys); gamepad: h
   settings directory. Written atomically (`.tmp` then rename). The result shows as a toast
   (`Saved to slot 3`, `Loaded slot 3`, `Slot 4 (empty)`, `Slot 4 - saved 2 min ago`, or the reason a load failed), plus
   a `SLOT n` badge, on stderr (`[state] ...`) and in the window title for 3 s.
+### Autosave
+
+`general.autosave` (default on; in-game menu Settings > Interface, launcher Settings). `personarm_sdl` keeps one more
+state, `<save_dir>/<serial>.autosave`, apart from the numbered slots and the memory cards:
+
+- written when the game's field area changes (at most once every 60 s) and on quit from the menu or by closing the
+  window. Only from the field, a dungeon or a battle (not the title screen or a movie), so starting and leaving does
+  not replace it. A known disc only; loading a state or Reset is not an area change. Like F5, any frame.
+- the machine is copied between two frames (a few ms) and written by another thread, through `.tmp` and a rename.
+- **Load autosave** in the pause menu loads it as F8 loads a slot.
+- the launcher's backups do not include it (it changes all the time; slots and cards are backed up as before).
+- a `--hidden` run writes it only with `PRM_AUTOSAVE` set.
+
 - **What a state holds**: CPU (registers, delay slots, COP0), GTE, RAM, scratchpad, GPU (VRAM, registers,
   packet and transfer state), DMA, interrupt controller, timers, CD-ROM (controller, position, pending
   responses, sector buffers), XA decoder, MDEC, SPU (sound RAM, voices, reverb, queued CD audio), the

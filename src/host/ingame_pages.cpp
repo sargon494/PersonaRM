@@ -56,6 +56,7 @@ void Paused(ui::Menu& m, P2Menu& p) {
     m.Choice("Slot", &p.slot, slots, age < 0 ? "Empty" : "Saved " + AgoText(age));
     if (m.Button("Save state")) p.action = "save_state";
     if (m.Button("Load state")) p.action = "load_state";
+    if (const int64_t a = p.autosave_age ? p.autosave_age() : -1; a >= 0 && m.Button("Load autosave", AgoText(a))) p.action = "load_autosave";
     m.Section("Game");
     if (m.Button("Settings")) m.Push("settings");
     if (p.from_launcher && m.Button("Back to the launcher")) p.action = "launcher";
@@ -159,6 +160,7 @@ void Interface(ui::Menu& m, P2Menu& p) {
     if (Pick(m, "Achievements", &p.edit.achievements, {"on", "quiet", "off"}, {"ON", "NO POP-UP", "OFF"},
              p.edit.achievements == "off" ? "Nothing is tracked" : p.edit.achievements == "quiet" ? "Tracked without the pop-up" : ""))
         p.changed.push_back("general.achievements");
+    if (m.Toggle("Autosave", &p.edit.autosave, "On a new map and on quit")) p.changed.push_back("general.autosave");
 }
 
 } // namespace
@@ -193,6 +195,7 @@ void CopySetting(const Settings& from, Settings& to, const std::string& serial, 
     else if (key == "audio.mute") to.audio.mute = from.audio.mute;
     else if (key == "pause_on_focus_loss") to.pause_on_focus_loss = from.pause_on_focus_loss;
     else if (key == "general.achievements") to.achievements = from.achievements;
+    else if (key == "general.autosave") to.autosave = from.autosave;
     else if (key == "input.keyboard") to.keyboard = from.keyboard;
     else if (key == "input.gamepad") to.gamepad = from.gamepad;
     else if (key.rfind("game.", 0) == 0 && !serial.empty()) {
