@@ -221,7 +221,8 @@ How:
 
 ## Milestone 0: done
 
-What the release and the player's PC do now, still on Zakuro:
+What the release and the player's PC do, on Zakuro (since then Classic no longer needs prepare: "Classic on Mido",
+below; prepare is as described here and serves Native):
 
 - **The release ships** `3dsrecomp(.exe)` (built by `.github/workflows/release.yml` at the commit pinned in
   `games/smt4/Cargo.toml`) and `smt4(.exe)`, the runtime program built from `games/smt4` (Zakuro; the game's code
@@ -245,7 +246,7 @@ What the release and the player's PC do now, still on Zakuro:
   overrides: when it matches, steps 2 and 3 are skipped. Progress lines are the same format as before (`step n/3`).
 - **The launcher** has no tools check or Install buttons any more. PLAY runs prepare into `<data>/ctr/<title>/native`,
   then the watcher starts `smt4 <image> --recompiled <native/smt4.dll> --data ...` with the same settings, cheats and
-  report. The first PLAY of this version deletes the old `<data>/ctr/<title>/build` (1.8 GB) and says so in
+  report (since "Classic on Mido", Classic starts `smt4 <image> --data ...` at once). The first PLAY of this version deletes the old `<data>/ctr/<title>/build` (1.8 GB) and says so in
   `logs/prepare.log`.
 
 Measured on the owner's PC (USA image) with a release folder from `scripts/package-release.ps1`, `APPDATA` and
@@ -269,6 +270,47 @@ have; the release workflow installs `libclang-dev`.
 
 Not done in milestone 0: the reference svc/IPC traces of the migration plan (below) were not saved again; they come
 with milestone 1, where they are compared.
+
+## Classic on Mido
+
+Classic (`games/smt4`, the shipped `smt4(.exe)`) is Zakuro's desktop program at 14e5786 (0.2.33), unmodified, with its
+engine crates replaced through `[patch]` by those of Mido (github.com/K1ngst0m/Mido, MIT, 5ec347e), a fork of that
+same commit. Nothing of either is copied into this repository. Mido's compiler (`zakuro-aot`) turns the game's code
+into x86-64/ARM64 in memory at each start, so Classic needs no `personarm_ctr prepare`, no library on disk and no
+wait; Native still runs its own prepare.
+
+`games/smt4/engine` is a small crate named `zakuro-core` that stands between the two: it re-exports Mido's and
+replaces `loader::load`, which compiles the title (with the code patches of the player's mods) when no library was
+named. `--recompiled <library>` and `--interpreter` work as before. Its `src/smt4.rs` has the enhancements of
+`games/smt4/overrides` as hooks at function entries, for USA only, read from the same control bytes
+(`0x004EFF00`-`05`) the launcher's cheats write. Each hook checks the instructions it expects at its address first.
+A change to an enhancement must be made in both places while both engines exist.
+
+Measured on the owner's PC (RTX 4070 SUPER, USA image, 3x, no window, uncapped, the same scripted input and saves):
+
+| | Before (library from prepare) | Now |
+|---|---|---|
+| first PLAY's preparation | about 14 s | none |
+| compiling at each start | none | 0.6-0.9 s |
+| start to frame 300, first run / later runs | 1.3 s / 0.85 s | 1.9 s / 1.15 s |
+| peak memory, title screen | 480-510 MB | 335-446 MB |
+| title, 1,800 frames | 3.0 s | 3.3 s |
+| new game and opening, 30,000 frames | 274 s, 7,451 frames over 1/60 s | 72 s, 11 frames |
+| first battle, 6,450 frames | 48 s, 910 frames | 17 s, 15 frames |
+| second battle, 8,700 frames | 89 s, 2,306 frames | 26 s, 18 frames |
+| Naraku, 2,700 frames | 16 s, 130 frames | 5.6 s, 4 frames |
+
+- **Saves**: the same files. A battle won and saved in both gives the same bytes, with EXP and Macca at x1 and at x3,
+  and each engine loads the other's.
+- **Save states** (F5 / F8) made by an earlier Classic are refused: they carry the engine's version (0.2.30 before,
+  0.2.33 now). Load them in the old version and save in the game before updating.
+- **Pictures**: equal or nearly equal; in battles the demons' portraits stay inside their frames now.
+- **Hints**: Classic no longer records `smt4.hints` for prepare; Native records its own.
+- Japan and Apocalypse USA run too, without enhancements: Japan through the opening to its first dungeon, Apocalypse
+  through its opening to the first dialogue (headless, scripted input).
+
+When moving the pin: `rev` is in `games/smt4/Cargo.toml` and `games/smt4/engine/Cargo.toml` and must be the same, and
+Zakuro's must be the commit Mido is based on. Save states then break if their layout changed without a new version.
 
 ## Milestone 1, first part: the headless runtime
 
@@ -439,7 +481,7 @@ options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr
 - **`<data>/cheats/<TITLEID>.txt`** (Citra's format): the cheats that are on run once a frame before the frame, as
   Classic runs them. The launcher's enhancements are such cheats: each writes its control byte (`0x004EFF00`-`05`),
   which the overrides prepare compiled in (`games/smt4/overrides`) read, so Widescreen 16:9 / 21:9, Hero and Demon
-  EXP, Macca and Easy Recruit work as on Classic. Only plain writes (code types 0, 1 and 2) run; a cheat with other
+  EXP, Macca and Easy Recruit work as on Classic (which has them in `games/smt4/engine`). Only plain writes (code types 0, 1 and 2) run; a cheat with other
   lines is skipped with a message.
 
 ### Free camera
@@ -516,7 +558,7 @@ goes on in its own function (generated functions take any of their blocks as r15
 `Library::Containing`), and a block longer than the budget left ends the slice a little early instead of being
 interpreted: 5.9 million instructions interpreted to frame 9,800. Its ARMv6 byte instructions (uqsub8, uhadd8, uadd8,
 usub8, uqadd8, ssub8, sel), a dozen calls each in TinyCC's code, are a few word operations now (`recomp.h`): the
-movie's game code about 40% faster, for Classic too, as both load the library prepare makes. `run --fast-until N`
+movie's game code about 40% faster, for Classic too, as both loaded that library then. `run --fast-until N`
 skips drawing until frame N, so a late scene is reached in a few minutes.
 
 Not reached yet: the castle (B on the talk menu opens the kingdom map; Mikado Castle is its last entry), the first

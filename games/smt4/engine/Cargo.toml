@@ -1,0 +1,15 @@
+# Stands in for the desktop app's zakuro-core (see [patch] in ../Cargo.toml): Mido's zakuro-core with a loader that
+# compiles the game's code when the game starts, and SMT IV's enhancements hooked into it.
+
+[package]
+name = "zakuro-core"
+version = "0.2.33"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+engine = { package = "zakuro-core", git = "https://github.com/K1ngst0m/Mido", rev = "5ec347ea4da35cb6fd3b68dcdb2193953e827fce" }
+zakuro-aot = { git = "https://github.com/K1ngst0m/Mido", rev = "5ec347ea4da35cb6fd3b68dcdb2193953e827fce" }
+recomp-abi = { git = "https://github.com/K1ngst0m/Mido", rev = "5ec347ea4da35cb6fd3b68dcdb2193953e827fce" }
+log = "0.4"

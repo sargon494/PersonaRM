@@ -18,7 +18,7 @@ PersonaRM itself is GPL-3.0-or-later (see [LICENSE](LICENSE)). It ships or embed
 
 Shipped as programs built by our release workflow at the commits pinned in `games/smt4/Cargo.toml`: `3dsrecomp(.exe)`,
 which `personarm_ctr prepare` runs on your PC to turn your own copy of the game's code into C, and `smt4(.exe)`, the
-3DS runtime that runs the code compiled from it. Each is under the MIT License below. The Rust crates inside both
+3DS runtime of the Classic engine, which compiles your copy of the game's code itself as it starts. Each is under the MIT License below. The Rust crates inside both
 programs (MIT, Apache-2.0 and similar) have their names, licences and notices in `licenses/Rust-crates.txt` of the
 release archive.
 
@@ -26,7 +26,8 @@ release archive.
   its runtime crate inside `smt4(.exe)`. MIT as declared in its Cargo.toml (the repository has no LICENSE file).
   `src/ctr/recomp.h`, the interface header `personarm_ctr` compiles the game's code with, is adapted from its
   `abi/recomp.h`.
-- **Zakuro** (github.com/fearkov/zakuro), Copyright (c) 2026 fearkov: the 3DS runtime `smt4(.exe)` is built on.
+- **Zakuro** (github.com/fearkov/zakuro), Copyright (c) 2026 fearkov: the desktop program `smt4(.exe)` is
+  built from, and the base of the engine inside it (next entry).
   PersonaRM's own 3DS runtime in `src/ctr/runtime` (in `personarm_ctr`) adapts its kernel, scheduler, run loop
   and services (input and save data among them, keeping saves in its folder layout), and the RomFS builder for the
   system's bad word list; its ARM11 interpreter there follows the behaviour of Zakuro's CPU (zakuro-cpu) and of
@@ -37,8 +38,14 @@ release archive.
   fragment lighting and fog. The in-game menu both game hosts share (`src/ui/ingame_menu.h`) follows the layout of
   Zakuro's in-game menus (a Paused page, then Settings in sections, controls bound by choosing and pressing); ideas
   only, no code.
+- **Mido** (github.com/K1ngst0m/Mido), Copyright (c) 2026 SMT4A Recomp contributors: the engine inside `smt4(.exe)`,
+  a fork of Zakuro (Copyright (c) 2026 fearkov) with its own ahead-of-time ARM compiler (`zakuro-aot`) and its copy
+  of 3dsrecomp's runtime crate (`recomp-abi`). Used as a pinned dependency (`games/smt4/engine/Cargo.toml`); its
+  source is not in this repository.
+- **UprisingNX**, Copyright (c) 2026 Angle-Brackets & UprisingNX contributors: parts of the floating-point code in
+  Mido's `zakuro-cpu`, inside `smt4(.exe)`.
 - **smt4-recomp** (github.com/Invictus-potens/smt4-recomp), Copyright (c) 2026 felip: `games/smt4` (the program's
-  crate and its `Cargo.lock`), the enhancements in `games/smt4/overrides` (widescreen, EXP and Macca multipliers,
+  crate and its `Cargo.lock`), the enhancements in `games/smt4/overrides` and `games/smt4/engine/src/smt4.rs` (widescreen, EXP and Macca multipliers,
   easy recruit), their code patches (`kCodePatches` in `src/ctr/prepare.cpp`) and their cheat codes (`smt4_cheats`
   in `launcher/src/model.rs`) are adapted from it.
 - **mido**, the framework of SMT4A Recomp, Copyright (c) 2026 SMT4A Recomp contributors: the free camera of
