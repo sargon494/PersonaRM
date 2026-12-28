@@ -439,7 +439,7 @@ static int Run(int argc, char** argv) {
     Uint64 t_run = 0, t_draw = 0, t_present = 0, t_delay = 0, t_from = SDL_GetTicksNS(), frames_from = 0, lates = 0;
     personarm::ctr::gpu::Stats was = rt->Gpu().stats;
     TouchCursor cursor;     // the controller's touch: right stick and settings' touch_pad
-    bool overlay = false, overlay_held = false, overlay_auto = false;  // layout single's bottom screen: toggled on, its input down, shown for the cursor
+    bool overlay = true, overlay_held = false, overlay_auto = false;  // layout single's bottom screen: there until toggled off, its input down, shown for the cursor
     ScreenPress left, right;  // the mouse's buttons
     bool look = false;      // the free camera's mouse: the right button held in the field, the pointer hidden meanwhile
     float look_x = 0, look_y = 0;  // its motion since the last frame
@@ -707,12 +707,9 @@ static int Run(int argc, char** argv) {
                     SDL_RenderFillRects(ren, cross, 2);
                 }
                 if (pad_lost) {
-                    const SDL_FRect box{4, 4, 8 * 31 + 8, 28};
-                    SDL_SetRenderDrawColor(ren, 0, 0, 0, 200);
-                    SDL_RenderFillRect(ren, &box);
-                    SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
-                    SDL_RenderDebugText(ren, 8, 8, "Controller disconnected: paused");
-                    SDL_RenderDebugText(ren, 8, 20, "Reconnect it or press any key");
+                    float ww = 0, wh = 0;
+                    personarm::ui::OutputSize(ren, &ww, &wh);
+                    personarm::ui::Render(ren, personarm::ui::ControllerLost(ww, wh));
                 }
                 if (ff) {
                     SDL_SetRenderDrawColor(ren, 255, 255, 255, 200);

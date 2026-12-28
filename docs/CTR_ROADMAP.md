@@ -177,8 +177,8 @@ Done when: a player with the USA image goes from the launcher to the title scree
 
 What the player sees on the SMT IV page (details in docs/LAUNCHER.md, "Shin Megami Tensei IV"):
 
-- **Screens** (Auto / Top over bottom / Side by side / Big top small bottom / Top screen only; Auto = top screen only
-  with widescreen, else top over bottom) and **Internal resolution** (1x-8x, default 3x). With **Widescreen** they are
+- **Screens** (Auto / Top over bottom / Side by side / Big top small bottom / Top screen only; Auto = with widescreen
+  Single screen on Native and top screen only on Classic, else top over bottom) and **Internal resolution** (1x-8x, default 3x). With **Widescreen** they are
   the runtime's `layout`, `resolution` and `top_shape` in `settings.toml`. The runtime has no fullscreen-at-start,
   vsync or frame-limit setting, so none is offered (F11 in the game is fullscreen).
 - **Enhancements**, all off by default: **Widescreen** Off / 16:9 / 21:9 (the game's own projection made wider, Hor+,

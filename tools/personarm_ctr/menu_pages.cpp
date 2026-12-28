@@ -79,7 +79,7 @@ void Screens(ui::Menu& m, CtrMenu& p) {
     int l = 0;
     for (int i = 0; i < 6; ++i) if (p.edit.layout == kLayouts[i]) l = i;
     if (m.Choice("Layout", &l, {std::begin(kLayoutLabels), std::end(kLayoutLabels)})) p.edit.layout = kLayouts[l], p.changed.push_back("layout");
-    if (p.edit.layout == "single") {  // its bottom screen, shown over the top one on demand
+    if (p.edit.layout == "single") {  // its bottom screen, over a corner of the top one
         int s = 0, c = 0;
         for (int i = 0; i < 3; ++i) if (p.edit.overlay_size == kSizes[i]) s = i;
         for (int i = 0; i < 4; ++i) if (p.edit.overlay_corner == kCorners[i]) c = i;

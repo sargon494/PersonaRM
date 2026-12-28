@@ -328,7 +328,7 @@ mouse while its right button is held:
 | `cursor_pad` | a controller button | `LeftTrigger2` | held while walking, the right stick moves the touch cursor instead of the camera (`touch_pad`, R3, touches there). In menus and battles the stick is always the cursor's |
 
 The Single layout (`layout = "single"`, Native only; the launcher's Screens and the pause menu's Settings > Screens):
-the top screen fills the window and the bottom one shows over it on demand. In the `[native]` table:
+the top screen fills the window and the bottom one shows over it, in a corner, until you hide it. In the `[native]` table:
 
 | Key | Values | Default | Notes |
 |-----|--------|---------|-------|

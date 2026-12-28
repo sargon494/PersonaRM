@@ -123,8 +123,8 @@ pub struct LauncherConfig {
 pub struct CtrOptions {
     /// "classic" (the shipped game program) or "native" (our own runtime, `personarm_ctr run`). Saves are shared.
     pub engine: String,
-    /// "auto" (top screen only with widescreen, else top over bottom), or the runtime's value: "stacked",
-    /// "side_by_side", "large_top", "single" (Native only: the bottom screen over the top one on demand), "top_only".
+    /// "auto" (with widescreen "single", on Classic "top_only"; else "stacked"), or the runtime's value: "stacked",
+    /// "side_by_side", "large_top", "single" (Native only: the bottom screen over a corner of the top one), "top_only".
     pub layout: String,
     /// Single's bottom screen: "small", "medium" or "large", and its corner of the window ("bottom_right", "top_left"...).
     pub overlay_size: String,
@@ -907,9 +907,9 @@ pub fn ctr_native_args(image: &str, library: &str, data: &std::path::Path, mute:
 /// The runtime's settings.toml keys the launcher manages, as TOML values.
 pub fn ctr_settings(o: &CtrOptions) -> Vec<(&'static str, String)> {
     let layout = match o.layout.as_str() {
-        "auto" if o.widescreen != "off" => "top_only",
+        "auto" if o.widescreen != "off" => if o.engine == "native" { "single" } else { "top_only" }, // Classic has no "single"
         "auto" => "stacked",
-        "single" if o.engine != "native" => "top_only", // Classic has no such layout
+        "single" if o.engine != "native" => "top_only",
         l => l,
     };
     let shape = match o.widescreen.as_str() {
@@ -1639,11 +1639,14 @@ mod tests {
         o.resolution = 20;
         assert_eq!(ctr_settings(&o)[0].1, "\"side_by_side\"");
         assert_eq!(ctr_settings(&o)[2].1, "8");
-        // Single is Native's: Classic gets the top screen alone
-        o.layout = "single".into();
-        assert_eq!(ctr_settings(&o)[0].1, "\"top_only\"");
-        o.engine = "native".into();
-        assert_eq!(ctr_settings(&o)[0].1, "\"single\"");
+        // Single is Native's: Classic gets the top screen alone, also from Auto with widescreen
+        for layout in ["single", "auto"] {
+            o.layout = layout.into();
+            o.engine = "classic".into();
+            assert_eq!(ctr_settings(&o)[0].1, "\"top_only\"");
+            o.engine = "native".into();
+            assert_eq!(ctr_settings(&o)[0].1, "\"single\"");
+        }
     }
 
     #[test]

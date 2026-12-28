@@ -475,13 +475,13 @@ options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr
   the clock, are the same. `touch_pad` (default `RightThumb`, R3): the right stick moves a cursor over the bottom
   screen (a cross, hidden two seconds after its last use) and that button touches there; a finger on a controller's
   touchpad (DualShock 4, DualSense) touches its spot; the mouse's left button still touches as before and wins over
-  both. A controller in use that is unplugged pauses the game with a note in the corner, until a controller is
+  both. A controller in use that is unplugged pauses the game with a notice (`ui::ControllerLost`, the same in every game), until a controller is
   plugged in or a key or button is pressed. The launcher's 3DS Controls section sets these keys. The free camera's
   (`free_camera`, `camera_stick`, `camera_mouse`, `camera_invert_y`, `cursor_pad`) are below.
 - **`layout = "single"`** (the window only; a headless run shows the top screen): the picture takes the window's shape,
   the top screen as large as it fits at its own shape (`top_shape`), and the bottom screen over it in a corner of the
-  window, hidden until `overlay_key` (default `KeyT`) or `overlay_pad` (default `LeftThumb`, L3) toggles it. It also
-  shows by itself while the controller's touch cursor is in use (`cursor_pad` held, the cursor moved or tapped in the
+  window. `overlay_key` (default `KeyT`) or `overlay_pad` (default `LeftThumb`, L3) hides it and brings it back. Hidden, it
+  still shows while the controller's touch cursor is in use (`cursor_pad` held, the cursor moved or tapped in the
   last two seconds, a finger on the touchpad). `overlay_size` (`small`, `medium`, `large`: a third, a half, two thirds
   of the top screen's height) and `overlay_corner` (`bottom_right`, `bottom_left`, `top_right`, `top_left`) place it.
   A mouse press belongs to the screen it began on: dragged onto the overlay it does not touch, and the right button

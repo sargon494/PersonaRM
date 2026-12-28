@@ -1633,11 +1633,11 @@ impl App {
                         }
                         dirty |= combo(ui, "ctr_layout", &mut co.layout, &layouts);
                         if co.layout == "single" {
-                            hint(ui, if co.engine == "native" { "The top screen fills the window; a key or button (Controls, below) shows the bottom one in a corner." } else { "Single screen needs the Native engine: Classic shows the top screen only." });
+                            hint(ui, if co.engine == "native" { "The top screen fills the window; the bottom one sits in a corner. A key or button (Controls, below) hides it." } else { "Single screen needs the Native engine: Classic shows the top screen only." });
                         }
-                        hint(ui, "Auto: top screen only with widescreen, else both. F9 / F10 in the game change it until the next PLAY.");
+                        hint(ui, if co.engine == "native" { "Auto: single screen with widescreen, else top over bottom. F9 / F10 in the game change it until the next PLAY." } else { "Auto: top screen only with widescreen, else both. F9 / F10 in the game change it until the next PLAY." });
                     });
-                    if co.engine == "native" && co.layout == "single" {
+                    if co.engine == "native" && (co.layout == "single" || co.layout == "auto" && co.widescreen != "off") {
                         grid_row(ui, "Bottom screen", |ui| {
                             ui.horizontal(|ui| {
                                 dirty |= combo(ui, "ctr_overlay_size", &mut co.overlay_size, &[("small", "Small"), ("medium", "Medium"), ("large", "Large")]);

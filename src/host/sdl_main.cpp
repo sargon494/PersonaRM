@@ -834,21 +834,12 @@ int main(int argc, char** argv) {
         if (menu.Blocking()) menu.Feed(menu_in), menu_in = ui::Input();
         if (pad_lost && pad_lost_shot) {
             if (quit) break;  // the last picture and why it stands still; nothing emulated
-            int ww = 0, wh = 0;
-            SDL_GetRenderOutputSize(renderer, &ww, &wh);
-            const float sc = std::max(1.f, float(wh / 360));
+            float ww = 0, wh = 0;
+            ui::OutputSize(renderer, &ww, &wh);
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
             SDL_RenderClear(renderer);
             if (menu_snap) SDL_RenderTexture(renderer, menu_snap, nullptr, nullptr);
-            SDL_SetRenderScale(renderer, sc, sc);
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            const SDL_FRect box{4, 4, 8 * 31 + 8, 28};
-            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 200);
-            SDL_RenderFillRect(renderer, &box);
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
-            SDL_RenderDebugText(renderer, 8, 8, "Controller disconnected: paused");
-            SDL_RenderDebugText(renderer, 8, 20, "Reconnect it or press any key");
-            SDL_SetRenderScale(renderer, 1.f, 1.f);
+            ui::Render(renderer, ui::ControllerLost(ww, wh));
             SDL_RenderPresent(renderer);
             SDL_Delay(16);
             continue;

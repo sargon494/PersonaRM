@@ -282,7 +282,19 @@ static void TestCtr() {
     CHECK(ctr::KeyCode(26) == "KeyW" && ctr::KeyCode(82) == "ArrowUp" && ctr::KeyCode(0).empty());
 }
 
+/// The unplugged controller's notice stays inside the window at every size, below the full-window dimming.
+void TestControllerLost() {
+    for (const auto& [w, h] : {std::pair{320.f, 240.f}, {800.f, 480.f}, {1920.f, 1080.f}, {3840.f, 2160.f}}) {
+        const std::vector<ui::DrawCmd> cmds = ui::ControllerLost(w, h);
+        bool inside = true;
+        for (const ui::DrawCmd& c : cmds)
+            inside &= c.x >= 0 && c.y >= 0 && c.x + c.w * (c.kind == ui::DrawCmd::kText ? float(c.text.size()) : 1.f) <= w && c.y + c.h <= h;
+        CHECK(inside && cmds.front().w == w && cmds.front().h == h);
+    }
+}
+
 int main() {
+    TestControllerLost();
     TestNavigation();
     TestMouse();
     TestCaptureAndP2Settings();

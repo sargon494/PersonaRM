@@ -105,6 +105,8 @@ private:
 };
 
 std::string Upper(std::string s);  // ASCII
+/// What stands over the paused game while the controller it was played with is unplugged, for a w x h window.
+std::vector<DrawCmd> ControllerLost(float w, float h);
 /// A controller button by its Input code, as the menu shows it: "A/CROSS", "D-PAD UP", "LT/L2"; "" if unknown.
 std::string ButtonLabel(int code);
 
