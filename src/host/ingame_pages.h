@@ -19,13 +19,14 @@ struct P2Menu {
     bool fullscreen = false;
     int slot = 0;                // the save-state slot (0-9); the menu may change it
     std::function<int64_t(int)> slot_age;      // seconds since slot N was saved, < 0 = empty
+    std::function<int64_t()> autosave_age;     // the same for the autosave
     std::function<std::string(int)> key_name;  // scancode -> key name as settings.json writes it (SDL's)
     std::function<std::string(int)> pad_name;  // ui::Input button code -> button name as settings.json writes it
     Settings edit;     // the settings as the menu shows and changes them
     Settings started;  // what this run started with: an option that differs and is not live "applies after restart"
     std::string serial;  // the game's section of edit.games
     // what the player chose this frame
-    std::string action;                // resume, reset, fullscreen, save_state, load_state, launcher, quit; "" none
+    std::string action;                // resume, reset, fullscreen, save_state, load_state, load_autosave, launcher, quit; "" none
     std::vector<std::string> changed;  // settings keys changed: "audio.master_volume", "game.text_speed", "input.keyboard"...
 };
 

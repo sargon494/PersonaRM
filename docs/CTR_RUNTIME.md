@@ -221,7 +221,8 @@ How:
 
 ## Milestone 0: done
 
-What the release and the player's PC do now, still on Zakuro:
+What the release and the player's PC do, on Zakuro (since then Classic no longer needs prepare: "Classic on Mido",
+below; prepare is as described here and serves Native):
 
 - **The release ships** `3dsrecomp(.exe)` (built by `.github/workflows/release.yml` at the commit pinned in
   `games/smt4/Cargo.toml`) and `smt4(.exe)`, the runtime program built from `games/smt4` (Zakuro; the game's code
@@ -245,7 +246,7 @@ What the release and the player's PC do now, still on Zakuro:
   overrides: when it matches, steps 2 and 3 are skipped. Progress lines are the same format as before (`step n/3`).
 - **The launcher** has no tools check or Install buttons any more. PLAY runs prepare into `<data>/ctr/<title>/native`,
   then the watcher starts `smt4 <image> --recompiled <native/smt4.dll> --data ...` with the same settings, cheats and
-  report. The first PLAY of this version deletes the old `<data>/ctr/<title>/build` (1.8 GB) and says so in
+  report (since "Classic on Mido", Classic starts `smt4 <image> --data ...` at once). The first PLAY of this version deletes the old `<data>/ctr/<title>/build` (1.8 GB) and says so in
   `logs/prepare.log`.
 
 Measured on the owner's PC (USA image) with a release folder from `scripts/package-release.ps1`, `APPDATA` and
@@ -269,6 +270,47 @@ have; the release workflow installs `libclang-dev`.
 
 Not done in milestone 0: the reference svc/IPC traces of the migration plan (below) were not saved again; they come
 with milestone 1, where they are compared.
+
+## Classic on Mido
+
+Classic (`games/smt4`, the shipped `smt4(.exe)`) is Zakuro's desktop program at 14e5786 (0.2.33), unmodified, with its
+engine crates replaced through `[patch]` by those of Mido (github.com/K1ngst0m/Mido, MIT, 5ec347e), a fork of that
+same commit. Nothing of either is copied into this repository. Mido's compiler (`zakuro-aot`) turns the game's code
+into x86-64/ARM64 in memory at each start, so Classic needs no `personarm_ctr prepare`, no library on disk and no
+wait; Native still runs its own prepare.
+
+`games/smt4/engine` is a small crate named `zakuro-core` that stands between the two: it re-exports Mido's and
+replaces `loader::load`, which compiles the title (with the code patches of the player's mods) when no library was
+named. `--recompiled <library>` and `--interpreter` work as before. Its `src/smt4.rs` has the enhancements of
+`games/smt4/overrides` as hooks at function entries, for USA only, read from the same control bytes
+(`0x004EFF00`-`05`) the launcher's cheats write. Each hook checks the instructions it expects at its address first.
+A change to an enhancement must be made in both places while both engines exist.
+
+Measured on the owner's PC (RTX 4070 SUPER, USA image, 3x, no window, uncapped, the same scripted input and saves):
+
+| | Before (library from prepare) | Now |
+|---|---|---|
+| first PLAY's preparation | about 14 s | none |
+| compiling at each start | none | 0.6-0.9 s |
+| start to frame 300, first run / later runs | 1.3 s / 0.85 s | 1.9 s / 1.15 s |
+| peak memory, title screen | 480-510 MB | 335-446 MB |
+| title, 1,800 frames | 3.0 s | 3.3 s |
+| new game and opening, 30,000 frames | 274 s, 7,451 frames over 1/60 s | 72 s, 11 frames |
+| first battle, 6,450 frames | 48 s, 910 frames | 17 s, 15 frames |
+| second battle, 8,700 frames | 89 s, 2,306 frames | 26 s, 18 frames |
+| Naraku, 2,700 frames | 16 s, 130 frames | 5.6 s, 4 frames |
+
+- **Saves**: the same files. A battle won and saved in both gives the same bytes, with EXP and Macca at x1 and at x3,
+  and each engine loads the other's.
+- **Save states** (F5 / F8) made by an earlier Classic are refused: they carry the engine's version (0.2.30 before,
+  0.2.33 now). Load them in the old version and save in the game before updating.
+- **Pictures**: equal or nearly equal; in battles the demons' portraits stay inside their frames now.
+- **Hints**: Classic no longer records `smt4.hints` for prepare; Native records its own.
+- Japan and Apocalypse USA run too, without enhancements: Japan through the opening to its first dungeon, Apocalypse
+  through its opening to the first dialogue (headless, scripted input).
+
+When moving the pin: `rev` is in `games/smt4/Cargo.toml` and `games/smt4/engine/Cargo.toml` and must be the same, and
+Zakuro's must be the commit Mido is based on. Save states then break if their layout changed without a new version.
 
 ## Milestone 1, first part: the headless runtime
 
@@ -419,7 +461,7 @@ interpreter): TinyCC keeps every value on the stack, so what is left to gain is 
 options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr_settings`):
 
 - **`<data>/../zakuro/settings.toml`** (top-level keys): `layout` (`stacked`, `side_by_side`, `large_top`,
-  `top_only`, `bottom_only`), `top_shape` (`console`, `wide16x9`, `wide21x9`: the top screen shown that wide),
+  `single`, `top_only`, `bottom_only`), `top_shape` (`console`, `wide16x9`, `wide21x9`: the top screen shown that wide),
   `scale` (when `--scale` is not given), `volume` (0-1, the speakers' gain) and `mute`. The window and `--dump-frame`
   use the layout (a dump is the window's picture at the console's size, 427x240 for top only at 16:9). In the window,
   F11 or Alt+Enter toggles fullscreen, F9 moves to the next layout and F10 swaps top only / bottom only, until the run
@@ -433,13 +475,22 @@ options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr
   the clock, are the same. `touch_pad` (default `RightThumb`, R3): the right stick moves a cursor over the bottom
   screen (a cross, hidden two seconds after its last use) and that button touches there; a finger on a controller's
   touchpad (DualShock 4, DualSense) touches its spot; the mouse's left button still touches as before and wins over
-  both. A controller in use that is unplugged pauses the game with a note in the corner, until a controller is
+  both. A controller in use that is unplugged pauses the game with a notice (`ui::ControllerLost`, the same in every game), until a controller is
   plugged in or a key or button is pressed. The launcher's 3DS Controls section sets these keys. The free camera's
   (`free_camera`, `camera_stick`, `camera_mouse`, `camera_invert_y`, `cursor_pad`) are below.
+- **`layout = "single"`** (the window only; a headless run shows the top screen): the picture takes the window's shape,
+  the top screen as large as it fits at its own shape (`top_shape`), and the bottom screen over it in a corner of the
+  window. `overlay_key` (default `KeyT`) or `overlay_pad` (default `LeftThumb`, L3) hides it and brings it back. Hidden, it
+  still shows while the controller's touch cursor is in use (`cursor_pad` held, the cursor moved or tapped in the
+  last two seconds, a finger on the touchpad). `overlay_size` (`small`, `medium`, `large`: a third, a half, two thirds
+  of the top screen's height) and `overlay_corner` (`bottom_right`, `bottom_left`, `top_right`, `top_left`) place it.
+  A mouse press belongs to the screen it began on: dragged onto the overlay it does not touch, and the right button
+  pressed on the overlay does not turn the camera. All four keys are in `[native]`; Classic has no such layout, so the
+  launcher writes `large_top` for it.
 - **`<data>/cheats/<TITLEID>.txt`** (Citra's format): the cheats that are on run once a frame before the frame, as
   Classic runs them. The launcher's enhancements are such cheats: each writes its control byte (`0x004EFF00`-`05`),
   which the overrides prepare compiled in (`games/smt4/overrides`) read, so Widescreen 16:9 / 21:9, Hero and Demon
-  EXP, Macca and Easy Recruit work as on Classic. Only plain writes (code types 0, 1 and 2) run; a cheat with other
+  EXP, Macca and Easy Recruit work as on Classic (which has them in `games/smt4/engine`). Only plain writes (code types 0, 1 and 2) run; a cheat with other
   lines is skipped with a message.
 
 ### Free camera
@@ -516,7 +567,7 @@ goes on in its own function (generated functions take any of their blocks as r15
 `Library::Containing`), and a block longer than the budget left ends the slice a little early instead of being
 interpreted: 5.9 million instructions interpreted to frame 9,800. Its ARMv6 byte instructions (uqsub8, uhadd8, uadd8,
 usub8, uqadd8, ssub8, sel), a dozen calls each in TinyCC's code, are a few word operations now (`recomp.h`): the
-movie's game code about 40% faster, for Classic too, as both load the library prepare makes. `run --fast-until N`
+movie's game code about 40% faster, for Classic too, as both loaded that library then. `run --fast-until N`
 skips drawing until frame N, so a late scene is reached in a few minutes.
 
 Not reached yet: the castle (B on the talk menu opens the kingdom map; Mikado Castle is its last entry), the first
@@ -718,14 +769,11 @@ Every step reaches its goals on both renderers (the GPU renderer at 3x; the rang
 it was in use). No unimplemented service call and no `stopped:` line on the way. The battles, menus, walks and
 Hope's call run all in generated code (0 instructions interpreted); the movie of New Game interprets 9.9 million.
 
-**Not reached yet, and why.** The story asks for Training Exercise II before the rest of Naraku (the quest menu:
-recruit three demons; the party has the Centaur only), and the demons met on the 1st stratum so far (a Gryphon) are
-above Flynn's level 2, so Talk ends with a gift, not a recruit. Until the party is levelled or a lower demon is met,
-the first boss (Training III and on), the way back to the capital and its shop, and the overworld as a story step
-stay out of reach; the west of the stratum is closed by Hope's call (the `naraku` step), the east room is behind a
-door. A warp to the overworld (map 41) from Naraku loads its streets but leaves Flynn on the Naraku camera and below
-the ground even with his position poked (`0x4BCCEC`..`0x4BCD18`, four copies): not a story step, left out. The map
-tour (docs/SMT4_MAP_TOUR.md) loads every field area, overworld included, without playing there.
+**Not steps of the tour.** The west of the stratum is closed by Hope's call (the `naraku` step) until the story opens
+it; how far the story was played is below ("Played further"). A warp to the overworld (map 41) from Naraku loads its
+streets but leaves Flynn on the Naraku camera and below the ground even with his position poked
+(`0x4BCCEC`..`0x4BCD18`, four copies): not a story step, left out. The map tour (docs/SMT4_MAP_TOUR.md) loads every
+field area, overworld included, without playing there.
 
 Seen on the way, the same on both renderers: the demons walking the field are drawn as blocks of cyan and white
 noise. That is the game's look: `--dump-textures` in a battle shows the field symbol's texture (ETC1A4, 128x128) is
@@ -740,7 +788,61 @@ ring, west of the hub at (-722, 1584)) say "The door is locked"; the west corrid
 round the top to (190, -2594), where the game loads the 2nd stratum (`m010_03`, "Naraku - 2nd Stratum", ~250 frames,
 arriving at (-1500, -4950)). There, south along the corridor to a door at (-2550, -2020) ("Enter"), into the south
 room; field battles on the way are won with A. The floor map misses the stairs and the stairs' room, so those
-stretches are walked with `nav.py --direct`. Not reached yet: the hidden item, the way back, the shop, fusion.
+stretches are walked with `nav.py --direct`.
+
+**Played further** (USA, headless, `--fixed-clock`, GPU renderer; the software one compared where said). Played step
+by step with `personarm_ctr run ... --console` and `tools/smt4_tour/console.py`: one run stays alive and takes `input
+<script line>`, `run N` (draws only its last 12 frames), `runall N`, `shot`, `state`, `load`, `mem`, `poke` and `quit`
+on stdin, so a walk costs no process start or save state per round, as `nav.py` does; its log is an `--input-script`.
+The party's HP was topped up by memory pokes from the 2nd stratum on (to 900 in the boss fights), and the items of two
+delivery quests were poked in: this checks the runtime, not the game's balance.
+
+- **Save and load**: Burroughs' Save over slot 1 and into a new slot, a new process, Load Game: the same picture, map,
+  position, Macca, experience, level and party. The save blocks differ in the play time's
+  counters, and slot 1's also in working data past 0x24F00.
+- **Shop** (B's Apothecary): a relic appraised (+282 Macca), two Healing Water bought (-50 each), a Medicine sold (+25);
+  the Macca and the item counts follow.
+- **Final Training Exercise**: the item is in a chest over the 2nd stratum's south room: from the ledge at (-2063, -154)
+  look up (UP), climb (A), chest at (-744, 40). Back at the plaza the quest ends; then the roof with its movie, the
+  dreams, the next day and K's Tavern.
+- **Fusion**: Burroughs' app opens once K's Tavern is open and Naraku is entered again. Centaur and Napaea become an
+  Angel, the whole animation drawn.
+- **The first boss, Orthrus** (challenge quest): the pink noise at (533, -3863) on the 2nd stratum, struck with X. The
+  reward comes in the field after the fight. A lost fight goes to Charon, who brings the party back.
+- **The deliveries** in K's Tavern, then the quest "A Missing Fellow Samurai". On the 3rd stratum the way past the place
+  where two Samurai stopped the party before now leads through a portal into the first Domain (map 24, 2), a maze of
+  500-unit cells from (750, 750) to the door at (818, 4150).
+- **The Domain's boss, Alraune**, behind that door: beaten, the missing Samurai found, the reward received (Macca 3480),
+  and out on the 3rd stratum again.
+- **On to the next chapter**: back up to the plaza; the Barracks' bed starts "Let's Eat Breakfast!" (Castle City's bakery,
+  then Lake Mikado), the next night the fire at Kiccigiorgi. Its forest (maps 13, 1 and 13, 2): the boss at the east
+  end, then the south-west exit, growths cut with X, and an event at the north-east end of the Depths; the desert dream
+  (walk +x), the quest's reward, the second dreams, the emergency meeting in the plaza and the scene at K's
+  blackboard about the Black Samurai. That is as far as it was played. In the forest's battles the hero's strength was
+  poked to 900 too, and dead demons were revived.
+
+Two bugs met and fixed: white dots over the shop's lower-screen panels on the software renderer (a flat triangle's depth
+was off by a bit here and there, so what is drawn at the same depth failed "equal"), and a black box around a dying boss
+on both renderers. For that effect the game draws the boss into a buffer cleared to opaque black, then cuts the
+background out with a quad that writes alpha alone, by min with the source times zero. A host GPU's min and max ignore
+the blend factors, and so did both renderers; the PICA's must count them, or that quad would do nothing (read from the
+game's own use, not measured on a console).
+
+No unimplemented GPU command and no `stopped:` line on the way. All frames drawn, 600 frames on the GPU renderer and 200
+on the software one, on the owner's PC while other work ran on it: the shop 434 / 109 fps, the fusion's animation
+187 / 29, the 2nd stratum 153 / 35, the Domain 142 / 21, with 0 instructions interpreted in all four.
+The roof's movie, just before the first dreams, interpreted 1,930,358 instructions, all the story's until there but one.
+1.16 million of them were `RunCode`'s fault: a block longer than what a slice had left after running over once
+(`kOverrun`) went to the interpreter; now it waits for the next slice, and the same inputs interpret 768,603. Those left
+(about 400 a frame) are the movie decoder's hand-written calls, `add lr, pc, #4` and a conditional branch: the return
+address is in the middle of a function, where the generated code has no block to enter, and 3dsrecomp drops a hint inside
+a function it already found (`build::new_functions`), so preparing again with the hints cannot help.
+
+**Half an hour in one process**: 111,448 frames (31 minutes at 60 a second) of walking laps of the 1st stratum and
+fighting what came, every frame drawn on the GPU renderer, the party only healed. No stop. The process's private memory
+stayed between 634 and 722 MB after the first 3,000 frames and ended at 645; its working set went from 367 to 413 MB, the
+last step at frame 48,000. 3,000-frame averages were 8.5-13.6 ms a frame, the first third's mean 11.9 and the last's
+10.2; the slowest single frame, near the start, took 234 ms.
 
 Measured there (USA, `--fixed-clock`, 600 frames, the owner's PC while other runs used the GPU): GPU renderer 3x
 109-133 fps (1st stratum, 2nd stratum, a battle), software 18-35 fps. A run with the GPU renderer now starts in

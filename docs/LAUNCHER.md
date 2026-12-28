@@ -11,7 +11,7 @@ Dark theme, resizable window (minimum 480x520), no repaint loop while idle (idle
   missing**. Ready cards have a **PLAY** button that launches directly; **Set up** opens the game page. With a cover the
   card shows it; without one it is the red-bar title card (a 3DS card adds a faint two-screen outline drawn in
   code). No box art is shipped. The muted line under the badge says what the game still needs ("Needs your disc
-  image", "Needs your .3ds cartridge image", "First PLAY prepares it (about 15 s)"), otherwise its playtime.
+  image", "Needs your .3ds cartridge image", "First PLAY prepares it (about 15 s)", the last one with the Native engine only), otherwise its playtime.
 - **Game page**: a one-line explanation (pick the `.cue` or `.chd` of your own disc image or let **Find my discs** do it, Japanese and/or US release; the
   Language option chooses which disc boots; a game released only in Japan, *Innocent Sin* (docs/INNOCENT_SIN.md), shows the
   Japanese field only and boots it whatever the language), the discs, language, text speed, cover picker and PLAY. Every path
@@ -35,7 +35,7 @@ Dark theme, resizable window (minimum 480x520), no repaint loop while idle (idle
   option with a one-line hint (renderer, resolution, frame rate; widescreen is tagged EXPERIMENTAL), plus
   **Reduce motion**. All fit at the default window size; scroll bars are thin and always visible.
 
-Keyboard: Tab / arrows move focus (red focus ring), Enter plays (or opens Set up) on a focused card, Esc goes back
+Keyboard: Tab / arrows move focus (red focus ring, the same as with a [controller](#controller)), Enter plays (or opens Set up) on a focused card, Esc goes back
 from the game and settings pages. The header shows `Release vX.Y.Z` (`PRM_VERSION` or the crate version).
 
 ## Shin Megami Tensei IV (3DS)
@@ -49,8 +49,9 @@ image with `personarm_ctr info --json` (next to the launcher; cached like discs)
 empty field, the US release first; an image of the other card's game gets "set it on its own page". The
 enhancements are the US SMT IV's only (they hook into its code); the other releases' pages say so.
 
-The game page starts with a **First time** checklist until the image is set and the game was prepared on this PC
-(`ctr_prepared`: `native/smt4.dll` exists): pick the image, PLAY prepares (once, about 15 s, nothing to install), play.
+The game page starts with a **First time** checklist until the image is set and, for Native, the game was prepared on this PC
+(`ctr_prepared`: `native/smt4.dll` exists): pick the image, play. With Native the list also has PLAY preparing the game
+(once, about 15 s, nothing to install).
 Then the image field and the sections **Engine**, **Display** (**Window scale**, `--scale`; Default = the runtime's own
 setting; fullscreen is F11 in the game, there is no flag or setting for it; Screens; Internal resolution),
 **Enhancements**, **HD textures**, **Sound** (**Mute**, the same switch as Settings > Mute, adds `--mute`), **Controls**, **Files** (the
@@ -74,7 +75,8 @@ else in the file, such as volume or what the player changed in its menu, is kept
 
 | Launcher | Key | Default |
 |---|---|---|
-| **Screens**: Auto, Top over bottom, Side by side, Big top small bottom, Top screen only | `layout` | Auto: `top_only` with widescreen, else `stacked` (the runtime's default) |
+| **Screens**: Auto, Top over bottom, Side by side, Big top small bottom, Top screen only, Single screen (Native only; Classic gets `large_top`) | `layout` | Auto: with widescreen `single` (Classic: `top_only`), else `stacked` (the runtime's default) |
+| **Bottom screen**, with Single screen: size and corner | `[native]` `overlay_size`, `overlay_corner` | `medium`, `bottom_right` |
 | **Internal resolution** 1x-8x | `resolution` | 3x (the runtime's default) |
 | **Movies**: Sharp, Smooth, Off (square pixels) | `movie_filter` | `sharp`; read by Native's GPU renderer only |
 | **Widescreen** (below) | `top_shape` | `console` (5:3); `wide16x9` / `wide21x9` with widescreen |
@@ -86,8 +88,8 @@ game still change the screens until the next PLAY.
 
 **Enhancements**, all off by default: **Widescreen** Off / 16:9 / 21:9 (a wider 3D view, Hor+, shows from the next
 scene change), **EXP** and **Macca** x2 / x3 / x5 (EXP for the hero and the demons from battles; only gains are
-multiplied), **Easy recruit** (every negotiation check goes the player's way). The code behind them is compiled into
-the program by every preparation (`games/smt4/overrides`, and `kCodePatches` in `src/ctr/prepare.cpp` for places
+multiplied), **Easy recruit** (every negotiation check goes the player's way). For Classic the code behind them
+is in the program (`games/smt4/engine/src/smt4.rs`); for Native every preparation compiles it in (`games/smt4/overrides`, and `kCodePatches` in `src/ctr/prepare.cpp` for places
 that are not function entries) and does nothing until its control byte is written; the launcher turns them on as
 cheats in `<data>/ctr/<title>/data/cheats/<title>.txt` (`smt4_cheats`, `cheats_merge`): its own named entries are
 replaced at each PLAY, the player's other cheats are kept. So toggling one never re-prepares the game; the overrides and patches are part of the preparation's key.
@@ -107,7 +109,7 @@ output (`logs/personarm_sdl.log`), `logs/prepare.log`, `settings.toml` and the c
 image or anything built from it (`ctr_report`, tested). There is no in-game F5 report: the runtime gives the game
 program no key or screenshot hook, and F5 is its save state.
 
-**PLAY**, the first time, prepares the game on this PC (docs/CTR_RUNTIME.md, milestone 0; about 15 s, nothing to
+**PLAY** on Classic starts the game at once (it compiles the game's code itself as it starts). On Native, the first time, it prepares the game on this PC (docs/CTR_RUNTIME.md, milestone 0; about 15 s, nothing to
 install): `personarm_ctr prepare <image> --out <data>/ctr/<title>/native --low-priority` on a background thread,
 shown as a bar with the step name and the total percent (no stripes with Reduce motion), with **Cancel** (ends the whole process tree). The
 recompiler shipped next to the launcher writes the game's code as C, and `personarm_ctr` compiles it with libtcc into
@@ -116,18 +118,18 @@ is shown in red with the log's path and an **Open the log folder** button. A fin
 the image, the recompiler, our `recomp.h`, the compiler or the enhancements change.
 
 The first PLAY after updating from a version that built the game with git, Rust and gcc deletes that version's
-`<data>/ctr/<title>/build` folder (1.8 GB, `remove_old_build`; only that folder, never `data`) and says so at the top
+`<data>/ctr/<title>/build` folder (1.8 GB, `remove_old_build`; only that folder, never `data`); Native says so at the top
 of `logs/prepare.log`.
 
 Then the game runs through the watcher like Persona 2: the prebuilt program next to the launcher,
-`smt4 <image> --recompiled <native/smt4.dll> --data <data>/ctr/<title>/data [--mute] [--scale n] [the entry's args]`,
+`smt4 <image> --data <data>/ctr/<title>/data [--mute] [--scale n] [the entry's args]`,
 with its working folder and `APPDATA` (Linux: `XDG_CONFIG_HOME`) set to `<data>/ctr/<title>`, because the runtime
 keeps its `zakuro/settings.toml` there whatever `--data` says. Saves, cheats and states are under `data`. The watcher
 writes the options above into those files just before it starts the game (`ctr_apply`); if that fails it says so in
 `logs/personarm_sdl.log` and starts the game anyway.
 
 **Engine** (game page, `ctr.engine` in `launcher.json`): **Classic** (default, the program above) or **Native (new)**,
-our own runtime (docs/CTR_RUNTIME.md, docs/CTR_IO.md). Native runs the same preparation, then the watcher starts
+our own runtime (docs/CTR_RUNTIME.md, docs/CTR_IO.md). Native runs the preparation above, then the watcher starts
 `personarm_ctr run <image> --native <native/smt4.dll> --data <data>/ctr/<title>/data --window [--mute] [--scale n]
 [the entry's args]` (`ctr_native_args`). The same `--data`, so saves (`data/user`) carry over between the engines.
 It reads the same `settings.toml` and cheat file `ctr_apply` writes, so Screens, Widescreen and the other enhancements
@@ -154,6 +156,34 @@ UI: each library card has a muted line ("12 h 30 min · last played yesterday", 
 ends with a **Playtime** section (totals, average, per-version split, recent sessions with relative dates, **Show all**,
 and **Reset playtime...** which asks for confirmation). Relative dates use the local time zone (today, yesterday,
 N days ago, then the date after 30 days). Nothing repaints while idle.
+
+## Controller
+
+The whole launcher works with a controller (`launcher/src/pad.rs`): D-pad or left stick move, A / Cross selects, B /
+Circle goes back like Esc, LB / RB turn the pages (library, achievements, settings), Start plays the focused card or
+the open game. A line at the bottom names the buttons while a controller is in use, in its own words (Xbox,
+PlayStation, Nintendo by position). A held direction repeats after 0.4 s, 11 times per second; the stick counts past
+half way.
+
+- **One focus.** The buttons become the keys egui already understands (arrows, Space, Esc), so keyboard and controller
+  share one focus. For both, the focus starts on the page's first control (the game page: PLAY), comes back to where
+  it was when a page, list or dialog closes, stays inside an open list or dialog, and scrolls into view. A page does
+  this with `pad::follow(ui)` at the end of its scroll area, `pad::home(&response)` on the control to start on, and
+  `pad::pick` for the entries of a drop-down list.
+- **Mouse.** Moving it hides the focus ring and the button line; the next press shows them again in the same place and
+  does nothing else.
+- **Safety.** Buttons already held when the window gets the focus (or a controller is plugged in) count only after
+  their release. Without the focus nothing counts. While a hotkey waits for its key only B works, and cancels. Questions
+  (restore a backup, reset the playtime) start on Cancel, and the focus never moves to the update banner by itself.
+- **Reading it.** A thread uses the `SDL3.dll` / `libSDL3.so.0` that ships next to the launcher, loaded when the window
+  first gets the focus, so every controller the games know works here too. Without that file the launcher runs as
+  before. The thread sleeps while the window has no focus, looks for a new controller once per second while there is
+  none, and reads 60 times per second with one; the window repaints only for a press.
+- **Limits.** The system's file picker (Browse, Search a folder) and text fields still need a mouse or keyboard.
+
+`cargo test` drives every page with a controller and no window (`launcher/src/pad/tests.rs`): each control is reached
+with the D-pad alone and each list, checkbox, slider and choice is changed. With SDL3 next to the test program,
+`cargo test reads_a_controller -- --ignored` checks the reader with a virtual controller.
 
 ## Motion
 

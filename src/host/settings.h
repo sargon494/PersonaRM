@@ -69,6 +69,7 @@ struct Settings {
     bool pause_on_focus_loss = true;
     std::string language = "ja";  // stored only, no effect yet
     std::string save_dir;         // memory card directory (see MemcardFor)
+    bool autosave = true;              // its own state file on map change and quit (docs/SETTINGS.md "Autosave")
     std::string achievements = "on";  // on, quiet (no pop-up) or off (docs/ACHIEVEMENTS.md)
     /// action -> key/button names (SDL spelling). Always the full set: defaults, overridden per action.
     std::map<std::string, std::vector<std::string>> keyboard, gamepad;

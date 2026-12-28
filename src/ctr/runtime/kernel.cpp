@@ -525,7 +525,7 @@ void Runtime::RunCode(uint64_t deadline) {
             if (ctx.exit == EXIT_BUDGET && stuck) {
                 // its block is longer than the budget left: the slice ends here, a little early, and the block
                 // runs whole in the next one; one longer than a whole slice runs over it
-                if (ctx.budget < int32_t(budget)) { ctx.budget = 0; break; }
+                if (ctx.budget < int64_t(budget) + overrun) { ctx.budget = 0; break; }
                 if (!overrun) { overrun = kOverrun; ctx.budget += kOverrun; continue; }
             }
             declined = ctx.exit == EXIT_BUDGET && ctx.budget == before;

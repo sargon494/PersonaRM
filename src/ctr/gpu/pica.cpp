@@ -882,8 +882,10 @@ void Pica::Rasterize(const Vertex* v) {
                 uint32_t dz = 0;
                 float z = 0;
                 if (dp || fog || shadow_pass) {
-                    z = (l[0] * sv[0]->z + l[1] * sv[1]->z + l[2] * sv[2]->z) * depth_scale + depth_offset;
-                    if (w_buffer) z /= iw;
+                    // from one vertex on: a flat triangle's depth is the vertices' own, so what is drawn over it passes "equal"
+                    auto linear = [&](float S::*m) { return sv[0]->*m + l[1] * (sv[1]->*m - sv[0]->*m) + l[2] * (sv[2]->*m - sv[0]->*m); };
+                    z = linear(&S::z) * depth_scale + depth_offset;
+                    if (w_buffer) z /= linear(&S::iw);
                     z = std::clamp(z, 0.0f, 1.0f);
                 }
                 if (dp) {
@@ -1048,8 +1050,8 @@ void Pica::Rasterize(const Vertex* v) {
                         switch (eq) {
                         case 1: r = (src_part - dst_part) / 255; break;
                         case 2: r = (dst_part - src_part) / 255; break;
-                        case 3: r = std::min(prev.c[c], dst.c[c]); break;
-                        case 4: r = std::max(prev.c[c], dst.c[c]); break;
+                        case 3: r = std::min(src_part, dst_part) / 255; break;  // the factors count, unlike on a host GPU
+                        case 4: r = std::max(src_part, dst_part) / 255; break;
                         default: r = (src_part + dst_part) / 255;
                         }
                         res.c[c] = std::clamp(r, 0, 255);

@@ -258,6 +258,15 @@ static void TestCtr() {
     frame();
     CHECK(Drew(m, "Applies after restart"));
 
+    // single's bottom screen: size and corner, only with that layout
+    CHECK(!Drew(m, "Bottom screen corner"));
+    p.edit.layout = "single";
+    frame();
+    CHECK(Drew(m, "Bottom screen corner"));
+    frame(Nav({ui::Nav::kUp, ui::Nav::kRight}));  // the third row is the corner now
+    CHECK(p.edit.overlay_size == "large" && p.changed == std::vector<std::string>{"overlay"});
+    p.edit.layout = "side_by_side";
+
     // written back: the player's other lines and cheats stay; read again, the same settings
     const std::string old = "language = \"english\"\nlayout = \"stacked\"\n\n[keys]\na = \"KeyL\"\nmenu = \"F1\"\n";
     const std::string toml = ctr::WriteSettings(old, p.edit);
@@ -273,7 +282,19 @@ static void TestCtr() {
     CHECK(ctr::KeyCode(26) == "KeyW" && ctr::KeyCode(82) == "ArrowUp" && ctr::KeyCode(0).empty());
 }
 
+/// The unplugged controller's notice stays inside the window at every size, below the full-window dimming.
+void TestControllerLost() {
+    for (const auto& [w, h] : {std::pair{320.f, 240.f}, {800.f, 480.f}, {1920.f, 1080.f}, {3840.f, 2160.f}}) {
+        const std::vector<ui::DrawCmd> cmds = ui::ControllerLost(w, h);
+        bool inside = true;
+        for (const ui::DrawCmd& c : cmds)
+            inside &= c.x >= 0 && c.y >= 0 && c.x + c.w * (c.kind == ui::DrawCmd::kText ? float(c.text.size()) : 1.f) <= w && c.y + c.h <= h;
+        CHECK(inside && cmds.front().w == w && cmds.front().h == h);
+    }
+}
+
 int main() {
+    TestControllerLost();
     TestNavigation();
     TestMouse();
     TestCaptureAndP2Settings();

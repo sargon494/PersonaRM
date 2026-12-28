@@ -9,6 +9,7 @@ namespace personarm::ui {
 
 namespace {
 Color Alpha(Color c, uint8_t a) { return {c.r, c.g, c.b, a}; }
+int ScaleFor(float w, float h) { return std::max(1, int(std::min(h / 360, w / 392))); }
 } // namespace
 
 std::string Upper(std::string s) {
@@ -51,7 +52,7 @@ void Menu::Begin(const Input& in, float w, float h) {
     Feed(in);
     // one text size for the whole menu: 8 px glyphs times s, from the window (x2 at 720p, x3 at 1080p, x6 at 4K);
     // the paused page fits in 360 units of height, the panel in 392 of width
-    s_ = std::max(1, int(std::min(h / 360, w / 392)));
+    s_ = ScaleFor(w, h);
     const float pw = std::min(w, float(392 * s_));
     x0_ = w > pw ? std::min((w - pw) / 2, float(32 * s_)) : 0, x1_ = x0_ + pw;
     top_ = float(12 * s_), bottom_ = h - float(24 * s_), cursor_ = 0, index_ = 0, ok_ = 0, side_ = 0, clicked_ = false;
@@ -290,6 +291,30 @@ std::string Menu::Fit(const std::string& t, float width, int sx) const {
     const size_t most = size_t(std::max(0.0f, width) / float(8 * s_ * sx));
     if (t.size() <= most) return t;
     return most ? t.substr(0, most - 1) + "." : std::string();
+}
+
+std::vector<DrawCmd> ControllerLost(float w, float h) {
+    // the menu's own parts: its scale, its title on the red slanted block, its panel and text sizes
+    static const char* const kPad[] = {"..###.....###..", ".#############.", ".##.#######.##.", "##...#####.#.##", "###.#######.###",
+                                       "###############", "#####.....#####", "####.......####", ".##.........##."};
+    const float s = float(ScaleFor(w, h)), cw = 272 * s, ch = 98 * s, x = std::floor((w - cw) / 2), y = std::floor((h - ch) / 2), pad = 12 * s;
+    std::vector<DrawCmd> out;
+    auto fill = [&](float fx, float fy, float fw, float fh, Color c, DrawCmd::Kind kind = DrawCmd::kFill) { out.push_back({kind, fx, fy, fw, fh, c, {}}); };
+    auto text = [&](float ty, const char* t, Color c, float sx, float sy) { out.push_back({DrawCmd::kText, x + pad, ty, 8 * s * sx, 8 * s * sy, c, t}); };
+    fill(0, 0, w, h, Alpha(kInk, 160));
+    fill(x, y, cw, ch, kLine);
+    fill(x + s, y + s, cw - 2 * s, ch - 2 * s, kInk2);
+    fill(x, y + pad, 2 * pad + 6 * 16 * s + 14 * s, 28 * s, kRed, DrawCmd::kSlant);
+    text(y + pad + 2 * s, "PAUSED", kPaper, 2, 3);
+    const float dot = 2 * s, px = x + cw - pad - 15 * dot, py = y + pad + 5 * s;
+    for (int row = 0; row < 9; ++row)
+        for (int a = 0, b; a < 15; a = b + 1) {  // each run of the controller's dots is one bar
+            for (b = a; b < 15 && kPad[row][b] == '#';) ++b;
+            if (b > a) fill(px + float(a) * dot, py + float(row) * dot, float(b - a) * dot, dot, kMuted);
+        }
+    text(y + 52 * s, "Controller disconnected", kPaper, 1, 2);
+    text(y + 76 * s, "Reconnect it, or press any key", kMuted, 1, 1);
+    return out;
 }
 
 } // namespace personarm::ui

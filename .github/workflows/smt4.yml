@@ -1,0 +1,32 @@
+name: SMT IV Classic program
+
+# games/smt4 is otherwise built only when a release is made. Same runners and build as release.yml.
+on:
+  pull_request:
+    paths: ['games/smt4/**', '.github/workflows/smt4.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_RELEASE_STRIP: 'true'
+      RUSTFLAGS: ${{ matrix.os == 'windows-latest' && '-C target-feature=+crt-static' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libclang-dev
+      - run: cargo build --release --locked --manifest-path games/smt4/Cargo.toml
+      - run: cargo test --release --locked --workspace --manifest-path games/smt4/Cargo.toml
+      - name: The program starts
+        shell: bash
+        run: games/smt4/target/release/smt4 --help

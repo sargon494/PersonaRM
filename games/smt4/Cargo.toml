@@ -1,6 +1,6 @@
-# Shin Megami Tensei IV (USA)'s program: the Zakuro runtime, which loads the game's code that
-# `personarm_ctr prepare` compiles on the player's PC (--recompiled). Built by the release workflow and
-# shipped prebuilt (docs/CTR_RUNTIME.md, milestone 0); nothing derived from the game is in here.
+# Shin Megami Tensei IV (USA)'s program, "Classic": Zakuro's desktop app on the engine of Mido (a fork of Zakuro),
+# which compiles the game's code as the game starts (engine/). Built by the release workflow and shipped prebuilt
+# (docs/CTR_RUNTIME.md, "Classic on Mido"); nothing derived from the game is in here.
 # Adapted from smt4-recomp (MIT, see THIRD_PARTY_NOTICES.md).
 
 [package]
@@ -10,15 +10,23 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
 
-# The pinned versions, all in this file: Zakuro below (and every other crate in Cargo.lock), the
-# 3dsrecomp tool here (the release workflow builds it at this commit; personarm_ctr has it built in for its
-# cache key). The runtime crate of 3dsrecomp that Zakuro links is pinned by Zakuro itself, in Cargo.lock.
+# The pinned versions: Zakuro and Mido below (Mido also in engine/Cargo.toml: keep both the same) and every other
+# crate in Cargo.lock; the 3dsrecomp tool here, which `personarm_ctr prepare` runs for the Native engine (the release
+# workflow builds it at this commit; personarm_ctr has it built in for its cache key).
 [package.metadata.personarm]
 recompiler = "https://github.com/fearkov/3dsrecomp"
 recompiler-commit = "c3f21f94ba50d688025febc8974ff348d471b587"
 
 [dependencies]
-zakuro = { git = "https://github.com/fearkov/zakuro", rev = "d49a8680b6a78a9c0dffb22f78e06dde4bd5623e" }
+zakuro = { git = "https://github.com/fearkov/zakuro", rev = "14e5786904727f8438600741e6b74b65be5e9f42" }
+
+# Mido started from the Zakuro commit above, so its crates take the place of the app's own.
+[patch."https://github.com/fearkov/zakuro"]
+zakuro-core = { path = "engine" }
+zakuro-common = { git = "https://github.com/K1ngst0m/Mido", rev = "5ec347ea4da35cb6fd3b68dcdb2193953e827fce" }
+zakuro-fs = { git = "https://github.com/K1ngst0m/Mido", rev = "5ec347ea4da35cb6fd3b68dcdb2193953e827fce" }
+zakuro-gpu = { git = "https://github.com/K1ngst0m/Mido", rev = "5ec347ea4da35cb6fd3b68dcdb2193953e827fce" }
 
 # a project of its own, whatever folder it sits in
 [workspace]
+members = ["engine"]

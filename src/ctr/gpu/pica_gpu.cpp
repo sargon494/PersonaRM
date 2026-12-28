@@ -425,6 +425,19 @@ const uint32_t kTexRegs[3][5] = {{0x81, 0x82, 0x83, 0x85, 0x8E}, {0x91, 0x92, 0x
 uint32_t Align(uint32_t v, uint32_t a) { return (v + a - 1) / a * a; }
 uint32_t DepthBytes(uint32_t f) { return f == 0 ? 2 : f == 3 ? 4 : 3; }
 
+// The PICA's min and max compare both sides times their factors; a host GPU's ignore the factors. With a side times
+// zero they are sums: min is 0, max the other side.
+// shortcut: min and max with factors other than zero and one ignore them; scale in the shader when a game uses those
+uint32_t HostBlend(uint32_t blend) {
+    for (int s : {0, 8}) {  // color, alpha
+        const uint32_t eq = blend >> s & 7, factors = 0xFFu << (16 + s), f = (blend & factors) >> (16 + s);
+        if ((eq != 3 && eq != 4) || (f & 0xF && f >> 4)) continue;
+        blend &= ~(7u << s);
+        if (eq == 3) blend &= ~factors;
+    }
+    return blend;
+}
+
 SDL_GPUBlendFactor Factor(uint32_t f) {
     static const SDL_GPUBlendFactor k[16] = {
         SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_SRC_COLOR, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR,
@@ -537,7 +550,7 @@ uint64_t PipelineKey(const uint32_t* regs, bool depth, bool alpha) {
     const bool blending = regs[kColorOp] >> 8 & 1;
     uint64_t mask = (regs[kColorWrite] & 0xF) ? dcm >> 8 & 0xF : 0;
     if (!alpha) mask &= 7;
-    uint64_t key = (blending ? uint64_t(regs[kBlend]) & 0xFFFF0707u : 0) | uint64_t(blending) << 32 | mask << 33;
+    uint64_t key = (blending ? uint64_t(HostBlend(regs[kBlend])) & 0xFFFF0707u : 0) | uint64_t(blending) << 32 | mask << 33;
     if (depth) {
         const bool test = dcm & 1, write = (dcm >> 12 & 1) && (regs[kDepthWrite] & 3);
         key |= uint64_t(test ? dcm >> 4 & 7 : 1) << 37 | uint64_t(write) << 40 | 1ull << 41;

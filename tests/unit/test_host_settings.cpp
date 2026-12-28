@@ -70,6 +70,9 @@ int main() {
     CHECK(GameFor(s, "SLPS-02192").battle_speed == 3 && GameFor(s, "SLPS-02193").battle_speed == 0);
     CHECK(GameFor(s, "SLPS-02194").Empty());
 
+    // general.autosave: on for a file that lacks it, kept when off.
+    CHECK(d.autosave && s.autosave && !ParseSettings(R"({"general": {"autosave": false}})", &w).autosave);
+
     // Garbage never crashes.
     for (const char* bad : {"", "{", "[1,2]", "null", "{\"video\": 5, \"input\": []}", "{\"version\": \"x\"}"}) {
         w.clear();

@@ -11,8 +11,10 @@ namespace personarm::ctr {
 
 namespace {
 
-const char* const kLayouts[] = {"stacked", "side_by_side", "large_top", "top_only", "bottom_only"};
-const char* const kLayoutLabels[] = {"STACKED", "SIDE BY SIDE", "LARGE TOP", "TOP ONLY", "BOTTOM ONLY"};
+const char* const kLayouts[] = {"stacked", "side_by_side", "large_top", "single", "top_only", "bottom_only"};
+const char* const kLayoutLabels[] = {"STACKED", "SIDE BY SIDE", "LARGE TOP", "SINGLE", "TOP ONLY", "BOTTOM ONLY"};
+const char* const kSizes[] = {"small", "medium", "large"};
+const char* const kCorners[] = {"bottom_right", "bottom_left", "top_right", "top_left"};
 const char* const kShapes[] = {"console", "wide16x9", "wide21x9"};
 // settings.toml's controller buttons by place (the launcher's CTR_PAD_BUTTONS) and the menu's button codes
 const std::pair<const char*, int> kPadCodes[] = {
@@ -75,8 +77,16 @@ void SettingsPage(ui::Menu& m, CtrMenu& p) {
 void Screens(ui::Menu& m, CtrMenu& p) {
     m.Header("Screens", "Settings", "F9 changes the layout, F10 the screen alone");
     int l = 0;
-    for (int i = 0; i < 5; ++i) if (p.edit.layout == kLayouts[i]) l = i;
+    for (int i = 0; i < 6; ++i) if (p.edit.layout == kLayouts[i]) l = i;
     if (m.Choice("Layout", &l, {std::begin(kLayoutLabels), std::end(kLayoutLabels)})) p.edit.layout = kLayouts[l], p.changed.push_back("layout");
+    if (p.edit.layout == "single") {  // its bottom screen, over a corner of the top one
+        int s = 0, c = 0;
+        for (int i = 0; i < 3; ++i) if (p.edit.overlay_size == kSizes[i]) s = i;
+        for (int i = 0; i < 4; ++i) if (p.edit.overlay_corner == kCorners[i]) c = i;
+        if (m.Choice("Bottom screen size", &s, {"SMALL", "MEDIUM", "LARGE"})) p.edit.overlay_size = kSizes[s], p.changed.push_back("overlay");
+        if (m.Choice("Bottom screen corner", &c, {"BOTTOM RIGHT", "BOTTOM LEFT", "TOP RIGHT", "TOP LEFT"})) p.edit.overlay_corner = kCorners[c], p.changed.push_back("overlay");
+        m.Note(KeyLabel(p.edit.overlay_key) + " or " + PadLabel(p.edit.overlay_pad) + " shows and hides the bottom screen");
+    }
     int scale = std::max(1, p.edit.scale);
     if (m.Slider("Window size", &scale, 1, 8, 1, "X")) p.edit.scale = scale, p.changed.push_back("scale");
     if (!p.enhancements) return;

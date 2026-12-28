@@ -40,7 +40,7 @@ pub enum Status {
     NotPlayable,
 }
 
-/// Platform of the 3DS entries: their program is built on this PC by `personarm_ctr prepare`.
+/// Platform of the 3DS entries: see `play_ctr`.
 pub const CTR: &str = "3DS";
 /// Shin Megami Tensei IV (USA), the one 3DS title with the enhancements (docs/CTR_ROADMAP.md).
 pub const SMT4_TITLE: &str = "00040000000E5C00";
@@ -117,15 +117,18 @@ pub struct LauncherConfig {
 }
 
 /// What the launcher manages of a 3DS game: a few keys of the runtime's settings.toml, and the enhancements
-/// (games/smt4/overrides, compiled in by prepare) as cheats that are on. Everything else in those files is the player's.
+/// (games/smt4/overrides, for Native; games/smt4/engine for Classic) as cheats that are on. Everything else in those files is the player's.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct CtrOptions {
     /// "classic" (the shipped game program) or "native" (our own runtime, `personarm_ctr run`). Saves are shared.
     pub engine: String,
-    /// "auto" (top screen only with widescreen, else top over bottom), or the runtime's value: "stacked",
-    /// "side_by_side", "large_top", "top_only".
+    /// "auto" (with widescreen "single", on Classic "top_only"; else "stacked"), or the runtime's value: "stacked",
+    /// "side_by_side", "large_top", "single" (Native only: the bottom screen over a corner of the top one), "top_only".
     pub layout: String,
+    /// Single's bottom screen: "small", "medium" or "large", and its corner of the window ("bottom_right", "top_left"...).
+    pub overlay_size: String,
+    pub overlay_corner: String,
     /// How many times the console's resolution the 3D is drawn at, 1-8.
     pub resolution: u32,
     /// "off" | "16:9" | "21:9": the game draws a wider 3D view and the top screen is shown that wide.
@@ -161,7 +164,7 @@ impl Default for CtrOptions {
     fn default() -> Self {
         let keys = ctr_all().filter(|i| !i.2.is_empty()).map(|i| (i.0.to_string(), i.2.to_string())).collect();
         let pad = ctr_all().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
-        Self { engine: "classic".into(), layout: "auto".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), achievements: "on".into(), keys, pad, ff_max: 4, free_camera: true, camera_stick: 100, camera_mouse: 100, camera_invert_y: false }
+        Self { engine: "classic".into(), layout: "auto".into(), overlay_size: "medium".into(), overlay_corner: "bottom_right".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), achievements: "on".into(), keys, pad, ff_max: 4, free_camera: true, camera_stick: 100, camera_mouse: 100, camera_invert_y: false }
     }
 }
 
@@ -179,10 +182,11 @@ pub const CTR_INPUTS: [(&str, &str, &str, &str); 16] = [
 ];
 
 /// Native's window inputs, as `CTR_INPUTS` ("" = none): settings.toml's [native] table, which Classic does not read.
-pub const CTR_HOST_INPUTS: [(&str, &str, &str, &str); 3] = [
+pub const CTR_HOST_INPUTS: [(&str, &str, &str, &str); 4] = [
     ("fast_forward", "Fast-forward (hold)", "Tab", "RightTrigger2"),
     ("touch", "Touch at the cursor", "", "RightThumb"),
     ("cursor", "Right stick moves the cursor (hold)", "", "LeftTrigger2"),
+    ("overlay", "Bottom screen on / off (Single)", "KeyT", "LeftThumb"),
 ];
 
 /// The console's inputs, then Native's window ones.
@@ -492,6 +496,8 @@ pub struct GameSettings {
     pub game_keys: Vec<String>,
     pub save_dir: String,
     pub pause_on_focus_loss: bool,
+    /// `general.autosave`: the game's own state file on a new map and on quit (docs/SETTINGS.md).
+    pub autosave: bool,
     pub show_status_icons: bool,
     /// `general.achievements`: "on", "quiet" (tracked, no pop-up) or "off" (docs/ACHIEVEMENTS.md).
     pub achievements: String,
@@ -527,6 +533,7 @@ impl Default for GameSettings {
             game_keys: GAME_KEYS.map(String::from).to_vec(),
             save_dir: String::new(),
             pause_on_focus_loss: true,
+            autosave: true,
             show_status_icons: true,
             achievements: "on".into(),
             native: true,
@@ -620,6 +627,7 @@ impl GameSettings {
             text_speed,
             save_dir: s(&["general", "save_dir"], ""),
             pause_on_focus_loss: b(&["general", "pause_on_focus_loss"], d.pause_on_focus_loss),
+            autosave: b(&["general", "autosave"], d.autosave),
             show_status_icons: b(&["video", "show_status_icons"], d.show_status_icons),
             achievements: s(&["general", "achievements"], &d.achievements),
         }
@@ -638,6 +646,7 @@ impl GameSettings {
         set(doc, &["general", "save_dir"], json!(self.save_dir));
         set(doc, &["general", "pause_on_focus_loss"], json!(self.pause_on_focus_loss));
         set(doc, &["general", "achievements"], json!(self.achievements));
+        set(doc, &["general", "autosave"], json!(self.autosave));
         set(doc, &["video", "show_status_icons"], json!(self.show_status_icons));
         set(doc, &["video", "fps_target"], if self.fps == FPS_DISPLAY { json!("display") } else { json!(self.fps) });
         set(doc, &["video", "window_mode"], json!(self.window_mode));
@@ -870,10 +879,9 @@ pub fn prepare_args(image: &str, out: &std::path::Path) -> Vec<String> {
     vec!["prepare".into(), image.into(), "--out".into(), out.to_string_lossy().into_owned(), "--low-priority".into()]
 }
 
-/// The game program's arguments: the image (it reads the RomFS from it), the game's code prepare compiled, saves,
-/// mute and window scale.
-pub fn ctr_game_args(image: &str, library: &str, data: &std::path::Path, mute: bool, scale: u32) -> Vec<String> {
-    let mut a = vec![image.to_string(), "--recompiled".into(), library.into(), "--data".into(), data.to_string_lossy().into_owned()];
+/// Classic's arguments: the image (the game program compiles its code as it starts), saves, mute and window scale.
+pub fn ctr_game_args(image: &str, data: &std::path::Path, mute: bool, scale: u32) -> Vec<String> {
+    let mut a = vec![image.to_string(), "--data".into(), data.to_string_lossy().into_owned()];
     if mute {
         a.push("--mute".into());
     }
@@ -883,7 +891,7 @@ pub fn ctr_game_args(image: &str, library: &str, data: &std::path::Path, mute: b
     a
 }
 
-/// Our own runtime's arguments (docs/CTR_IO.md): the same image, library and `--data` as `ctr_game_args`, so saves
+/// Our own runtime's arguments (docs/CTR_IO.md): the same image and `--data` as `ctr_game_args`, so saves
 /// carry over between the engines.
 pub fn ctr_native_args(image: &str, library: &str, data: &std::path::Path, mute: bool, scale: u32) -> Vec<String> {
     let mut a = vec!["run".into(), image.to_string(), "--native".into(), library.into(), "--data".into(), data.to_string_lossy().into_owned(), "--window".into()];
@@ -899,8 +907,9 @@ pub fn ctr_native_args(image: &str, library: &str, data: &std::path::Path, mute:
 /// The runtime's settings.toml keys the launcher manages, as TOML values.
 pub fn ctr_settings(o: &CtrOptions) -> Vec<(&'static str, String)> {
     let layout = match o.layout.as_str() {
-        "auto" if o.widescreen != "off" => "top_only",
+        "auto" if o.widescreen != "off" => if o.engine == "native" { "single" } else { "top_only" }, // Classic has no "single"
         "auto" => "stacked",
+        "single" if o.engine != "native" => "large_top", // the nearest that shows the bottom screen
         l => l,
     };
     let shape = match o.widescreen.as_str() {
@@ -969,6 +978,10 @@ pub fn ctr_native(o: &CtrOptions) -> Vec<(&'static str, String)> {
         ("fast_forward_pad", format!("\"{}\"", o.button("fast_forward"))),
         ("touch_pad", format!("\"{}\"", o.button("touch"))),
         ("cursor_pad", format!("\"{}\"", o.button("cursor"))),
+        ("overlay_key", format!("\"{}\"", o.key("overlay"))),
+        ("overlay_pad", format!("\"{}\"", o.button("overlay"))),
+        ("overlay_size", format!("\"{}\"", o.overlay_size)),
+        ("overlay_corner", format!("\"{}\"", o.overlay_corner)),
         ("free_camera", o.free_camera.to_string()),
         ("camera_stick", o.camera_stick.clamp(25, 300).to_string()),
         ("camera_mouse", o.camera_mouse.clamp(25, 300).to_string()),
@@ -1109,6 +1122,8 @@ pub fn ctr_read_back(home: &std::path::Path, o: &mut CtrOptions, scale: &mut u32
                 ("free_camera", _) => o.free_camera = v != "false",
                 ("camera_stick", Ok(n)) => o.camera_stick = n.clamp(25, 300),
                 ("camera_mouse", Ok(n)) => o.camera_mouse = n.clamp(25, 300),
+                ("overlay_size", _) if ["small", "medium", "large"].contains(&v.as_str()) => o.overlay_size = v,
+                ("overlay_corner", _) if ["bottom_right", "bottom_left", "top_right", "top_left"].contains(&v.as_str()) => o.overlay_corner = v,
                 ("camera_invert_y", _) => o.camera_invert_y = v == "true",
                 _ => {}
             },
@@ -1582,9 +1597,9 @@ mod tests {
 
     #[test]
     fn ctr_commands() {
-        let a = ctr_game_args("g.3ds", "L.dll", std::path::Path::new("D"), true, 3);
-        assert_eq!(a, ["g.3ds", "--recompiled", "L.dll", "--data", "D", "--mute", "--scale", "3"]);
-        assert_eq!(ctr_game_args("g.3ds", "L.dll", std::path::Path::new("D"), false, 0), ["g.3ds", "--recompiled", "L.dll", "--data", "D"]);
+        let a = ctr_game_args("g.3ds", std::path::Path::new("D"), true, 3);
+        assert_eq!(a, ["g.3ds", "--data", "D", "--mute", "--scale", "3"]);
+        assert_eq!(ctr_game_args("g.3ds", std::path::Path::new("D"), false, 0), ["g.3ds", "--data", "D"]);
         assert_eq!(prepare_args("g.3ds", std::path::Path::new("O")), ["prepare", "g.3ds", "--out", "O", "--low-priority"]);
         let n = ctr_native_args("g.3ds", "L.dll", std::path::Path::new("D"), true, 3);
         assert_eq!(n, ["run", "g.3ds", "--native", "L.dll", "--data", "D", "--window", "--mute", "--scale", "3"]);
@@ -1624,6 +1639,14 @@ mod tests {
         o.resolution = 20;
         assert_eq!(ctr_settings(&o)[0].1, "\"side_by_side\"");
         assert_eq!(ctr_settings(&o)[2].1, "8");
+        // Single is Native's: Classic gets the bottom screen beside the top one, and from Auto the top screen alone
+        for (layout, classic) in [("single", "\"large_top\""), ("auto", "\"top_only\"")] {
+            o.layout = layout.into();
+            o.engine = "classic".into();
+            assert_eq!(ctr_settings(&o)[0].1, classic);
+            o.engine = "native".into();
+            assert_eq!(ctr_settings(&o)[0].1, "\"single\"");
+        }
     }
 
     #[test]
@@ -1674,7 +1697,8 @@ mod tests {
         assert!(ctr_all().all(|i| i.3.is_empty() || CTR_PAD_BUTTONS.iter().any(|p| p.0 == i.3)));
         // Native's window inputs: fast-forward on Tab / R2, touch on R3 with no key; they swap with the console's too
         assert_eq!((o.key("fast_forward"), o.button("fast_forward"), o.key("touch"), o.button("touch")), ("Tab".into(), "RightTrigger2".into(), String::new(), "RightThumb".into()));
-        assert!(o.bind_ctr_key("touch", "KeyT").is_err());
+        assert!(o.bind_ctr_key("touch", "KeyF").is_err());
+        assert_eq!((o.key("overlay"), o.button("overlay")), ("KeyT".into(), "LeftThumb".into()));
         let mut h = o.clone();
         h.bind_ctr_pad("touch", "South").unwrap();
         assert_eq!((h.button("touch"), h.button("a")), ("South".to_string(), "RightThumb".to_string()));
@@ -1773,13 +1797,14 @@ mod tests {
         let text = toml_set(&text, &[("layout", "\"side_by_side\"".into()), ("scale", "4".into()), ("achievements", "\"quiet\"".into())]);
         std::fs::write(&file, toml_set_in(&toml_set_in(&text, "keys", &[("a", "\"KeyJ\"".into())]), "pad", &[("a", "\"North\"".into())])).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
-        std::fs::write(&file, toml_set_in(&text, "native", &[("free_camera", "false".into()), ("camera_mouse", "9000".into())])).unwrap();
+        std::fs::write(&file, toml_set_in(&text, "native", &[("free_camera", "false".into()), ("camera_mouse", "9000".into()), ("overlay_size", "\"large\"".into()), ("overlay_corner", "\"middle\"".into())])).unwrap();
         let cheats = home.join("data").join("cheats").join(format!("{SMT4_TITLE}.txt"));
         std::fs::create_dir_all(cheats.parent().unwrap()).unwrap();
         std::fs::write(&cheats, "[Mine]\n*citra_enabled\n00000000 00000001\n\n[Hero EXP x3]\n*citra_enabled\n204EFF01 00000003\n").unwrap();
         assert!(ctr_read_back(&home, &mut o, &mut scale));
         assert_eq!((o.layout.as_str(), scale, o.key("a"), o.button("a"), o.exp, o.macca), ("side_by_side", 4, "KeyJ".to_string(), "North".to_string(), 3, 1));
         assert_eq!((o.free_camera, o.camera_stick, o.camera_mouse, o.camera_invert_y), (false, 100, 300, false));
+        assert_eq!((o.overlay_size.as_str(), o.overlay_corner.as_str()), ("large", "bottom_right")); // not a corner: the old one
         assert_eq!(o.achievements, "quiet");
         // and the next PLAY writes them again
         ctr_apply(&home, &o).unwrap();

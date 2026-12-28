@@ -16,6 +16,10 @@
 //   the game draws there in the same form (settings.toml's dump_textures: <data>/dump/textures; docs/CTR_GPU.md,
 //   "Texture packs").
 //   --fixed-clock: the console's clock starts at 2026-01-01 instead of now, so two runs draw the same frames.
+//   --console: waits before the first frame and reads commands from stdin (tools/smt4_tour/console.py): "input <script
+//   line>", "run N" (frames; only the last 12 are drawn, "runall N" draws all), "shot <png>", "state <file>",
+//   "load <file>", "mem <hex address> <bytes>",
+//   "poke <hex address> <1|2|4> <hex value>", "quit". Each answers one line starting with "@".
 //   --skip-pictures: every other picture is skipped, as a window behind time does (testing frame skipping headless).
 //   --save-state N <file>: the whole machine at the end of frame N (src/ctr/state.h); --load-state <file>: the run starts
 //   from one, at its frame. The window's F5 / F8 and pause menu keep them in <save dir>/states/slotN.state.
@@ -234,7 +238,7 @@ static int Run(int argc, char** argv) {
     long frames = -1;  // headless 600, a window until it is closed
     int scale = 0;     // window size, times the screens' layout (settings.toml's, else 2)
     long fast_until = 0;  // draws skipped before this frame
-    bool window = false, hidden = false, mute = false, fixed_clock = false, skip_pictures = false;
+    bool window = false, hidden = false, mute = false, fixed_clock = false, skip_pictures = false, console = false;
     std::vector<std::pair<long, std::string>> dumps, state_saves;  // (frame, png), (frame, state file)
     std::string load_state;
     std::vector<std::pair<long, uint32_t>> presses;   // (frame, button bit): held for 8 frames
@@ -249,6 +253,7 @@ static int Run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--mute")) mute = true;
         else if (!std::strcmp(argv[i], "--fixed-clock")) fixed_clock = true;
         else if (!std::strcmp(argv[i], "--skip-pictures")) skip_pictures = true;
+        else if (!std::strcmp(argv[i], "--console")) console = true;
         else if (!std::strcmp(argv[i], "--dump-audio") && i + 1 < argc) wav = argv[++i];
         else if (!std::strcmp(argv[i], "--dump-frame") && i + 2 < argc) { dumps.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
         else if (!std::strcmp(argv[i], "--save-state") && i + 2 < argc) { state_saves.emplace_back(std::atol(argv[i + 1]), argv[i + 2]); i += 2; }
@@ -281,7 +286,7 @@ static int Run(int argc, char** argv) {
             return 2;
         }
     }
-    if (frames < 0 && !window) frames = 600;
+    if (frames < 0 && !window && !console) frames = 600;
     for (auto& d : dumps) if (frames >= 0) frames = std::max(frames, d.first);
     for (auto& d : state_saves) if (frames >= 0) frames = std::max(frames, d.first);
     // the player's settings, from the file the launcher writes for both engines
@@ -302,6 +307,7 @@ static int Run(int argc, char** argv) {
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
     SDL_Texture* tex[2] = {};  // the top screen, the bottom one, each drawn into its place of the layout
+    int canvas_w = 0, canvas_h = 0;  // the renderer's logical size, the layout's
     Uint64 due_ns = 0;  // when the next frame is shown
     if (window) {
         const int ww = int(std::ceil(screens.width)) * scale, wh = int(screens.height) * scale;
@@ -317,7 +323,6 @@ static int Run(int argc, char** argv) {
             return 1;
         }
         SDL_SetRenderVSync(ren, 0);  // paced below to the console's 59.83 Hz, which a display's (60, 144) is not
-        SDL_SetRenderLogicalPresentation(ren, int(std::ceil(screens.width)), int(screens.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
         for (int i = 0; i < 2; ++i) {
             tex[i] = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, i ? 320 : 400, 240);
             // a wider top screen is the game's 400 columns stretched: smooth them rather than repeat every 15th
@@ -434,6 +439,8 @@ static int Run(int argc, char** argv) {
     Uint64 t_run = 0, t_draw = 0, t_present = 0, t_delay = 0, t_from = SDL_GetTicksNS(), frames_from = 0, lates = 0;
     personarm::ctr::gpu::Stats was = rt->Gpu().stats;
     TouchCursor cursor;     // the controller's touch: right stick and settings' touch_pad
+    bool overlay = true, overlay_held = false, overlay_auto = false;  // layout single's bottom screen: there until toggled off, its input down, shown for the cursor
+    ScreenPress left, right;  // the mouse's buttons
     bool look = false;      // the free camera's mouse: the right button held in the field, the pointer hidden meanwhile
     float look_x = 0, look_y = 0;  // its motion since the last frame
     float look_from_x = 0, look_from_y = 0;  // where the pointer was, and goes back to
@@ -445,7 +452,55 @@ static int Run(int argc, char** argv) {
     const auto started = std::chrono::steady_clock::now();
     auto drawn_from = started;  // --fast-until: when drawing started, for the drawn stretch's time per frame
     std::vector<float> frame_ms;  // each frame's run time, for the summary's frame time line
+    uint64_t console_until = rt->frames;
+    bool console_draws = false;
+    // --console: commands until one runs frames; false: stdin ended or "quit"
+    auto read_console = [&] {
+        for (std::string line; std::getline(std::cin, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const size_t space = line.find(' ');
+            const std::string cmd = line.substr(0, space), arg = space == std::string::npos ? "" : line.substr(space + 1);
+            std::string answer = "ok";
+            size_t bad = 0;
+            unsigned address = 0, size = 0, value = 0;
+            if (cmd == "quit") return false;
+            if (cmd == "run" || cmd == "runall") {
+                console_until = rt->frames + std::strtoull(arg.c_str(), nullptr, 10);
+                console_draws = cmd == "runall";
+                if (console_until > rt->frames) return true;
+            } else if (cmd == "input") {
+                if (!ParseInputScript(arg, &script, &bad)) answer = "bad input";
+            } else if (cmd == "state") {
+                if (!SaveStateFile(*rt, arg, &err)) answer = err;
+            } else if (cmd == "load") {
+                if (LoadStateFile(*rt, arg, &err)) answer = "frame " + std::to_string(console_until = rt->frames);
+                else answer = err;
+            } else if (cmd == "shot") {
+                int w = 0, h = 0;
+                const std::vector<uint32_t> px = ComposeScreens(screens, rt->Screen(0), rt->Screen(1), &w, &h);
+                if (!personarm::PngCodec::EncodeToFile(arg, w, h, reinterpret_cast<const uint8_t*>(px.data()))) answer = "cannot write " + arg;
+            } else if (cmd == "mem" && std::sscanf(arg.c_str(), "%x %u", &address, &size) == 2 && size <= 1u << 20) {
+                std::vector<uint8_t> bytes(size);
+                answer = rt->mem.Read(address, bytes.data(), size) ? "" : "unmapped";
+                char hex[3];
+                if (answer.empty()) for (uint8_t b : bytes) std::snprintf(hex, sizeof hex, "%02x", b), answer += hex;
+            } else if (cmd == "poke" && std::sscanf(arg.c_str(), "%x %u %x", &address, &size, &value) == 3 && (size == 1 || size == 2 || size == 4)) {
+                if (!rt->mem.Write(address, &value, size)) answer = "unmapped";
+            } else {
+                answer = "unknown command";
+            }
+            std::cout << "@" << answer << std::endl;
+        }
+        return false;
+    };
     for (;;) {
+        if (console) {
+            if (rt->frames >= console_until) {
+                std::cout << "@frame " << rt->frames << " interpreted " << rt->interpreted << std::endl;
+                if (!read_console()) break;
+            }
+            rt->Gpu().skip_draws = !console_draws && rt->frames + 12 < console_until;
+        }
         rt->hid_input = ScriptedAt(script, rt->frames);
         for (auto& p : presses)
             if (long(rt->frames) >= p.first && long(rt->frames) < p.first + 8) rt->hid_input.buttons |= p.second;
@@ -465,10 +520,18 @@ static int Run(int argc, char** argv) {
         ApplyCheats(cheats, rt->mem);  // once a frame, as Classic does
 #ifdef PRM_CTR_WINDOW
         const CameraSettings camera = menu.Camera();
+        float mx = 0, my = 0, px = 0, py = 0;  // the pointer, in the window and in the picture
+        uint16_t tx = 0, ty = 0;               // the bottom screen's pixel under it
+        const SDL_MouseButtonFlags mouse = window ? SDL_GetMouseState(&mx, &my) : 0;
+        const bool on_bottom = window && SDL_RenderCoordinatesFromWindow(ren, mx, my, &px, &py) && BottomPixel(screens, px, py, &tx, &ty);
+        // over the top screen (single) a press belongs to the screen it began on: dragged in it does not touch, and
+        // one on the bottom screen does not turn the camera
+        const bool single = layout == "single", over = on_bottom && !menu.Blocking();
+        const bool left_bottom = left.Step(mouse & SDL_BUTTON_LMASK, over), right_bottom = right.Step(mouse & SDL_BUTTON_RMASK, over);
         {   // the free camera's mouse: the pointer is back as soon as the button is let go, a menu opens, the window
             // loses focus or the field's controls stop
             const bool want = window && camera.on && rt->camera.Field() && !paused && !menu.Blocking() &&
-                              (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
+                              (mouse & SDL_BUTTON_RMASK) && !(single && right_bottom) && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
             if (want != look) {
                 if (want) SDL_GetMouseState(&look_from_x, &look_from_y);
                 SDL_SetWindowRelativeMouseMode(win, look = want);
@@ -479,13 +542,10 @@ static int Run(int argc, char** argv) {
             look_x = look_y = 0;
         }
         if (window && !menu.Blocking()) {  // the left mouse button on the bottom screen, wherever the layout puts it, touches it
-            const Rect& b = screens.bottom;
-            float mx = 0, my = 0, x = 0, y = 0;
-            if (!look && b.w > 0 && (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK) && SDL_RenderCoordinatesFromWindow(ren, mx, my, &x, &y) &&
-                x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) {
+            if (!look && on_bottom && (mouse & SDL_BUTTON_LMASK) && (left_bottom || !single)) {
                 rt->hid_input.touch = true;
-                rt->hid_input.touch_x = uint16_t((x - b.x) * 320 / b.w);
-                rt->hid_input.touch_y = uint16_t((y - b.y) * 240 / b.h);
+                rt->hid_input.touch_x = tx;
+                rt->hid_input.touch_y = ty;
             }
             // else the controller's: a finger on its touchpad, or the touch button at the right stick's cursor
             const SdlHostInput host = pads && !paused ? SdlHostRead() : SdlHostInput();
@@ -498,6 +558,9 @@ static int Run(int argc, char** argv) {
                 rt->hid_input.touch_x = uint16_t(host.finger ? std::min(host.finger_x * 320, 319.0f) : cursor.x);
                 rt->hid_input.touch_y = uint16_t(host.finger ? std::min(host.finger_y * 240, 239.0f) : cursor.y);
             }
+            if (single && host.overlay && !overlay_held) overlay = !overlay;
+            overlay_held = host.overlay;
+            overlay_auto = host.cursor || host.finger || cursor.Shown();  // what is touched is seen
             ff = host.fast_forward;
         } else {
             ff = false;
@@ -563,9 +626,8 @@ static int Run(int argc, char** argv) {
 #ifdef PRM_CTR_WINDOW
         if (window) {
             const Uint64 win_from = SDL_GetTicksNS();
-            auto relayout = [&] {  // the screens laid out as `layout` says
+            auto relayout = [&] {  // the window sized for `layout`
                 screens = LayoutScreens(layout, settings.top_shape);
-                SDL_SetRenderLogicalPresentation(ren, int(std::ceil(screens.width)), int(screens.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
                 if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN)) SDL_SetWindowSize(win, int(std::ceil(screens.width)) * scale, int(screens.height) * scale);
             };
             for (SDL_Event e; SDL_PollEvent(&e);) {
@@ -584,6 +646,11 @@ static int Run(int argc, char** argv) {
                     relayout();
                 }
             }
+            Overlay o{0, 0, overlay || overlay_auto, menu.Settings().overlay_size, menu.Settings().overlay_corner};
+            personarm::ui::OutputSize(ren, &o.window_w, &o.window_h);
+            screens = LayoutScreens(layout, settings.top_shape, o);
+            if (const int w = int(std::ceil(screens.width)), h = int(screens.height); w != canvas_w || h != canvas_h)
+                SDL_SetRenderLogicalPresentation(ren, canvas_w = w, canvas_h = h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
             // fast-forward shows one picture in fast_forward_max
             const int speed = ff ? settings.fast_forward_max : 1;
             const bool show = speed == 1 || rt->frames % uint64_t(speed) == 0;
@@ -607,6 +674,7 @@ static int Run(int argc, char** argv) {
             }
             switch (menu.Draw(layout, scale)) {
                 case PauseMenu::kLayout: relayout(); break;
+                case PauseMenu::kOverlay: overlay_auto = true; break;  // seen in its new place until the menu closes
                 case PauseMenu::kLauncher: quit = true; break;
                 case PauseMenu::kQuit: quit = quit_all = true; break;
                 default: break;
@@ -639,12 +707,9 @@ static int Run(int argc, char** argv) {
                     SDL_RenderFillRects(ren, cross, 2);
                 }
                 if (pad_lost) {
-                    const SDL_FRect box{4, 4, 8 * 31 + 8, 28};
-                    SDL_SetRenderDrawColor(ren, 0, 0, 0, 200);
-                    SDL_RenderFillRect(ren, &box);
-                    SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
-                    SDL_RenderDebugText(ren, 8, 8, "Controller disconnected: paused");
-                    SDL_RenderDebugText(ren, 8, 20, "Reconnect it or press any key");
+                    float ww = 0, wh = 0;
+                    personarm::ui::OutputSize(ren, &ww, &wh);
+                    personarm::ui::Render(ren, personarm::ui::ControllerLost(ww, wh));
                 }
                 if (ff) {
                     SDL_SetRenderDrawColor(ren, 255, 255, 255, 200);
