@@ -323,6 +323,22 @@ static void TestDraw() {
             for (uint32_t x = 0; x < 32; ++x) left += DecodeColor(Color::RGBA8, &g_mem[0x1000 + TiledOffset(x, y, 32, 4)]) != 0xFF00FF00;
         CHECK(left == 0);
     }
+
+    // min with the source times zero and the destination times one, in alpha alone: the alpha is cut to 0 (a boss's
+    // picture for its death, cut out of its background so)
+    z = 0;
+    Write(p, 0x107, 0x800);
+    Write(p, 0x100, 1 << 8);
+    Write(p, 0x101, 0x10360300);
+    auto quad = [&] {
+        Write(p, 0x25F, 1);
+        for (float y : {-1.0f, 1.0f}) vertex(-1, y, 0xFF), vertex(1, y, 0xFF);
+    };
+    quad();
+    CHECK(DecodeColor(Color::RGBA8, &g_mem[0x1000 + TiledOffset(9, 9, 32, 4)]) == 0x0000FF00);
+    Write(p, 0x101, 0x01360400);          // max with the destination times zero: the source's
+    quad();
+    CHECK(DecodeColor(Color::RGBA8, &g_mem[0x1000 + TiledOffset(9, 9, 32, 4)]) == 0xFF00FF00);
 }
 
 // A textured quad big enough to be drawn on several threads: every pixel once, the texture mirrored across, and the

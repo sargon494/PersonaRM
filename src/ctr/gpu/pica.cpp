@@ -1050,8 +1050,8 @@ void Pica::Rasterize(const Vertex* v) {
                         switch (eq) {
                         case 1: r = (src_part - dst_part) / 255; break;
                         case 2: r = (dst_part - src_part) / 255; break;
-                        case 3: r = std::min(prev.c[c], dst.c[c]); break;
-                        case 4: r = std::max(prev.c[c], dst.c[c]); break;
+                        case 3: r = std::min(src_part, dst_part) / 255; break;  // the factors count, unlike on a host GPU
+                        case 4: r = std::max(src_part, dst_part) / 255; break;
                         default: r = (src_part + dst_part) / 255;
                         }
                         res.c[c] = std::clamp(r, 0, 255);
