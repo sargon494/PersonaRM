@@ -35,7 +35,7 @@ Dark theme, resizable window (minimum 480x520), no repaint loop while idle (idle
   option with a one-line hint (renderer, resolution, frame rate; widescreen is tagged EXPERIMENTAL), plus
   **Reduce motion**. All fit at the default window size; scroll bars are thin and always visible.
 
-Keyboard: Tab / arrows move focus (red focus ring), Enter plays (or opens Set up) on a focused card, Esc goes back
+Keyboard: Tab / arrows move focus (red focus ring, the same as with a [controller](#controller)), Enter plays (or opens Set up) on a focused card, Esc goes back
 from the game and settings pages. The header shows `Release vX.Y.Z` (`PRM_VERSION` or the crate version).
 
 ## Shin Megami Tensei IV (3DS)
@@ -154,6 +154,34 @@ UI: each library card has a muted line ("12 h 30 min · last played yesterday", 
 ends with a **Playtime** section (totals, average, per-version split, recent sessions with relative dates, **Show all**,
 and **Reset playtime...** which asks for confirmation). Relative dates use the local time zone (today, yesterday,
 N days ago, then the date after 30 days). Nothing repaints while idle.
+
+## Controller
+
+The whole launcher works with a controller (`launcher/src/pad.rs`): D-pad or left stick move, A / Cross selects, B /
+Circle goes back like Esc, LB / RB turn the pages (library, achievements, settings), Start plays the focused card or
+the open game. A line at the bottom names the buttons while a controller is in use, in its own words (Xbox,
+PlayStation, Nintendo by position). A held direction repeats after 0.4 s, 11 times per second; the stick counts past
+half way.
+
+- **One focus.** The buttons become the keys egui already understands (arrows, Space, Esc), so keyboard and controller
+  share one focus. For both, the focus starts on the page's first control (the game page: PLAY), comes back to where
+  it was when a page, list or dialog closes, stays inside an open list or dialog, and scrolls into view. A page does
+  this with `pad::follow(ui)` at the end of its scroll area, `pad::home(&response)` on the control to start on, and
+  `pad::pick` for the entries of a drop-down list.
+- **Mouse.** Moving it hides the focus ring and the button line; the next press shows them again in the same place and
+  does nothing else.
+- **Safety.** Buttons already held when the window gets the focus (or a controller is plugged in) count only after
+  their release. Without the focus nothing counts. While a hotkey waits for its key only B works, and cancels. Questions
+  (restore a backup, reset the playtime) start on Cancel, and the focus never moves to the update banner by itself.
+- **Reading it.** A thread uses the `SDL3.dll` / `libSDL3.so.0` that ships next to the launcher, loaded when the window
+  first gets the focus, so every controller the games know works here too. Without that file the launcher runs as
+  before. The thread sleeps while the window has no focus, looks for a new controller once per second while there is
+  none, and reads 60 times per second with one; the window repaints only for a press.
+- **Limits.** The system's file picker (Browse, Search a folder) and text fields still need a mouse or keyboard.
+
+`cargo test` drives every page with a controller and no window (`launcher/src/pad/tests.rs`): each control is reached
+with the D-pad alone and each list, checkbox, slider and choice is changed. With SDL3 next to the test program,
+`cargo test reads_a_controller -- --ignored` checks the reader with a virtual controller.
 
 ## Motion
 

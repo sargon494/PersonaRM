@@ -8,7 +8,7 @@ PersonaRM itself is GPL-3.0-or-later (see [LICENSE](LICENSE)). It ships or embed
   Not required by the license, given gladly: thank you, Kenney!
 - **Barlow** and **Barlow Condensed** (SIL Open Font License 1.1): the launcher's fonts, embedded in the launcher. The
   licence is [at the end of this file](#barlow-fonts-license).
-- **SDL3** (zlib license): window, input and audio of `personarm_sdl`.
+- **SDL3** (zlib license): window, input and audio of `personarm_sdl`; the launcher reads controllers with it.
 - **TinyCC** (LGPL-2.1): the compiler `personarm_native` and `personarm_ctr` use on your PC; its license and source
   location are in `licenses/` of the release archive.
 - **Azahar** (github.com/azahar-emu/azahar, GPLv3 or any later version): `personarm_ctr`'s stand-in for the console's bad word
@@ -19,7 +19,7 @@ PersonaRM itself is GPL-3.0-or-later (see [LICENSE](LICENSE)). It ships or embed
 Shipped as programs built by our release workflow at the commits pinned in `games/smt4/Cargo.toml`: `3dsrecomp(.exe)`,
 which `personarm_ctr prepare` runs on your PC to turn your own copy of the game's code into C, and `smt4(.exe)`, the
 3DS runtime that runs the code compiled from it. Each is under the MIT License below. The Rust crates inside both
-programs (MIT, Apache-2.0 and similar) have their names, licences and notices in `licenses/Rust-crates.txt` of the
+programs and the launcher (MIT, Apache-2.0 and similar) have their names, licences and notices in `licenses/Rust-crates.txt` of the
 release archive.
 
 - **3dsrecomp** (github.com/fearkov/3dsrecomp), Copyright (c) 2026 fearkov: the recompiler (`3dsrecomp(.exe)`), and
