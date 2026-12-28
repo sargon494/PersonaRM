@@ -813,7 +813,13 @@ delivery quests were poked in: this checks the runtime, not the game's balance.
   where two Samurai stopped the party before now leads through a portal into the first Domain (map 24, 2), a maze of
   500-unit cells from (750, 750) to the door at (818, 4150).
 - **The Domain's boss, Alraune**, behind that door: beaten, the missing Samurai found, the reward received (Macca 3480),
-  and out on the 3rd stratum again. That is as far as it was played.
+  and out on the 3rd stratum again.
+- **On to the next chapter**: back up to the plaza; the Barracks' bed starts "Let's Eat Breakfast!" (Castle City's bakery,
+  then Lake Mikado), the next night the fire at Kiccigiorgi. Its forest (maps 13, 1 and 13, 2): the boss at the east
+  end, then the south-west exit, growths cut with X, and an event at the north-east end of the Depths; the desert dream
+  (walk +x), the quest's reward, the second dreams, the emergency meeting in the plaza and the scene at K's
+  blackboard about the Black Samurai. That is as far as it was played. In the forest's battles the hero's strength was
+  poked to 900 too, and dead demons were revived.
 
 Two bugs met and fixed: white dots over the shop's lower-screen panels on the software renderer (a flat triangle's depth
 was off by a bit here and there, so what is drawn at the same depth failed "equal"), and a black box around a dying boss
@@ -825,8 +831,18 @@ game's own use, not measured on a console).
 No unimplemented GPU command and no `stopped:` line on the way. All frames drawn, 600 frames on the GPU renderer and 200
 on the software one, on the owner's PC while other work ran on it: the shop 434 / 109 fps, the fusion's animation
 187 / 29, the 2nd stratum 153 / 35, the Domain 142 / 21, with 0 instructions interpreted in all four.
-The story up to the dreams interprets 1.9 million instructions in all, and Charon's scene about 2.9 million; a library
-prepared again with these runs' hints gives the same count (why was not looked into).
+The roof's movie, just before the first dreams, interpreted 1,930,358 instructions, all the story's until there but one.
+1.16 million of them were `RunCode`'s fault: a block longer than what a slice had left after running over once
+(`kOverrun`) went to the interpreter; now it waits for the next slice, and the same inputs interpret 768,603. Those left
+(about 400 a frame) are the movie decoder's hand-written calls, `add lr, pc, #4` and a conditional branch: the return
+address is in the middle of a function, where the generated code has no block to enter, and 3dsrecomp drops a hint inside
+a function it already found (`build::new_functions`), so preparing again with the hints cannot help.
+
+**Half an hour in one process**: 111,448 frames (31 minutes at 60 a second) of walking laps of the 1st stratum and
+fighting what came, every frame drawn on the GPU renderer, the party only healed. No stop. The process's private memory
+stayed between 634 and 722 MB after the first 3,000 frames and ended at 645; its working set went from 367 to 413 MB, the
+last step at frame 48,000. 3,000-frame averages were 8.5-13.6 ms a frame, the first third's mean 11.9 and the last's
+10.2; the slowest single frame, near the start, took 234 ms.
 
 Measured there (USA, `--fixed-clock`, 600 frames, the owner's PC while other runs used the GPU): GPU renderer 3x
 109-133 fps (1st stratum, 2nd stratum, a battle), software 18-35 fps. A run with the GPU renderer now starts in

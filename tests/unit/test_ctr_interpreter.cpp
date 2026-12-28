@@ -438,6 +438,37 @@ static void TestHandBack() {
     CHECK(rt->stop == "svc 0x7E is not implemented");
 }
 
+// A recompiled loop whose one block is longer than many slices.
+static uint32_t g_blocks = 0;
+static void LongBlock(Context* c) {
+    for (;; ++g_blocks) {
+        if (c->budget < 60000) {
+            c->r[15] = 0x00300000;
+            c->exit = EXIT_BUDGET;
+            return;
+        }
+        c->budget -= 60000;
+    }
+}
+
+// Such a block waits for the next slice or runs over this one; the interpreter never gets it.
+static void TestLongBlock() {
+    static const Entry entries[] = {{0x00300000, LongBlock}};
+    auto rt = std::make_unique<Runtime>();
+    rt->library.entries = entries;
+    rt->library.count = 1;
+    uint32_t pa = 0;
+    CHECK(rt->mem.Allocate(Region::Application, 0x2000, true, &pa));
+    rt->mem.Map(0x00300000, pa, 0x1000, false);
+    rt->mem.Map(kStackTop - 0x1000, pa + 0x1000, 0x1000, true);
+    const uint32_t loop = 0xEAFFFFFE;  // b .
+    rt->mem.Write(0x00300000, &loop, sizeof loop, true);
+    rt->CreateThread("main", 0x00300000, kStackTop, 0, 0x30);
+    for (int i = 0; i < 120 && rt->RunFrame();) ++i;
+    CHECK(rt->stop.empty() && g_blocks > 5000);
+    CHECK(rt->interpreted == 0);
+}
+
 int main() {
     TestDataProcessing();
     TestMultiply();
@@ -449,6 +480,7 @@ int main() {
     TestThumb();
     TestRefusals();
     TestHandBack();
+    TestLongBlock();
     std::printf("unit_test_ctr_interpreter: %d checks passed\n", g_checks);
     return 0;
 }
