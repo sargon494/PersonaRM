@@ -1613,9 +1613,24 @@ impl App {
                         hint(ui, "Size of the window (both screens). Fullscreen: F11 in the game.");
                     });
                     grid_row(ui, "Screens", |ui| {
-                        dirty |= combo(ui, "ctr_layout", &mut co.layout, &[("auto", "Auto"), ("stacked", "Top over bottom"), ("side_by_side", "Side by side"), ("large_top", "Big top, small bottom"), ("top_only", "Top screen only")]);
+                        let mut layouts = vec![("auto", "Auto"), ("stacked", "Top over bottom"), ("side_by_side", "Side by side"), ("large_top", "Big top, small bottom"), ("top_only", "Top screen only")];
+                        if co.engine == "native" || co.layout == "single" {
+                            layouts.push(("single", "Single screen"));
+                        }
+                        dirty |= combo(ui, "ctr_layout", &mut co.layout, &layouts);
+                        if co.layout == "single" {
+                            hint(ui, if co.engine == "native" { "The top screen fills the window; a key or button (Controls, below) shows the bottom one in a corner." } else { "Single screen needs the Native engine: Classic shows the top screen only." });
+                        }
                         hint(ui, "Auto: top screen only with widescreen, else both. F9 / F10 in the game change it until the next PLAY.");
                     });
+                    if co.engine == "native" && co.layout == "single" {
+                        grid_row(ui, "Bottom screen", |ui| {
+                            ui.horizontal(|ui| {
+                                dirty |= combo(ui, "ctr_overlay_size", &mut co.overlay_size, &[("small", "Small"), ("medium", "Medium"), ("large", "Large")]);
+                                dirty |= combo(ui, "ctr_overlay_corner", &mut co.overlay_corner, &[("bottom_right", "Bottom right"), ("bottom_left", "Bottom left"), ("top_right", "Top right"), ("top_left", "Top left")]);
+                            });
+                        });
+                    }
                     grid_row(ui, "Internal resolution", |ui| {
                         egui::ComboBox::from_id_salt("ctr_res").selected_text(format!("{}x", co.resolution)).width(170.0).show_ui(ui, |ui| {
                             for n in 1..=8u32 {

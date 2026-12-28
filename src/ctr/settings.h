@@ -28,7 +28,7 @@ int KeyScancode(const std::string& code);
 std::string KeyCode(int scancode);
 
 struct CtrSettings {
-    std::string layout = "stacked";    // stacked, side_by_side, large_top, top_only, bottom_only
+    std::string layout = "stacked";    // stacked, side_by_side, large_top, single, top_only, bottom_only
     std::string top_shape = "console";  // console (5:3), wide16x9, wide21x9
     int scale = 0;                       // window size, times the console's; 0 = not set
     int resolution = 3;                  // internal resolution, times the console's (the GPU renderer; software draws at 1x)
@@ -46,6 +46,10 @@ struct CtrSettings {
     std::string fast_forward_pad = "RightTrigger2";
     std::string touch_pad = "RightThumb";         // the button that touches the bottom screen at the stick's cursor
     std::string cursor_pad = "LeftTrigger2";      // held in the field: the right stick moves the cursor, not the camera
+    std::string overlay_key = "KeyT";             // layout single: shows and hides the bottom screen
+    std::string overlay_pad = "LeftThumb";
+    std::string overlay_size = "medium";          // small, medium, large: that bottom screen, in a corner of the window
+    std::string overlay_corner = "bottom_right";  // bottom_left, top_right, top_left
     CameraSettings camera;                        // SMT IV's free camera
     CtrSettings();
 };
@@ -63,7 +67,7 @@ struct TouchCursor {
 
 /// What the window reads besides the console's buttons (tools/personarm_ctr/sdl_input.cpp, SdlHostRead).
 struct SdlHostInput {
-    bool fast_forward = false, tap = false, cursor = false;  // cursor: settings' cursor_pad held
+    bool fast_forward = false, tap = false, cursor = false, overlay = false;  // cursor, overlay: settings' buttons held
     float stick_x = 0, stick_y = 0;          // the right stick, -1..1, y down
     bool finger = false;                      // a finger on a controller's touchpad, at 0..1
     float finger_x = 0, finger_y = 0;
@@ -101,7 +105,25 @@ struct ScreenLayout {
     Rect top, bottom;             // w == 0: not shown
 };
 float TopWidth(const std::string& top_shape);
-ScreenLayout LayoutScreens(const std::string& layout, const std::string& top_shape);
+/// What "single" depends on besides the top screen's shape: the window's size, whose shape the picture takes (0 = the
+/// top screen's), and the bottom screen over it, in that corner of the window.
+struct Overlay {
+    float window_w = 0, window_h = 0;
+    bool shown = false;
+    std::string size = "medium", corner = "bottom_right";
+};
+ScreenLayout LayoutScreens(const std::string& layout, const std::string& top_shape, const Overlay& overlay = {});
+/// The bottom screen's pixel at (x, y) of the picture; false when that is not on it.
+bool BottomPixel(const ScreenLayout& l, float x, float y, uint16_t* px, uint16_t* py);
+/// A mouse button that keeps, while it is held, whether its press began on the bottom screen.
+struct ScreenPress {
+    bool held = false, on_bottom = false;
+    bool Step(bool down, bool over_bottom) {
+        if (down && !held) on_bottom = over_bottom;
+        held = down;
+        return down && on_bottom;
+    }
+};
 /// The layout F9 moves to, and the one F10 swaps (top only <-> bottom only), as in the Classic engine.
 std::string NextLayout(const std::string& layout);
 std::string OtherScreen(const std::string& layout);

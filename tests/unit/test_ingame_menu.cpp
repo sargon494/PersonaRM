@@ -258,6 +258,15 @@ static void TestCtr() {
     frame();
     CHECK(Drew(m, "Applies after restart"));
 
+    // single's bottom screen: size and corner, only with that layout
+    CHECK(!Drew(m, "Bottom screen corner"));
+    p.edit.layout = "single";
+    frame();
+    CHECK(Drew(m, "Bottom screen corner"));
+    frame(Nav({ui::Nav::kUp, ui::Nav::kRight}));  // the third row is the corner now
+    CHECK(p.edit.overlay_size == "large" && p.changed == std::vector<std::string>{"overlay"});
+    p.edit.layout = "side_by_side";
+
     // written back: the player's other lines and cheats stay; read again, the same settings
     const std::string old = "language = \"english\"\nlayout = \"stacked\"\n\n[keys]\na = \"KeyL\"\nmenu = \"F1\"\n";
     const std::string toml = ctr::WriteSettings(old, p.edit);

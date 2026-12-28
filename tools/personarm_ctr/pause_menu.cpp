@@ -172,6 +172,7 @@ PauseMenu::Act PauseMenu::Draw(std::string& layout, int& scale) {
     for (const std::string& c : page_.changed) {
         save = true;
         if (c == "layout") layout = saved_layout_ = page_.edit.layout, act = kLayout;
+        else if (c == "overlay") act = kOverlay;
         else if (c == "scale" && !page_.fullscreen) {
             scale = page_.edit.scale;
             const ScreenLayout l = LayoutScreens(layout, page_.started_shape);

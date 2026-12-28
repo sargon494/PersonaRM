@@ -302,6 +302,7 @@ static int Run(int argc, char** argv) {
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
     SDL_Texture* tex[2] = {};  // the top screen, the bottom one, each drawn into its place of the layout
+    int canvas_w = 0, canvas_h = 0;  // the renderer's logical size, the layout's
     Uint64 due_ns = 0;  // when the next frame is shown
     if (window) {
         const int ww = int(std::ceil(screens.width)) * scale, wh = int(screens.height) * scale;
@@ -317,7 +318,6 @@ static int Run(int argc, char** argv) {
             return 1;
         }
         SDL_SetRenderVSync(ren, 0);  // paced below to the console's 59.83 Hz, which a display's (60, 144) is not
-        SDL_SetRenderLogicalPresentation(ren, int(std::ceil(screens.width)), int(screens.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
         for (int i = 0; i < 2; ++i) {
             tex[i] = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, i ? 320 : 400, 240);
             // a wider top screen is the game's 400 columns stretched: smooth them rather than repeat every 15th
@@ -434,6 +434,8 @@ static int Run(int argc, char** argv) {
     Uint64 t_run = 0, t_draw = 0, t_present = 0, t_delay = 0, t_from = SDL_GetTicksNS(), frames_from = 0, lates = 0;
     personarm::ctr::gpu::Stats was = rt->Gpu().stats;
     TouchCursor cursor;     // the controller's touch: right stick and settings' touch_pad
+    bool overlay = false, overlay_held = false, overlay_auto = false;  // layout single's bottom screen: toggled on, its input down, shown for the cursor
+    ScreenPress left, right;  // the mouse's buttons
     bool look = false;      // the free camera's mouse: the right button held in the field, the pointer hidden meanwhile
     float look_x = 0, look_y = 0;  // its motion since the last frame
     float look_from_x = 0, look_from_y = 0;  // where the pointer was, and goes back to
@@ -465,10 +467,18 @@ static int Run(int argc, char** argv) {
         ApplyCheats(cheats, rt->mem);  // once a frame, as Classic does
 #ifdef PRM_CTR_WINDOW
         const CameraSettings camera = menu.Camera();
+        float mx = 0, my = 0, px = 0, py = 0;  // the pointer, in the window and in the picture
+        uint16_t tx = 0, ty = 0;               // the bottom screen's pixel under it
+        const SDL_MouseButtonFlags mouse = window ? SDL_GetMouseState(&mx, &my) : 0;
+        const bool on_bottom = window && SDL_RenderCoordinatesFromWindow(ren, mx, my, &px, &py) && BottomPixel(screens, px, py, &tx, &ty);
+        // over the top screen (single) a press belongs to the screen it began on: dragged in it does not touch, and
+        // one on the bottom screen does not turn the camera
+        const bool single = layout == "single", over = on_bottom && !menu.Blocking();
+        const bool left_bottom = left.Step(mouse & SDL_BUTTON_LMASK, over), right_bottom = right.Step(mouse & SDL_BUTTON_RMASK, over);
         {   // the free camera's mouse: the pointer is back as soon as the button is let go, a menu opens, the window
             // loses focus or the field's controls stop
             const bool want = window && camera.on && rt->camera.Field() && !paused && !menu.Blocking() &&
-                              (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
+                              (mouse & SDL_BUTTON_RMASK) && !(single && right_bottom) && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
             if (want != look) {
                 if (want) SDL_GetMouseState(&look_from_x, &look_from_y);
                 SDL_SetWindowRelativeMouseMode(win, look = want);
@@ -479,13 +489,10 @@ static int Run(int argc, char** argv) {
             look_x = look_y = 0;
         }
         if (window && !menu.Blocking()) {  // the left mouse button on the bottom screen, wherever the layout puts it, touches it
-            const Rect& b = screens.bottom;
-            float mx = 0, my = 0, x = 0, y = 0;
-            if (!look && b.w > 0 && (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK) && SDL_RenderCoordinatesFromWindow(ren, mx, my, &x, &y) &&
-                x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) {
+            if (!look && on_bottom && (mouse & SDL_BUTTON_LMASK) && (left_bottom || !single)) {
                 rt->hid_input.touch = true;
-                rt->hid_input.touch_x = uint16_t((x - b.x) * 320 / b.w);
-                rt->hid_input.touch_y = uint16_t((y - b.y) * 240 / b.h);
+                rt->hid_input.touch_x = tx;
+                rt->hid_input.touch_y = ty;
             }
             // else the controller's: a finger on its touchpad, or the touch button at the right stick's cursor
             const SdlHostInput host = pads && !paused ? SdlHostRead() : SdlHostInput();
@@ -498,6 +505,9 @@ static int Run(int argc, char** argv) {
                 rt->hid_input.touch_x = uint16_t(host.finger ? std::min(host.finger_x * 320, 319.0f) : cursor.x);
                 rt->hid_input.touch_y = uint16_t(host.finger ? std::min(host.finger_y * 240, 239.0f) : cursor.y);
             }
+            if (single && host.overlay && !overlay_held) overlay = !overlay;
+            overlay_held = host.overlay;
+            overlay_auto = host.cursor || host.finger || cursor.Shown();  // what is touched is seen
             ff = host.fast_forward;
         } else {
             ff = false;
@@ -563,9 +573,8 @@ static int Run(int argc, char** argv) {
 #ifdef PRM_CTR_WINDOW
         if (window) {
             const Uint64 win_from = SDL_GetTicksNS();
-            auto relayout = [&] {  // the screens laid out as `layout` says
+            auto relayout = [&] {  // the window sized for `layout`
                 screens = LayoutScreens(layout, settings.top_shape);
-                SDL_SetRenderLogicalPresentation(ren, int(std::ceil(screens.width)), int(screens.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
                 if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN)) SDL_SetWindowSize(win, int(std::ceil(screens.width)) * scale, int(screens.height) * scale);
             };
             for (SDL_Event e; SDL_PollEvent(&e);) {
@@ -584,6 +593,11 @@ static int Run(int argc, char** argv) {
                     relayout();
                 }
             }
+            Overlay o{0, 0, overlay || overlay_auto, menu.Settings().overlay_size, menu.Settings().overlay_corner};
+            personarm::ui::OutputSize(ren, &o.window_w, &o.window_h);
+            screens = LayoutScreens(layout, settings.top_shape, o);
+            if (const int w = int(std::ceil(screens.width)), h = int(screens.height); w != canvas_w || h != canvas_h)
+                SDL_SetRenderLogicalPresentation(ren, canvas_w = w, canvas_h = h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
             // fast-forward shows one picture in fast_forward_max
             const int speed = ff ? settings.fast_forward_max : 1;
             const bool show = speed == 1 || rt->frames % uint64_t(speed) == 0;
@@ -607,6 +621,7 @@ static int Run(int argc, char** argv) {
             }
             switch (menu.Draw(layout, scale)) {
                 case PauseMenu::kLayout: relayout(); break;
+                case PauseMenu::kOverlay: overlay_auto = true; break;  // seen in its new place until the menu closes
                 case PauseMenu::kLauncher: quit = true; break;
                 case PauseMenu::kQuit: quit = quit_all = true; break;
                 default: break;

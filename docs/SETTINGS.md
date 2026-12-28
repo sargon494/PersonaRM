@@ -311,6 +311,15 @@ mouse while its right button is held:
 | `camera_invert_y` | `true`, `false` | `false` | up and down swapped, stick and mouse |
 | `cursor_pad` | a controller button | `LeftTrigger2` | held while walking, the right stick moves the touch cursor instead of the camera (`touch_pad`, R3, touches there). In menus and battles the stick is always the cursor's |
 
+The Single layout (`layout = "single"`, Native only; the launcher's Screens and the pause menu's Settings > Screens):
+the top screen fills the window and the bottom one shows over it on demand. In the `[native]` table:
+
+| Key | Values | Default | Notes |
+|-----|--------|---------|-------|
+| `overlay_key`, `overlay_pad` | a key code, a controller button | `KeyT`, `LeftThumb` | shows and hides the bottom screen; it also shows by itself while the touch cursor is used |
+| `overlay_size` | `small`, `medium`, `large` | `medium` | a third, a half or two thirds of the top screen's height |
+| `overlay_corner` | `bottom_right`, `bottom_left`, `top_right`, `top_left` | `bottom_right` | the corner of the window |
+
 Save states and Reset on Native (docs/CTR_RUNTIME.md, "Save states and Reset"): F5 saves the whole machine to the
 current slot, F8 loads it, F6 / F7 pick slot 1-4 (fixed keys, not in the `[keys]` table), and the pause menu has
 Reset and the same slots. Files go to `<save dir>/states/slotN.state`, the save dir being `--save-dir`, else

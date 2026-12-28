@@ -461,7 +461,7 @@ interpreter): TinyCC keeps every value on the stack, so what is left to gain is 
 options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr_settings`):
 
 - **`<data>/../zakuro/settings.toml`** (top-level keys): `layout` (`stacked`, `side_by_side`, `large_top`,
-  `top_only`, `bottom_only`), `top_shape` (`console`, `wide16x9`, `wide21x9`: the top screen shown that wide),
+  `single`, `top_only`, `bottom_only`), `top_shape` (`console`, `wide16x9`, `wide21x9`: the top screen shown that wide),
   `scale` (when `--scale` is not given), `volume` (0-1, the speakers' gain) and `mute`. The window and `--dump-frame`
   use the layout (a dump is the window's picture at the console's size, 427x240 for top only at 16:9). In the window,
   F11 or Alt+Enter toggles fullscreen, F9 moves to the next layout and F10 swaps top only / bottom only, until the run
@@ -478,6 +478,15 @@ options with no new wiring (`src/ctr/settings.{h,cpp}`, tested by `unit_test_ctr
   both. A controller in use that is unplugged pauses the game with a note in the corner, until a controller is
   plugged in or a key or button is pressed. The launcher's 3DS Controls section sets these keys. The free camera's
   (`free_camera`, `camera_stick`, `camera_mouse`, `camera_invert_y`, `cursor_pad`) are below.
+- **`layout = "single"`** (the window only; a headless run shows the top screen): the picture takes the window's shape,
+  the top screen as large as it fits at its own shape (`top_shape`), and the bottom screen over it in a corner of the
+  window, hidden until `overlay_key` (default `KeyT`) or `overlay_pad` (default `LeftThumb`, L3) toggles it. It also
+  shows by itself while the controller's touch cursor is in use (`cursor_pad` held, the cursor moved or tapped in the
+  last two seconds, a finger on the touchpad). `overlay_size` (`small`, `medium`, `large`: a third, a half, two thirds
+  of the top screen's height) and `overlay_corner` (`bottom_right`, `bottom_left`, `top_right`, `top_left`) place it.
+  A mouse press belongs to the screen it began on: dragged onto the overlay it does not touch, and the right button
+  pressed on the overlay does not turn the camera. All four keys are in `[native]`; Classic has no such layout, so the
+  launcher writes `top_only` for it.
 - **`<data>/cheats/<TITLEID>.txt`** (Citra's format): the cheats that are on run once a frame before the frame, as
   Classic runs them. The launcher's enhancements are such cheats: each writes its control byte (`0x004EFF00`-`05`),
   which the overrides prepare compiled in (`games/smt4/overrides`) read, so Widescreen 16:9 / 21:9, Hero and Demon
