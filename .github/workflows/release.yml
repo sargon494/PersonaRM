@@ -197,8 +197,12 @@ jobs:
           $files = @(Get-ChildItem dist -Filter "PersonaRM-*" | ForEach-Object FullName)
           $extra = @()
           if ('${{ github.event_name }}' -eq 'workflow_dispatch') { $extra += '--draft' }
-          gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -eq 0) {
+          $draft = gh release view $env:TAG --json isDraft --jq .isDraft 2>$null
+          if ($draft -eq 'false') {
+            # publishing a draft creates its tag, which starts this again: players already download the checked files
+            Write-Host "$env:TAG is published; its files stay"
+            exit 0
+          } elseif ($draft -eq 'true') {
             gh release upload $env:TAG @files --clobber
           } else {
             gh release create $env:TAG @files --title "PersonaRM $env:TAG" --generate-notes @extra
