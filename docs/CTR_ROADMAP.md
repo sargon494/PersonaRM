@@ -317,7 +317,14 @@ The USA SMT IV is unchanged (prepare applies the same 5 patches; the same title 
 
 Not done: the enhancements for the other three (their addresses differ; widescreen and the multipliers would need
 their own patches); the launcher's "about 15 s" is the US SMT IV's time, IV: Apocalypse takes about a minute; the
-title menu's "Import SMTIV Save" of IV: Apocalypse was not tried. Nothing was played past the openings.
+title menu's "Import SMTIV Save" of IV: Apocalypse was not tried. Japan was not played past its opening.
+
+**IV: Apocalypse USA, played on the Native runtime** (headless, `--fixed-clock`), from New Game to the end of the
+quest Deliver Food: Kinshicho, the Hunter Association, the shop, two battles won and one lost in Kinshi Park, the field
+menus, a save in the game's own menu and its load from boot. No crash or hang. One fault: a command list was followed
+for 256 jumps only and the rest dropped without a word, so Kinshi Park had no ground, trees or hero's head on both
+renderers; `Pica::RunList` now follows 65,536. A second prepare with the hints takes the shop from 4.25 million
+interpreted instructions to none. The fusion menu opens; no fusion was made (one demon in stock).
 
 Done when: each reaches the title screen from the launcher. **Done on Native headless; from the launcher not yet
 played by the owner. Shipped as a Native-engine preview in v0.4.2.**
