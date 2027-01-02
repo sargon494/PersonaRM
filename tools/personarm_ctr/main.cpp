@@ -403,7 +403,7 @@ static int Run(int argc, char** argv) {
     AudioOut sound;
     if (!sound.Open(wav, mute, settings.volume)) { std::cerr << "cannot write " << wav << "\n"; return 1; }
 #ifdef PRM_CTR_SDL
-    const bool pads = SdlInputOpen(settings);
+    const bool pads = !console && SdlInputOpen(settings);  // --console: only what its commands press
 #endif
 #ifdef PRM_CTR_WINDOW
     // the in-game menu, saving to the files the settings and cheats came from
