@@ -355,7 +355,8 @@ the top screen fills the window and the bottom one shows over it, in a corner, u
 | `overlay_corner` | `bottom_right`, `bottom_left`, `top_right`, `top_left` | `bottom_right` | the corner of the window |
 
 `autosave` (`true`, the default, or `false`; the `[native]` table, the pause menu's Settings > Autosave and the
-launcher's SMT IV page): Native's autosave on a new map, every 5 minutes and on quit, in SMT IV USA and Japan
+launcher's SMT IV pages): Native's autosave on a new map, every 5 minutes and on quit, in SMT IV USA and Japan and
+Apocalypse USA
 (docs/CTR_RUNTIME.md, "Autosave").
 
 Save states and Reset on Native (docs/CTR_RUNTIME.md, "Save states and Reset"): F5 saves the whole machine to the

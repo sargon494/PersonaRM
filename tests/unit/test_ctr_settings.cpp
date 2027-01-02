@@ -26,7 +26,6 @@ static void TestAutosave() {
     CtrSettings off;
     off.autosave = false;
     CHECK(!ParseSettings(WriteSettings("", off)).autosave);
-    CHECK(GameSignOf(0x00040000000E5C00ull).field && GameSignOf(0x0004000000088A00ull).battle && !GameSignOf(0x000400000019A200ull).field);
     const GameSign usa = GameSignOf(0x00040000000E5C00ull);
     CHECK(usa.field && usa.hp && usa.session);
     constexpr uint32_t kPointer = 0x1000, kBattle = 0x1004, kHp = 0x1008, kSession = 0x100C, kObject = 0x2000;
@@ -73,13 +72,27 @@ static void TestAutosave() {
     CHECK(frames(1) == 0 && t.InGame());                              // a state loaded in a town
     // Japan: no hp or session word, the field and battles only
     const GameSign jp = GameSignOf(0x0004000000088A00ull);
-    CHECK(jp.battle && !jp.hp && !jp.session && !GameSignOf(0x000400000019A200ull).field);
+    CHECK(jp.battle && !jp.hp && !jp.session && !GameSignOf(0x00040000001A6B00ull).field);  // none for Apocalypse Europe
     AutosaveTrigger j;
     j.sign = {kPointer, kBattle};
     object = kObject, state = 0x15;
     CHECK(!j.Due(read, now) && j.InGame());
     object = 0;
     CHECK(!j.Due(read, now) && !j.InGame());
+    // Apocalypse USA: the same rules over its own offsets and loading states
+    AutosaveTrigger a;
+    a.sign = GameSignOf(0x000400000019A200ull);
+    CHECK(a.sign.field && a.sign.hp && a.sign.session);
+    uint32_t astate = 0x15, asub = 1;
+    auto aread = [&](uint32_t at) {
+        return at == a.sign.field ? kObject : at == a.sign.hp ? 100u : at == kObject + 0x28 ? astate
+             : at == kObject + 0x30 ? 25u : at == kObject + 0x34 ? asub : 0u;
+    };
+    CHECK(!a.Due(aread, now) && a.InGame());
+    astate = 0x88;
+    CHECK(!a.Due(aread, now));
+    astate = 0x8A, asub = 2;
+    CHECK(a.Due(aread, now));  // the next map, written as it loads
 }
 
 static void TestSettings() {
