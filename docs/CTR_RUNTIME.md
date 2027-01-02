@@ -627,6 +627,34 @@ hidden window, `PRM_MENU_AT`/`PRM_MENU_NAV`) at frame 200, then 450 frames: the 
 a fresh run of 450 frames; Save state and Load state there wrote and read `states/slot1.state`. With
 `--skip-pictures` the frames after a load differ (the sound does not): its every-other counter is the frontend's and
 starts again, so other pictures are skipped.
+## Autosave
+
+`[native] autosave` (default on; the pause menu's Settings, the launcher's SMT IV page). One more state,
+`<save dir>/states/autosave.state`, apart from the slots and the game's save data (`src/ctr/autosave.h`,
+`tools/personarm_ctr/autosaver.h`, tested by `unit_test_ctr_settings`); the pause menu's **Load autosave** (with its
+age) loads it as Load state loads a slot, with the same checks.
+
+- **When**: on a new map (at most once a minute, written as the map loads), after 5 minutes of play (paused time does
+  not count; the count starts again after a load or Reset) and on quitting. A timed save waits up to 30 seconds for a
+  moment where its pause does not show: a new map, a menu, a town or scene, or the pause menu.
+- **A game in progress** (SMT IV USA): from the first field walked or battle, through field menus, towns and scenes,
+  until the hero dies. Not in the title menu, before New Game or Load Game, or in a new game before its first field or
+  battle. After a game over nothing is written until the field or a battle is back, so the autosave from before it is
+  kept. One gap: a game loaded straight into a town is not counted until its first field or battle (after a game over,
+  the same).
+- **The signs** (USA): the field object `0x447E28` (docs/SMT4_MAP_TOUR.md: its state and map), the battle object
+  `0x49356C`, the hero's HP in the save block, `0x08291CBA` (0 at death; 1 on the title menu after a game over), and
+  for towns and scenes the word `0x493570`, 0 from boot until the first battle.
+- **Other titles**: Japan counts the field and battles only (`0x448C98`, `0x49456C`, the same words found by matching
+  the code that reads them in its `code.bin`, not checked in a running game). Apocalypse has no autosave, and its
+  pause menu and launcher page offer none: no such sign has been found in it.
+- **Cost**: about 15-30 ms on the frame for a 45-48 MB state (one desktop PC, GPU renderer at 3x): the GPU's pictures read back into
+  memory and the machine copied, into a buffer allocated at start (allocating it inside the first save doubled that).
+  Its CRC-32 and the file (`.tmp`, then a rename) are another thread's work. Copying the memory on four threads saved
+  only about 4 ms, so it stays on one; less would need tracking which pages changed.
+- **Runs**: headless and `--hidden` runs write it only with `PRM_AUTOSAVE` set.
+- The launcher's backups leave it out, as Persona 2's.
+
 ## The host stack, movies on the GPU renderer, leaving a run
 
 **The host stack.** Guest calls are C calls (the ABI above), so the game's call chains nest on the main thread's

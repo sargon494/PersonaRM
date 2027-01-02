@@ -1719,6 +1719,12 @@ impl App {
                 dirty |= ctr_controls_section(ui, co, cap, hk_msg);
                 heading(ui, "FILES");
                 grid("ctr_files").show(ui, |ui| {
+                    if matches!(ctr_title.as_deref(), Some(SMT4_TITLE | "0004000000088A00")) {
+                        grid_row(ui, "Autosave", |ui| {
+                            dirty |= ui.checkbox(&mut co.autosave, "Autosave on a new map, every 5 minutes and on quit").changed();
+                            hint(ui, "Native engine: its own save state, loaded with Load autosave in the pause menu.");
+                        });
+                    }
                     grid_row(ui, "Saves", |ui| {
                         let saves = dir.join("data");
                         ui.horizontal(|ui| {

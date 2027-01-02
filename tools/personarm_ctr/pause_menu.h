@@ -4,7 +4,7 @@
 // screens, never into the game's picture or a frame dump. Changes apply at once and are saved to settings.toml and
 // the cheat file, where the launcher reads them back after the run (docs/CTR_IO.md). Reset and the save states
 // (src/ctr/state.h) are here too, with their keys: F5 saves to the slot, F8 loads it, F6 / F7 pick the slot (1-4),
-// files <save dir>/states/slotN.state.
+// files <save dir>/states/slotN.state. "Load autosave" loads autosaver.h's.
 #pragma once
 #include <SDL3/SDL.h>
 
@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "autosaver.h"
 #include "ctr/runtime/runtime.h"
 #include "ctr/settings.h"
 #include "menu_pages.h"
@@ -26,7 +27,7 @@ public:
     /// frame, swapped when the enhancements change; rt: the run, whose memory has a turned-off enhancement's control
     /// byte cleared and whose state the save states and Reset (back to this moment, before the first frame) take.
     PauseMenu(SDL_Renderer* r, const CtrSettings& s, std::string settings_path, std::string cheats_path, uint64_t title_id,
-              std::vector<Cheat>* cheats, Runtime* rt);
+              std::vector<Cheat>* cheats, Runtime* rt, Autosaver* autosave);
 
     bool IsOpen() const { return menu_.IsOpen(); }
     /// The sound's gain while the game runs: the menu's volume, 0 when muted.
@@ -59,6 +60,7 @@ private:
     std::string settings_path_, cheats_path_, saved_layout_;
     std::vector<Cheat>* cheats_;
     Runtime* rt_;
+    Autosaver* autosave_;
     std::vector<uint8_t> boot_;  // Reset's state
     uint64_t title_until_ = 0;   // the window's title shows a notice until then
     long qa_pictures_ = 0;

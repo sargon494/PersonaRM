@@ -11,6 +11,7 @@
 #include <memory>
 #include <utility>
 
+#include "ctr/autosave.h"
 #include "ctr/runtime/memory.h"
 #include "ctr/settings.h"
 
@@ -18,6 +19,68 @@ using namespace personarm::ctr;
 
 static int g_checks = 0;
 #define CHECK(c) do { ++g_checks; if (!(c)) { std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); std::abort(); } } while (0)
+
+// The autosave: on unless turned off, and due only once the field was walked in (docs/CTR_RUNTIME.md "Autosave").
+static void TestAutosave() {
+    CHECK(ParseSettings("").autosave && !ParseSettings("[native]\nautosave = false\n").autosave);
+    CtrSettings off;
+    off.autosave = false;
+    CHECK(!ParseSettings(WriteSettings("", off)).autosave);
+    CHECK(GameSignOf(0x00040000000E5C00ull).field && GameSignOf(0x0004000000088A00ull).battle && !GameSignOf(0x000400000019A200ull).field);
+    const GameSign usa = GameSignOf(0x00040000000E5C00ull);
+    CHECK(usa.field && usa.hp && usa.session);
+    constexpr uint32_t kPointer = 0x1000, kBattle = 0x1004, kHp = 0x1008, kSession = 0x100C, kObject = 0x2000;
+    uint32_t object = 0, battle = 0, hp = 68, session = 0, state = 0x57, map = 10;
+    auto read = [&](uint32_t a) {
+        return a == kPointer ? object : a == kBattle ? battle : a == kHp ? hp : a == kSession ? session
+             : a == kObject + 0x24 ? state : a == kObject + 0x2C ? map : 0u;
+    };
+    AutosaveTrigger t;
+    t.sign = {kPointer, kBattle, kHp, kSession};
+    const uint32_t every = personarm::host::AutosaveClock::kTimed;
+    int64_t now = 1000;
+    auto frames = [&](uint32_t n) { int due = 0; while (n--) due += t.Due(read, now); return due; };
+    CHECK(frames(every + 1) == 0 && !t.InGame());                     // the title menu
+    object = kObject;
+    CHECK(frames(every + 1) == 0 && !t.InGame());                     // a field that has not been walked yet
+    state = 0x15, session = 1;
+    CHECK(frames(every - 1) == 0 && t.InGame() && frames(1) == 0 && t.pending >= 0);  // due, but walking: it waits
+    state = 0x18;
+    CHECK(frames(1) == 1 && frames(10) == 0);                         // written at the field's menu
+    state = 0x15, frames(every), now += AutosaveTrigger::kPatience - 1;
+    CHECK(frames(1) == 0);
+    now += 1;
+    CHECK(frames(1) == 1);                                            // or, still walking, 30 s later
+    frames(every);
+    CHECK(t.Take() && !t.Take());                                     // or under the pause menu
+    now += 100, state = 0x54, map = 11;
+    CHECK(frames(1) == 1);                                            // a new map, written while it loads
+    state = 0x15;
+    CHECK(frames(10) == 0);
+    object = 0, battle = 0x3000;
+    CHECK(frames(every) == 0 && t.InGame() && t.pending >= 0);        // a battle counts, and is not a quiet moment
+    battle = 0;
+    CHECK(frames(1) == 1 && t.InGame());                              // a town: counted, written at once
+    hp = 0;
+    CHECK(frames(every + 1) == 0 && !t.InGame() && !t.Take());        // the game over
+    hp = 1;
+    CHECK(frames(every + 1) == 0 && !t.InGame());                     // the title menu after it
+    t.Forget();
+    CHECK(frames(1) == 0 && !t.InGame());                             // also from a state made there
+    object = kObject, hp = 110;
+    CHECK(frames(1) == 0 && t.InGame());                              // revived, in the field
+    object = 0, t.Forget();
+    CHECK(frames(1) == 0 && t.InGame());                              // a state loaded in a town
+    // Japan: no hp or session word, the field and battles only
+    const GameSign jp = GameSignOf(0x0004000000088A00ull);
+    CHECK(jp.battle && !jp.hp && !jp.session && !GameSignOf(0x000400000019A200ull).field);
+    AutosaveTrigger j;
+    j.sign = {kPointer, kBattle};
+    object = kObject, state = 0x15;
+    CHECK(!j.Due(read, now) && j.InGame());
+    object = 0;
+    CHECK(!j.Due(read, now) && !j.InGame());
+}
 
 static void TestSettings() {
     const CtrSettings d = ParseSettings("");
@@ -202,6 +265,7 @@ static void TestNativeInput() {
 int main() {
     TestNativeInput();
     TestSettings();
+    TestAutosave();
     TestControls();
     TestCheats();
     TestLayouts();
