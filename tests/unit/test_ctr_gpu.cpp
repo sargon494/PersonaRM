@@ -132,6 +132,19 @@ static void TestCommandList() {
     CHECK(pica.vs.f[3][0] == 1 && pica.vs.f[3][1] == 2 && pica.vs.f[3][2] == 3 && pica.vs.f[3][3] == 4);
     CHECK(pica.vs.f[4][0] == 5 && pica.vs.f[4][3] == 8);
     CHECK(pica.regs[0x085] == 0x77 && pica.regs[0x086] == 0);
+
+    // a chain of 600 buffers runs to its last one
+    constexpr uint32_t kLinks = 600, kLink = 32;
+    for (uint32_t i = 0; i < kLinks; ++i) {
+        List link;
+        link.Put(0x085, {i});
+        link.Put(0x238, {kLink / 8});
+        link.Put(0x23A, {(kBase + (i + 1) * kLink) >> 3});
+        link.Put(i + 1 < kLinks ? 0x23C : 0x086, {1});
+        std::memcpy(&g_mem[i * kLink], link.w.data(), kLink);
+    }
+    pica.RunList(kBase, kLink);
+    CHECK(pica.regs[0x085] == kLinks - 1 && pica.regs[0x086] == 1);
 }
 
 // shader instructions: format 1 (two sources), MAD, flow control

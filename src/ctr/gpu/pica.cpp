@@ -151,7 +151,8 @@ void Pica::RunList(uint32_t paddr, uint32_t size) {
     ++generation_;
     state_dirty = true;  // the CPU may have written textures since
     std::vector<uint32_t> words;
-    for (int jumps = 0; jumps < 256; ++jumps) {
+    // the bound only ends a list that jumps in circles: a busy scene of Apocalypse follows more than 256
+    for (int jumps = 0; jumps < 65536; ++jumps) {
         const uint8_t* p = host_(paddr, size);
         if (!p || size < 8) return;
         words.assign(size / 4, 0);
