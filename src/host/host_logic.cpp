@@ -450,4 +450,9 @@ bool WriteFileAtomic(const std::string& path, const std::vector<uint8_t>& data) 
     return false;
 }
 
+std::pair<uint16_t, uint16_t> RumbleStrength(uint8_t small_motor, uint8_t large_motor, int percent) {
+    const uint32_t p = uint32_t(std::clamp(percent, 0, 100));
+    return {uint16_t(large_motor * 257u * p / 100), uint16_t((small_motor ? 0xFFFFu : 0u) * p / 100)};
+}
+
 } // namespace personarm::host
