@@ -564,7 +564,7 @@ int main(int argc, char** argv) {
     const P2StateAddrs p2_addrs = P2StateAddresses(engine.StateDiscId());
     auto in_game = [&](uint32_t& mode, uint32_t& area, uint32_t& level) {
         mode = engine.Read(scene_mode_addr, 4), area = engine.Read(p2_addrs.area, 2), level = engine.Read(p2_addrs.party + 9, 1);
-        return host::AutosaveClock::InGame(mode, area, level);
+        return host::AutosaveClock::InGame(mode, area, level, p2_addrs.game_over);
     };
     std::vector<uint8_t> card_seen;  // memory card 1's save blocks as last seen: a change is the game saving
     auto open_achievements = [&] {

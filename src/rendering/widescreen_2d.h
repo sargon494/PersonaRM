@@ -164,11 +164,21 @@ public:
     /// The primitive is 3D: 2 or more of its vertices came from the GTE (one match can be chance: a glyph on a stale
     /// projected point; a repeated corner counts once, or the dungeons' light circle broke up for a frame), or it is a quarter of a GTE quad the game split on the CPU (the cubes of IS battles 26-29): a
     /// corner from the GTE, whose two neighbours are halfway to two other projected corners.
-    bool Is3D(const uint32_t* xy, int n) const {
+    /// A textured quad with just 2 is 3D when a third corner is halfway from one of them to another projected point (half of a
+    /// GTE quad): a sprite or a backdrop tile over dense scenery meets 2 of its points now and then, and for that
+    /// picture it was filtered (Maya's legs blurred on the EP gears) or took the rest of the backdrop for sprites.
+    /// Not the untextured ones: the black frame of the IS arenas has 2 GTE corners and 2 on the screen's edge.
+    bool Is3D(const uint32_t* xy, int n, bool textured) const {
         int hits = 0, at = 0;
+        bool hit[4] = {};
         for (int i = 0; i < n; ++i)
-            if (Projected(xy[i]) && std::find(xy, xy + i, xy[i]) == xy + i) ++hits, at = i;
-        return hits >= 2 || (hits == 1 && n == 4 && Halfway(xy[at], xy[at ^ 1]) && Halfway(xy[at], xy[at ^ 2]));
+            if (Projected(xy[i]) && std::find(xy, xy + i, xy[i]) == xy + i) ++hits, at = i, hit[i & 3] = true;
+        if (n != 4 || hits == 0 || hits > 2 || (hits == 2 && !textured)) return hits >= 2;
+        if (hits == 1) return Halfway(xy[at], xy[at ^ 1]) && Halfway(xy[at], xy[at ^ 2]);
+        for (int i = 0; i < 4; ++i)
+            for (int k : {i ^ 1, i ^ 2})
+                if (hit[i] && !hit[k] && Halfway(xy[i], xy[k])) return true;
+        return false;
     }
     /// A 3D scene is up (the GTE projected in the last 30 frames). 2D-only screens (title, menus without a
     /// scene) are not classified.
@@ -235,7 +245,7 @@ public:
         int32_t lo = x[0], hi = x[0], ylo = y[0], yhi = y[0];
         for (int i = 0; i < n; ++i)
             lo = std::min(lo, x[i]), hi = std::max(hi, x[i]), ylo = std::min(ylo, y[i]), yhi = std::max(yhi, y[i]);
-        if (xy && Is3D(xy, n)) {
+        if (xy && Is3D(xy, n, textured)) {
             // Into a texture (x 640 on, right of both frame buffers) a match is chance: an IS summon's sprite there took
             // over the 3D's area, and the characters jumped for a frame.
             if ((m_area & 0x3FF) >= 640) return kNone;
@@ -381,7 +391,8 @@ private:
     static bool Usable(uint32_t xy, const PrecCand& c) { return c.w >= 0 && Inside(xy, c.x, c.y); }
     static bool Inside(uint32_t xy, float x, float y) {
         const float ix = float(int32_t((xy & 0x7FF) << 21) >> 21), iy = float(int32_t(((xy >> 16) & 0x7FF) << 21) >> 21);
-        return x >= ix && x < ix + 1 && y >= iy && y < iy + 1;
+        // the unrounded point lies up to 2 px from the pixel the GTE's own rounding gave (Gte::Rtp)
+        return x >= ix - 2 && x < ix + 3 && y >= iy - 2 && y < iy + 3;
     }
     /// The slot of key: its entry, else (for a new one) a free or expired slot, else the oldest.
     uint32_t Find(uint32_t key) const {

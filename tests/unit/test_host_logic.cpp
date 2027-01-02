@@ -333,6 +333,7 @@ int main() {
         CHECK(!a.Due(1, 7, 1, 62) && !a.Due(1, 7, 1, 100));  // too soon: dropped
         CHECK(!a.Due(1, 0xFFFF, 1, 101) && a.Due(0, 0, 1, 102));  // loading; a dungeon
         a.Forget();                                                             // a state was loaded
+        CHECK(!AutosaveClock::InGame(1, 209, 1, 209) && AutosaveClock::InGame(1, 208, 1, 209));  // after a lost battle
         CHECK(!a.Due(1, 9, 1, 500) && a.Due(0x1002, 10, 1, 501) && !a.Due(1, 11, 200, 900));
     }
     // Timed: a dungeon whose area stays 0 saves after 5 minutes of played frames; time without frames (paused) and

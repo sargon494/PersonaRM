@@ -70,7 +70,7 @@ uint64_t Key(const uint32_t* w, uint32_t n, bool reversed = false) {
 }
 
 // The log entry at e is the 3D tag (Ps1Gpu::SetProjectionTracker) of the packet after it.
-bool Tag3D(const uint32_t* e) { return e[0] == 1 && e[1] == Ps1Gpu::kLog3D; }
+bool Tag3D(const uint32_t* e) { return e[0] == 1 && (e[1] == Ps1Gpu::kLog3D || e[1] == Ps1Gpu::kLogBackdrop); }
 
 int32_t Sx(uint32_t v) { return static_cast<int32_t>((v & 0x7FF) << 21) >> 21; }
 
@@ -78,7 +78,7 @@ int32_t Sx(uint32_t v) { return static_cast<int32_t>((v & 0x7FF) << 21) >> 21; }
 // entry is at i, logged before its 3D tag; SIZE_MAX when it has none.
 size_t PreciseOf(const std::vector<uint32_t>& log, size_t i, int nv) {
     const size_t len = size_t(2 + 3 * nv);
-    if (nv < 3 || i < 2 + len || log[i - 2] != 1 || log[i - 1] != Ps1Gpu::kLog3D) return SIZE_MAX;
+    if (nv < 3 || i < 2 + len || !Tag3D(&log[i - 2])) return SIZE_MAX;
     const size_t r = i - 2 - len;
     return log[r] == uint32_t(1 + 3 * nv) && log[r + 1] == (Ps1Gpu::kLogPrecise | uint32_t(nv)) ? r : SIZE_MAX;
 }

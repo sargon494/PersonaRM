@@ -278,7 +278,7 @@ state, `<save_dir>/<serial>.autosave`, apart from the numbered slots and the mem
 
 - written when the game's field area changes (at most once every 60 s), after 5 minutes of play since the last
   autosave (Innocent Sin's dungeons keep one area; paused time does not count, and the count starts again after
-  loading a state) and on quit from the menu or by closing the window. Only from the field, a dungeon or a battle (not the title screen or a movie), so starting and leaving does
+  loading a state) and on quit from the menu or by closing the window. Only from the field, a dungeon or a battle (not the title screen, a movie or the scene after a lost battle), so starting and leaving does
   not replace it. A known disc only; loading a state or Reset is not an area change. Like F5, any frame.
 - the machine is copied between two frames (a few ms) and written by another thread, through `.tmp` and a rename.
 - **Load autosave** in the pause menu loads it as F8 loads a slot.

@@ -253,7 +253,7 @@ Two things the replay needs from the command log (`Ps1Gpu::SetCommandLog`), for 
   `[3, 00AB0000h, centre - x0 | kept width << 16, num | den << 12]` before the primitive and applied to its lerped vertices on
   replay (`Ps1Gpu::Squeeze`). Live rendering is unchanged.
 - **Only 3D moves.** A polygon with 2 or more GTE vertices (the `Widescreen2D` rule; the engine tracks
-  projections whenever `--interp` is on) is tagged `[1, 00D30000h]` before its packet. Only tagged
+  projections whenever `--interp` is on) is tagged `[1, 00D30000h]` before its packet (`[1, 00D30001h]`: a smoothed battle backdrop tile, docs/PGXP.md). Only tagged
   polygons are matched and lerped; sprites, portraits, text, windows, rectangles and lines are replayed
   exactly as in the latest frame. Lerping them paired wrong same-key partners and moved 2D by sub-frame
   amounts: portraits (often their lower half) and sprite limbs jittered at 120 fps, also in menus where

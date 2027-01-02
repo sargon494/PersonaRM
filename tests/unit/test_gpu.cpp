@@ -4,6 +4,8 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
@@ -546,10 +548,33 @@ static void TestWidescreenRules() {
     for (uint32_t p : {XY(-21, 60), XY(100, 63), XY(-20, 91), XY(101, 94)}) ws.NoteProjected(p);
     const uint32_t q1[4] = {XY(-21, 60), XY(39, 61), XY(-21, 75), XY(40, 77)}, q4[4] = {XY(40, 77), XY(100, 78), XY(40, 92), XY(101, 94)};
     const uint32_t q0[4] = {XY(10, 50), XY(30, 50), XY(10, 70), XY(30, 70)};
-    CHECK_EQ("split quad: 3D", ws.Is3D(q1, 4) && ws.Is3D(q4, 4), 1);
-    CHECK_EQ("one GTE corner: 2D", ws.Projected(q0[0]) && !ws.Is3D(q0, 4), 1);
+    CHECK_EQ("split quad: 3D", ws.Is3D(q1, 4, true) && ws.Is3D(q4, 4, true), 1);
+    CHECK_EQ("one GTE corner: 2D", ws.Projected(q0[0]) && !ws.Is3D(q0, 4, true), 1);
     const uint32_t q2[4] = {XY(30, 50), XY(10, 50), XY(30, 70), XY(10, 50)};  // a corner sent twice (dungeon light circle)
-    CHECK_EQ("one GTE corner twice: 2D", ws.Is3D(q2, 4), 0);
+    CHECK_EQ("one GTE corner twice: 2D", ws.Is3D(q2, 4, true), 0);
+    // Two GTE corners by chance do not make a sprite 3D; an untextured quad with two (the black frame of the IS arenas) is.
+    for (uint32_t p : {XY(236, 103), XY(212, 143)}) ws.NoteProjected(p);
+    const uint32_t legs[4] = {XY(236, 103), XY(212, 103), XY(236, 143), XY(212, 143)};
+    CHECK_EQ("sprite over two GTE points: 2D", ws.Is3D(legs, 4, true), 0);
+    CHECK_EQ("untextured, two GTE corners: 3D", ws.Is3D(legs, 4, false), 1);
+
+    // Battle backdrop: two bent tiles pan 0.3 px a frame, their corners in whole pixels. The drawn corners stay within
+    // 3/4 px of their pixels' centres, move more evenly than them, and shared corners stay together; nothing after 3D.
+    personarm::BackdropSmoother wall;
+    float x[4], y[4], x2[4], y2[4], last = 0, hop = 0, apart = 0, far = 0;
+    for (uint64_t frame = 1; frame <= 60; ++frame) {
+        const int dx = int(float(frame) * 0.3f);
+        const uint32_t a[4] = {XY(10 + dx, 20), XY(40 + dx, 22), XY(11 + dx, 50), XY(41 + dx, 52)};
+        const uint32_t b[4] = {a[1], XY(70 + dx, 25), a[3], XY(71 + dx, 55)};
+        CHECK_EQ("backdrop tiles", wall.Tile(a, 7, frame, x, y) && wall.Tile(b, 7, frame, x2, y2), 1);
+        apart = std::max({apart, std::fabs(x[1] - x2[0]), std::fabs(y[1] - y2[0]), std::fabs(x[3] - x2[2])});
+        far = std::max(far, std::fabs(x[0] - (float(10 + dx) + 0.5f)));
+        if (frame > 30) hop = std::max(hop, std::fabs(x[0] - last));
+        last = x[0];
+    }
+    CHECK_EQ("backdrop: no seam, near its pixels, even", apart == 0 && far <= 0.76f && hop < 0.6f, 1);
+    wall.Note3D(61);
+    CHECK_EQ("backdrop: not after the frame's first 3D", wall.Tile(legs, 7, 61, x, y), 0);
 
     // Safety net: a centred translucent box (dialogue window) is HUD; an off-centre translucent layer
     // 10..250 cannot be placed: fallback to 4:3 (nothing squeezed, GTE not widened), sticky for

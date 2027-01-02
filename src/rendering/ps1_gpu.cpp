@@ -615,7 +615,7 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
     f.dither = ((m_texpage >> 9) & 1) && (gouraud || (f.textured && !f.raw));
     // PGXP: every vertex's precise position and depth, from the GTE (live) or the log (replay).
     float gx[4], gy[4], gw[4], spx = 0, spy = 0;
-    bool precise = false;
+    bool precise = false, backdrop = false;
     if (m_pgxp) {
         precise = m_pgxp->PrecisePolygon(xyw, n, gx, gy, gw);
         static const char* why_path = std::getenv("PRM_PGXP_WHY");  // debug: why polygons fall back to native
@@ -638,6 +638,12 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
             m_sprite_fans.push_back({xyw[0], gx[0], gy[0]});
         }
         m_fan_prev = precise && n == 3 ? xyw[0] : 0xFFFFFFFFu;
+        if (precise || m_pgxp->Is3D(xyw, n, f.textured)) m_backdrop.Note3D(m_pgxp->FrameCount());
+        else if (n == 4 && f.textured &&
+                 m_backdrop.Tile(xyw, (m_texpage & 0x1FF) | uint32_t(f.clut) << 16, m_pgxp->FrameCount(), gx, gy)) {
+            precise = backdrop = true;
+            for (float& d : gw) d = 0;  // no depth: affine
+        }
         // Unsqueezed (widescreen off or in fallback; a squeezed one moves with Widescreen2D::AnchorSub below).
         if (!precise && n == 4 && f.textured && SpriteShift(xyw, spx, spy)) {
             precise = true;
@@ -660,8 +666,8 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
         }
     }
     m_prec_ready = false;
-    if (m_cmd_log && m_proj && !m_cmd_log->empty() && m_proj->Is3D(xyw, n)) {  // before the packet, the log's last entry
-        const uint32_t rec[2] = {1, kLog3D};
+    if (m_cmd_log && m_proj && !m_cmd_log->empty() && (backdrop || m_proj->Is3D(xyw, n, f.textured))) {  // before the packet, the log's last entry
+        const uint32_t rec[2] = {1, backdrop ? kLogBackdrop : kLog3D};
         m_cmd_log->insert(m_cmd_log->end() - std::ptrdiff_t(m_gp0_packet.size() + 1), rec, rec + 2);
     }
     float ex[4], sdy = 0;  // squeezed scene sprite: unrounded X; PGXP sprite shift: Y offset (see sub)
@@ -689,7 +695,7 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
         if (m_listener) m_listener->OnPrecise(gx, gy, gw, n);
     }
     // Texture filtering: textured 3D only (2D sprites, text and HUD stay nearest).
-    const bool filt = m_filter && f.textured && (m_filter_trk ? m_filter_trk->Is3D(xyw, n) : m_tag3d);
+    const bool filt = m_filter && f.textured && (m_filter_trk ? m_filter_trk->Is3D(xyw, n, true) : m_tag3d);
     m_tag3d = false;
     if (filt && m_listener) m_listener->OnTextureFilter(m_filter);
 

@@ -171,8 +171,9 @@ struct AutosaveClock {
     static constexpr int64_t kEvery = 60;  // seconds between map-change autosaves
     static constexpr uint32_t kTimed = 5 * 60 * 60;  // frames of play (InGame, not paused) to a timed one
     // Field (1), dungeon (0) or battle (& 0xFF == 2). The title screen is 4, with a level and area 0 in memory.
-    static bool InGame(uint32_t mode, uint32_t area, uint32_t level) {
-        return (mode <= 1 || (mode & 0xFFu) == 2) && area != 0xFFFF && level >= 1 && level <= 99;
+    // `game_over`: the area after a lost battle, never saved (it would replace the autosave from before the battle).
+    static bool InGame(uint32_t mode, uint32_t area, uint32_t level, uint32_t game_over = 0xFFFF) {
+        return area != game_over && (mode <= 1 || (mode & 0xFFu) == 2) && area != 0xFFFF && level >= 1 && level <= 99;
     }
     bool Due(uint32_t mode, uint32_t area, uint32_t level, int64_t now_s);  // once per emulated frame
     void Forget() { last_area = -1, played = 0; }  // a state was loaded: not a change of map, the count restarts

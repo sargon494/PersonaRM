@@ -4,6 +4,7 @@
 #include <vector>
 #include <array>
 #include <string>
+#include "rendering/backdrop.h"
 #include "loader/tim_parser.h"
 
 namespace personarm {
@@ -134,6 +135,7 @@ public:
     /// frame interpolator moves 3D only and leaves 2D (sprites, portraits, text) as drawn.
     void SetProjectionTracker(const Widescreen2D* t) { m_proj = t; }
     static constexpr uint32_t kLog3D = 0x00D30000u;
+    static constexpr uint32_t kLogBackdrop = 0x00D30001u;  // the same for a smoothed backdrop tile: it moves, unfiltered
     /// PGXP-style precision (docs/PGXP.md), display only; null = off (default). Polygons whose every vertex
     /// the tracker knows precisely (Widescreen2D::Precise) go to the draw listener's OnPrecise, and with a
     /// command log get an entry [1 + 3n, kLogPrecise | n, then per vertex x, y, w] before their 3D tag
@@ -271,6 +273,7 @@ private:
     // PGXP: this picture's character shadows (fan centre word, its precise point), for SpriteShift
     struct SpriteFan { uint32_t word; float x, y; };
     std::vector<SpriteFan> m_sprite_fans;
+    BackdropSmoother m_backdrop;
     uint32_t m_fan_prev = 0xFFFFFFFFu;  // first vertex of the last precise triangle
     bool SpriteShift(const uint32_t* xy, float& dx, float& dy) const;
     GpuDrawListener* m_listener = nullptr;

@@ -1,5 +1,6 @@
 #include "cpu/gte.h"
 #include "rendering/widescreen_2d.h"
+#include <cmath>
 #include <algorithm>
 
 namespace personarm {
@@ -295,10 +296,12 @@ void Gte::Rtp(int n, bool last) {
     Mat(0, m);
     Vec(n, v);
     CtrlVec(5, t);
+    double view[3];  // the view-space point in 1/4096 units, before MAC / IR / SZ drop the fraction (PGXP)
     for (int i = 0; i < 3; ++i) {
         int64_t acc = CheckMac(i + 1, t[i] * 0x1000);
         acc = CheckMac(i + 1, acc + m[i][0] * v[0]);
         acc = CheckMac(i + 1, acc + m[i][1] * v[1]);
+        view[i] = double(acc + m[i][2] * v[2]);
         SetMac(i + 1, acc + m[i][2] * v[2]);
     }
     SetIr(1, MAC(1), m_lm);
@@ -323,7 +326,21 @@ void Gte::Rtp(int n, bool last) {
     PushSxy(sx >> 16, sy >> 16);
     if (m_tracker) {
         m_tracker->NoteProjected(m_data[14]);
-        if (m_tracker->PreciseOn()) m_tracker->NotePrecise(m_data[14], sx, sy, m_data[19], uint32_t(m_projections - n));  // PGXP (display only)
+        if (m_tracker->PreciseOn()) {  // PGXP (display only)
+            // The GTE projects whole view units: a unit is a good part of a pixel on near scenery, so each vertex of a
+            // turning object stepped on its own and its textures shook. Project the unrounded point instead, unless the
+            // GTE saturated (then it is not the same point).
+            double ex = double(sx), ey = double(sy);
+            if (m_shift && view[2] > 0) {
+                const double k = double(m_ctrl[26] & 0xFFFF) * 65536.0 / view[2];
+                const double wide = m_ws_num != m_ws_den && !m_tracker->Fallback() ? double(m_ws_num) / double(m_ws_den) : 1.0;
+                const double px1 = view[0] * k * wide + double(static_cast<int32_t>(m_ctrl[24]));
+                const double py1 = view[1] * k + double(static_cast<int32_t>(m_ctrl[25]));
+                constexpr double kNear = 2 * 65536.0;
+                if (std::abs(px1 - ex) < kNear && std::abs(py1 - ey) < kNear) ex = px1, ey = py1;
+            }
+            m_tracker->NotePrecise(m_data[14], std::llround(ex), std::llround(ey), m_data[19], uint32_t(m_projections - n));
+        }
     }
     if (last) {
         const int64_t dq = SetMac0(q * static_cast<int16_t>(m_ctrl[27]) + static_cast<int32_t>(m_ctrl[28]));
