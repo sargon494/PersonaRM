@@ -139,6 +139,7 @@ void Sound(ui::Menu& m, P2Menu& p) {
 void Bindings(ui::Menu& m, P2Menu& p, bool pad) {
     auto& map = pad ? p.edit.gamepad : p.edit.keyboard;
     m.Header(pad ? "Controller" : "Controls", "Settings", pad ? "Choose an input, then press a button" : "Choose an input, then press a key");
+    if (pad && m.Slider("Vibration", &p.edit.vibration, 0, 100, 25, "%")) p.changed.push_back("input.vibration");
     for (const auto& [action, label] : kActions) {
         int code = 0;
         if (m.Bind(label, Joined(map[action], pad), pad, &code)) {
@@ -192,6 +193,7 @@ void CopySetting(const Settings& from, Settings& to, const std::string& serial, 
     else if (key == "video.window_mode") t.window_mode = v.window_mode;
     else if (key == "video.show_status_icons") t.show_status_icons = v.show_status_icons;
     else if (key == "audio.master_volume") to.audio.master_volume = from.audio.master_volume;
+    else if (key == "input.vibration") to.vibration = from.vibration;
     else if (key == "audio.mute") to.audio.mute = from.audio.mute;
     else if (key == "pause_on_focus_loss") to.pause_on_focus_loss = from.pause_on_focus_loss;
     else if (key == "general.achievements") to.achievements = from.achievements;

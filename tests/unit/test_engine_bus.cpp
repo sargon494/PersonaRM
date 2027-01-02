@@ -229,6 +229,29 @@ static void TestPadScript(Engine& e) {
     CHECK(poll() == 0xFFFF);
 }
 
+// The pad as a DualShock: config mode and motor mapping (what both games send at boot), then the motor bytes of 42h.
+static void TestDualShockMotors(Engine& e) {
+    auto xfer = [&](std::vector<uint8_t> tx) {
+        std::vector<uint8_t> rx;
+        e.Write(0x1F80104A, 0x0003, 2);
+        for (uint8_t b : tx) { e.Write(0x1F801040, b, 1); rx.push_back(static_cast<uint8_t>(e.Read(0x1F801040, 1))); }
+        e.Write(0x1F80104A, 0, 2);
+        return rx;
+    };
+    using B = std::vector<uint8_t>;
+    CHECK(xfer({1, 0x45, 0, 0, 0}) == (B{0xFF, 0xFF, 0xFF, 0xFF, 0xFF}));  // config commands need config mode
+    CHECK(xfer({1, 0x43, 0, 1, 0}) == (B{0xFF, 0x41, 0x5A, 0xFF, 0xFF}));  // answers as a digital read
+    CHECK(xfer({1, 0x45, 0, 0, 0, 0, 0, 0, 0}) == (B{0xFF, 0xF3, 0x5A, 1, 2, 0, 2, 1, 0}));
+    CHECK(xfer({1, 0x4D, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0xFF}) == (B{0xFF, 0xF3, 0x5A, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF}));
+    CHECK(xfer({1, 0x4D, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF}) == (B{0xFF, 0xF3, 0x5A, 1, 0, 0xFF, 0xFF, 0xFF, 0xFF}));
+    xfer({1, 0x44, 0, 1, 3, 0, 0, 0, 0});  // asking for analog mode: the pad stays digital
+    xfer({1, 0x43, 0, 0, 0, 0, 0, 0, 0});  // leave config mode
+    CHECK(xfer({1, 0x42, 0, 0xFF, 0x80}) == (B{0xFF, 0x41, 0x5A, 0xFF, 0xFF}));
+    CHECK(e.Pad().small_motor == 1 && e.Pad().large_motor == 0x80);
+    xfer({1, 0x42, 0, 0, 0});
+    CHECK(e.Pad().small_motor == 0 && e.Pad().large_motor == 0);
+}
+
 // SIO0 /ACK -> IRQ7 (libpad waits on it), JOY_CTRL acknowledge, and "no memory card" (0x81 unanswered).
 static void TestSio0AckAndNoCard(Engine& e) {
     e.Write(0x1F801070, 0, 4);
@@ -270,6 +293,7 @@ int main() {
     TestMdecDmaAndRamStall(e);
     TestSystemCnfStack();
     TestPadScript(e);
+    TestDualShockMotors(e);
     TestSio0AckAndNoCard(e);
     e.Shutdown();
     std::puts("unit_test_engine_bus: all checks passed");

@@ -109,7 +109,8 @@ No basta con mapear teclas a botones del mando; debe sentirse un juego de PC nat
   - Iconos de teclas (`E`, `Space`, `Tab`, `ESC`) en cuanto el usuario toca una tecla o mueve el ratón.
 
 ### C. Características Hápticas
-- Vibración sutil al contactar demonios exitosamente, recibir golpes críticos o al invocar Personas.
+- Vibración: la propia del juego (motores del DualShock), con intensidad ajustable (`input.vibration`, ver
+  [SETTINGS.md](SETTINGS.md)). No se añade vibración que el juego no tenga.
 
 ---
 

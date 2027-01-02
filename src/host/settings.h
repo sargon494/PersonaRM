@@ -82,6 +82,9 @@ struct Settings {
     /// input.glyphs: the games' PS1 button icons drawn as the player's controller buttons (docs/CONTROLLER_GLYPHS.md):
     /// auto (from the connected gamepad; keyboard or unknown = the original icons) | playstation | xbox | nintendo | off.
     std::string glyphs = "auto";
+    /// input.vibration: strength of the game's controller vibration, percent; 0 = off. The game has its own
+    /// Config "Vibration" switch (on by default), which this does not override.
+    int vibration = 50;
     std::map<std::string, GameSettings> games;
     JsonValue raw = JsonValue::MakeObject();  // the document as read: unknown keys survive a write
 };

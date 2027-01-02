@@ -236,6 +236,12 @@ int main() {
     CHECK(p.w == 1704 && p.h == 960);
     // Controller glyphs (input.glyphs): setting, flag, layout by gamepad type, glyph by mapped button, placement.
     CHECK(DefaultSettings().glyphs == "auto");
+    {
+        std::vector<std::string> vw;
+        CHECK(DefaultSettings().vibration == 50);
+        const Settings v = ParseSettings(R"({"input":{"vibration":0}})", &vw);
+        CHECK(v.vibration == 0 && ParseSettings(DumpSettings(v), &vw).vibration == 0 && vw.empty());
+    }
     w.clear();
     {
         const Settings gx = ParseSettings(R"({"input":{"glyphs":"xbox"}})", &w);

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace personarm::host {
@@ -80,6 +81,10 @@ Rect FmvSourceRect(const std::string& fill, int tex_w, int tex_h, int aw, int ah
 /// Rows [top, bottom) of a w x h 0xAABBGGRR picture holding a pixel brighter than near-black (MDEC noise
 /// ignored); top == bottom when it is all black.
 void ContentRows(const std::vector<uint32_t>& rgba, int w, int h, int& top, int& bottom);
+
+/// The PS1 pad's motors as SDL_RumbleGamepad's {low, high} frequency strengths: the large motor (0-255) is the
+/// low-frequency one, the small motor (on/off) the high one; both scaled by input.vibration (0-100).
+std::pair<uint16_t, uint16_t> RumbleStrength(uint8_t small_motor, uint8_t large_motor, int percent);
 
 /// input.glyphs (docs/CONTROLLER_GLYPHS.md): the controller whose glyphs replace the games' PS1 button icons.
 /// playstation / xbox / nintendo are kept; auto picks from `pad_type` (SDL_GetGamepadStringForType of the first
