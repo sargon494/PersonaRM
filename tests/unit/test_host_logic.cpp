@@ -372,6 +372,35 @@ int main() {
         fs::remove_all(dir);
     }
 
+    // Battle speed keeps the sound: a 441 Hz tone at x3 lasts a third, at the same pitch and volume and without clicks,
+    // going in and out of it included; normal speed passes the sound on untouched.
+    for (double speed : {1.01, 1.6, 2.0, 3.0}) {
+        SpeedUpAudio s;
+        std::vector<int16_t> out;
+        int t = 0;
+        const auto frames = [&](int n, double sp) {
+            const size_t before = out.size() / 2;
+            while (n--) {
+                std::vector<int16_t> pcm;
+                for (int i = 0; i < 735; ++i, ++t) pcm.insert(pcm.end(), 2, int16_t(10000 * std::sin(t * 6.283185307 / 100)));
+                s.Process(pcm, sp);
+                out.insert(out.end(), pcm.begin(), pcm.end());
+            }
+            return int(out.size() / 2 - before);
+        };
+        CHECK(frames(10, 1) == 7350);
+        const int fast = frames(300, speed);
+        CHECK(std::abs(fast - 300 * 735 / speed) < 4000);
+        CHECK(frames(10, 1) >= 7350 - 2000 && frames(10, 1) == 7350);
+        int ups = 0, jump = 0, peak = 0;
+        for (size_t i = 2; i < out.size(); i += 2) {
+            ups += out[i - 2] < 0 && out[i] >= 0;
+            jump = std::max(jump, std::abs(out[i] - out[i - 2]));
+            if (i > out.size() / 4 && i < out.size() / 2) peak = std::max(peak, std::abs(int(out[i])));
+        }
+        CHECK(std::abs(ups - int(out.size() / 200)) <= 2 && jump < 800 && peak > 9000);
+    }
+
     std::puts("test_host_logic: OK");
     return 0;
 }

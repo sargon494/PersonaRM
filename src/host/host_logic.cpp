@@ -282,6 +282,52 @@ int FrameSpeed(bool fast_forward, int ff_max, bool in_battle, int battle_speed) 
     return in_battle ? std::clamp(battle_speed, 1, 3) : 1;
 }
 
+void SpeedUpAudio::Process(std::vector<int16_t>& pcm, double speed) {
+    constexpr size_t kFade = 441, kPiece = 1764, kSeek = 661;  // stereo samples
+    if (speed <= 1 && m_in.empty()) return;
+    m_in.insert(m_in.end(), pcm.begin(), pcm.end());
+    pcm.clear();
+    if (m_tail.empty()) {  // the first piece starts right where normal speed ended
+        if (m_in.size() < 2 * kFade) return;
+        m_tail.assign(m_in.begin(), m_in.begin() + 2 * kFade);
+    }
+    const auto fade_to = [&](size_t at) {
+        for (size_t i = 0; i < 2 * kFade; ++i) {
+            const int k = int(i / 2);
+            pcm.push_back(int16_t((m_tail[i] * (int(kFade) - k) + m_in[2 * at + i] * k) / int(kFade)));
+        }
+    };
+    const auto best = [&] {  // the offset whose wave is the most like the tail's (normalized correlation, every 4th sample)
+        size_t at = 0;
+        double top = -1e30;
+        for (size_t o = 0; o < kSeek; ++o) {
+            double dot = 0, energy = 1;
+            for (size_t i = 0; i < 2 * kFade; i += 8) {
+                const double a = m_tail[i] + m_tail[i + 1], b = m_in[2 * (o + i / 2)] + m_in[2 * (o + i / 2) + 1];
+                dot += a * b, energy += b * b;
+            }
+            if (const double c = dot / std::sqrt(energy); c > top) top = c, at = o;
+        }
+        return at;
+    };
+    if (speed <= 1) {
+        if (m_in.size() < 2 * (kSeek + kFade)) { pcm.swap(m_in), Reset(); return; }
+        const size_t at = best();
+        fade_to(at);
+        pcm.insert(pcm.end(), m_in.begin() + ptrdiff_t(2 * (at + kFade)), m_in.end());
+        return Reset();
+    }
+    const size_t step = size_t(speed * double(kPiece)), need = std::max(step, kSeek + kPiece + kFade);
+    while (m_in.size() >= 2 * need) {
+        const size_t at = std::equal(m_tail.begin(), m_tail.end(), m_in.begin()) ? 0 : best();
+        fade_to(at);
+        const auto p = m_in.begin() + ptrdiff_t(2 * at);
+        pcm.insert(pcm.end(), p + 2 * kFade, p + 2 * kPiece);
+        m_tail.assign(p + 2 * kPiece, p + 2 * (kPiece + kFade));
+        m_in.erase(m_in.begin(), m_in.begin() + ptrdiff_t(2 * step));
+    }
+}
+
 std::vector<double> PresentPhases(double hz, uint64_t frame) {
     std::vector<double> out;
     const double h = hz > 0 ? hz : 60;

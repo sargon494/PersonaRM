@@ -1772,7 +1772,7 @@ impl App {
                             dirty |= ui.selectable_value(&mut s.battle_speed, n, format!("x{n}")).changed();
                         }
                     });
-                    hint(ui, "Faster battles; the sound is muted above x1.");
+                    hint(ui, "Faster battles; the music and sounds speed up with them.");
                 });
                 grid_row(ui, "Movies", |ui| {
                     dirty |= ui.checkbox(&mut s.skip_fmv, "Skip movies").changed();

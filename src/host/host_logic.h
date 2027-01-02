@@ -229,8 +229,20 @@ struct HostOptions {
 bool ParseHostArgs(int argc, const char* const* argv, HostOptions& out);
 
 /// Emulated frames per 1/60 s: held fast-forward wins (ff_max), else battle_speed (1..3) while in battle, else 1.
-/// Above 1 the host shows one picture in that many and drops the sound, as fast-forward always did.
+/// Above 1 the host shows one picture in that many; battle_speed keeps the sound (SpeedUpAudio), fast-forward drops it.
 int FrameSpeed(bool fast_forward, int ff_max, bool in_battle, int battle_speed);
+
+/// 44.1 kHz stereo sound played `speed` times faster at its own pitch: 40 ms pieces, each taken speed x 40 ms after the
+/// one before, moved by up to 15 ms to where its wave lines up with the end of that one, and faded over 10 ms.
+class SpeedUpAudio {
+public:
+    /// Replaces pcm with what to play now. speed 1 passes it on, after joining it to a faster stretch that just ended.
+    void Process(std::vector<int16_t>& pcm, double speed);
+    void Reset() { m_in.clear(), m_tail.clear(); }
+
+private:
+    std::vector<int16_t> m_in, m_tail;  // not played yet; what would follow the last piece, to fade from
+};
 
 /// --record-input: turns the pad mask of each emulated frame into --input-script lines.
 class InputRecorder {

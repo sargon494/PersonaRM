@@ -546,6 +546,7 @@ int main(int argc, char** argv) {
     // Fast-forward (held): up to fast_forward_max emulated frames per 1/60 s, one picture each, audio dropped.
     const int ff_max = std::clamp(cfg.video.fast_forward_max, 2, 16);
     uint64_t ff_frames = 0;
+    host::SpeedUpAudio speed_up;  // battle_speed
     // battle_speed: the same, automatically, while the scene mode says battle (game.<serial>.battle_speed).
     int battle_speed = game.battle_speed > 1 ? game.battle_speed : 1;  // F2 changes it live
     const uint32_t scene_mode_addr = SceneModeAddress(engine.StateDiscId());
@@ -939,7 +940,11 @@ int main(int argc, char** argv) {
 
         engine.TakeAudio(pcm);
         audio_samples += pcm.size();
-        if (audio && !pcm.empty() && speed == 1) {  // fast-forward / battle speed: dropped (no pitched or broken audio)
+        if (ff) pcm.clear(), speed_up.Reset();  // fast-forward: dropped
+        else if (speed == 1 || !audio) speed_up.Process(pcm, speed);
+        else  // the full speed with 150 ms queued, less when the PC falls behind it: the sound follows what it reaches
+            speed_up.Process(pcm, 1.01 + (speed - 1.01) * std::min(1.0, SDL_GetAudioStreamQueued(audio) / (0.15 * 44100 * 4)));
+        if (audio && !pcm.empty()) {
             // Keep latency bounded if the emulator ran ahead of the device clock (> 0.25 s queued).
             if (SDL_GetAudioStreamQueued(audio) > 44100 * 4 / 4) SDL_ClearAudioStream(audio);
             SDL_PutAudioStreamData(audio, pcm.data(), int(pcm.size() * sizeof(int16_t)));
