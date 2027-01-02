@@ -353,10 +353,62 @@ void Ps1Gpu::WriteGP0(uint32_t word) {
     }
 }
 
+static int32_t SignExtend11(uint32_t v) {
+    return static_cast<int32_t>((v & 0x7FF) << 21) >> 21;
+}
+
+// The battle menus hold a closing or opening window for half a second as a picture: a copy of its part of the frame
+// (80h, to VRAM below the frames) drawn every frame as a 15-bit sprite. The window is squeezed in the frame, so the copy
+// took backdrop beside it and cut it short, and the sprite was squeezed again; and a sprite samples the 1x VRAM. The copy
+// takes the squeezed window instead, and the sprite becomes a copy back of the same pixels (true: the packet changed).
+bool Ps1Gpu::HeldWindow() {
+    auto& p = m_gp0_packet;
+    const uint8_t cmd = uint8_t(p[0] >> 24);
+    if (cmd != 0x64 && !(cmd >= 0x80 && cmd <= 0xBF) && cmd != 0x02) return false;
+    const bool wide = m_ws2d && m_ws2d->Wide();
+    if (!wide && m_scale == 1 && !m_listener) return false;
+    if (cmd == 0x64) {  // opaque, textured, any size
+        if (m_held.empty() || p.size() < 4 || ((m_texpage >> 7) & 3) != 2 || (m_texpage & 0x3000) || m_texwindow || (p[0] & 0xFFFFFF) != 0x808080) return false;
+        const int32_t tx = int32_t(m_texpage & 15) * 64 + int32_t(p[2] & 0xFF), ty = int32_t(m_texpage >> 4 & 1) * 256 + int32_t(p[2] >> 8 & 0xFF);
+        for (const Held& h : m_held) {
+            if (h.x != tx || h.y != ty || h.w != int32_t(p[3] & 0x3FF) || h.h != int32_t(p[3] >> 16 & 0x1FF)) continue;
+            int32_t x[2] = {SignExtend11(p[1]) + m_drawing.offset_x, 0};
+            const int32_t y = SignExtend11(p[1] >> 16) + m_drawing.offset_y;
+            x[1] = x[0] + h.w;
+            if (h.num != h.den) Widescreen2D::SqueezeX(x, 2, (m_drawing.x1 + m_drawing.x2 + 1) / 2, h.num, h.den, true);
+            if (x[0] < m_drawing.x1 || x[1] > m_drawing.x2 + 1 || y < m_drawing.y1 || y + h.h > m_drawing.y2 + 1) return false;
+            p = {0x80000000u, uint32_t(h.x) | uint32_t(h.y) << 16, uint32_t(x[0]) | uint32_t(y) << 16, uint32_t(x[1] - x[0]) | uint32_t(h.h) << 16};
+            return true;
+        }
+        return false;
+    }
+    // A fill, copy or upload over a held window ends it.
+    const uint32_t at = p[cmd >= 0x80 && cmd < 0xA0 ? 2 : 1], size = p[cmd >= 0x80 && cmd < 0xA0 ? 3 : 2];
+    const int32_t dx = at & 0x3FF, dy = at >> 16 & 0x1FF, w = size & 0x3FF, h = size >> 16 & 0x1FF;
+    m_held.erase(std::remove_if(m_held.begin(), m_held.end(), [&](const Held& o) {
+        return dx < o.x + o.w && o.x < dx + w && dy < o.y + o.h && o.y < dy + h;
+    }), m_held.end());
+    const int32_t fw = m_drawing.x2 - m_drawing.x1 + 1, sx = p[1] & 0x3FF, sy = p[1] >> 16 & 0x1FF;
+    if (cmd < 0x80 || cmd >= 0xA0 || fw < 256 || fw > 320 || dy < 256 || sy + h > 240 || w == 0 || w > 256) return false;
+    const int32_t left = sx / fw * fw;  // the frame buffer copied from
+    if (left + fw > 640 || sx - left <= 4 || sx + w >= left + fw - 4) return false;  // inside a frame, off its edges: a window
+    Held o;
+    o.x = dx, o.y = dy, o.w = w, o.h = h;
+    if (wide) o.num = m_ws2d->Num(), o.den = m_ws2d->Den();
+    m_held.push_back(o);
+    if (!wide) return false;
+    int32_t x[2] = {sx, sx + w};
+    Widescreen2D::SqueezeX(x, 2, left + fw / 2, o.num, o.den, true);
+    p[1] = uint32_t(x[0]) | uint32_t(sy) << 16, p[3] = uint32_t(x[1] - x[0]) | uint32_t(h) << 16;
+    return true;
+}
+
 void Ps1Gpu::ExecuteGP0Command() {
+    if (!m_gp0_packet.empty() && (m_gp0_packet[0] >> 24 == 0xE3 || m_gp0_packet[0] >> 30 == 2)) m_grow_known = false;  // a frame or new VRAM
     if (m_gp0_packet.empty()) return;
     uint32_t w0 = m_gp0_packet[0];
     uint8_t cmd = (w0 >> 24) & 0xFF;
+    if (HeldWindow()) w0 = m_gp0_packet[0], cmd = uint8_t(w0 >> 24);
     if (m_cmd_log && !(cmd >= 0xC0 && cmd <= 0xDF)) {
         LogWords(m_gp0_packet.data(), m_gp0_packet.size());
         if (cmd >= 0xA0 && cmd <= 0xBF) m_log_upload = m_cmd_log->size() - m_gp0_packet.size() - 1;
@@ -565,9 +617,6 @@ uint32_t Ps1Gpu::Gp0CommandWords(uint8_t cmd) {
 // Fixed-point UV steps per scaled pixel on the scaled target (sub-texel precision).
 static constexpr int32_t kSubUv = 256;
 
-static int32_t SignExtend11(uint32_t v) {
-    return static_cast<int32_t>((v & 0x7FF) << 21) >> 21;
-}
 
 Ps1Gpu::Vertex Ps1Gpu::ParseVertex(uint32_t xy_word, uint32_t color_word) const {
     Vertex vtx;
@@ -697,7 +746,8 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
     // Texture filtering: textured 3D only (2D sprites, text and HUD stay nearest).
     const bool filt = m_filter && f.textured && (m_filter_trk ? m_filter_trk->Is3D(xyw, n, true) : m_tag3d);
     m_tag3d = false;
-    if (filt && m_listener) m_listener->OnTextureFilter(m_filter);
+    const bool grow = filt && GrowsCutout();
+    if (filt && m_listener) m_listener->OnTextureFilter(m_filter | (grow ? kFilterGrow : 0));
 
     // psx-spx "GPU Render Polygon Commands": a quad is drawn as triangles (v0,v1,v2) and (v1,v2,v3).
     // Scaled pass first so that it samples the same VRAM the 1x pass starts from.
@@ -710,6 +760,7 @@ void Ps1Gpu::DrawPolygon(uint8_t cmd) {
             UvLimits(px, py, pu, pv, n, f.lim);
             f.uv_limit = true;
             f.filter = filt && !m_hook ? m_filter : 0;  // HD replacements keep their own sampling
+            f.grow = grow;
         }
         for (int i = 0; i < n; ++i) {
             hv[i] = v[i];
@@ -1068,6 +1119,19 @@ uint16_t Ps1Gpu::FetchTexel(int32_t u, int32_t v, uint32_t fu, uint32_t fv, uint
     return texel;
 }
 
+// The gears of an EP battle: the round texture of their top ends 1.5 texels inside the teeth, so the black behind showed
+// in a ring around it (at 1x too). Its cut-out is drawn 2 texels larger. By the texture's content: a fence or a plant
+// would only get fatter.
+bool Ps1Gpu::GrowsCutout() {
+    if ((m_texpage & 0x19F) != 0x9E || m_drawing.x2 - m_drawing.x1 > 320) return false;  // 8-bit, page (896, 256)
+    if (m_grow_known) return m_grow_on;
+    uint64_t h = 0xCBF29CE484222325ull;  // FNV-1a of a quarter of the disc: u 0..63, v 65..126
+    for (uint32_t y = 65; y <= 126; ++y)
+        for (uint32_t x = 0; x < 32; ++x) h = (h ^ m_vram[(256 + y) * PS1_VRAM_WIDTH + 896 + x]) * 0x100000001B3ull;
+    m_grow_known = true;
+    return m_grow_on = h == 0xEE598003989A8355ull;
+}
+
 // Texture filtering (SetTextureFilter) at the fine sample u, v (1/(256 s) texels, half-texel shifted as PlotPixel's):
 // texels after the CLUT, bilinear (kFilterMip: at up to 4 x 4 points over the pixel's footprint), each tap clamped
 // to the polygon's texel limits and wrapped by the texture window as a nearest sample. Transparent texels are left
@@ -1097,7 +1161,23 @@ bool Ps1Gpu::FilteredTexel(int32_t s, int32_t u, int32_t v, const DrawFlags& f, 
                 c[3] += w;
             }
         }
-    if (acc[0][3] + acc[1][3] < 0.5f * float(nx * ny)) return false;
+    if (acc[0][3] + acc[1][3] < 0.5f * float(nx * ny)) {
+        if (!f.grow) return false;
+        std::fill(&acc[0][0], &acc[0][0] + 8, 0.f);
+        const int32_t bu = int32_t(std::floor(cu + 0.5f)), bv = int32_t(std::floor(cv + 0.5f));
+        for (int32_t tv = bv - 2; tv <= bv + 2; ++tv)
+            for (int32_t tu = bu - 2; tu <= bu + 2; ++tu) {
+                const float du = float(tu) - cu, dv = float(tv) - cv, w = kGrow * kGrow - du * du - dv * dv;
+                if (w <= 0) continue;
+                const uint16_t tx = f.uv_limit ? FetchTexel(std::clamp(tu, f.lim[0], f.lim[1]), std::clamp(tv, f.lim[2], f.lim[3]), 0, 0, 1, f.clut)
+                                               : FetchTexel(tu, tv, 0, 0, 1, f.clut);
+                if (!tx) continue;
+                float* c = acc[tx >> 15];
+                for (int e = 0; e < 3; ++e) c[e] += w * float((tx >> (5 * e)) & 0x1F);
+                c[3] += w;
+            }
+        if (acc[0][3] + acc[1][3] <= 0) return false;
+    }
     const int c = acc[1][3] > acc[0][3];
     stp = uint16_t(c << 15);
     for (int e = 0; e < 3; ++e) t8[e] = int32_t(acc[c][e] / acc[c][3] * 8.0f + 0.5f);

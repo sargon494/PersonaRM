@@ -126,6 +126,10 @@ kept 2 frames), and the software rasterizer looks up the GP0 vertex words of eac
 | scene sprite | textured 2D after a 3D primitive in the stream (the ordering table interleaves it with the 3D): field and battle characters are flat quads placed at a projected point. An opaque untextured polygon drawn right after a piece and inside it makes that piece's texture HUD (the Innocent Sin dungeon compass: ring drawn right after the floor, player marker inside it; a character has no untextured pieces) | X squeezed by 4H/3W (3/4 at 16:9, the GTE factor) around one anchor per character: consecutive pieces within 16 px of each other are one character, unless a piece with another palette pair (CLUT >> 1: two 16-colour palettes side by side) lies over another shadow fan: then it starts the next character, so a party bunched up while running is not merged (a corpse's blood pool, with no shadow of its own, stays with the corpse); the anchor is the centre of the character's shadow (a GTE triangle fan drawn shortly before, under the pieces) or else the first piece's centre. Every piece keeps its offset from the anchor scaled by num/den, so arms and heads stay on the body |
 | HUD | any other 2D: after a non-drawing GP0 command (texpage, upload, fill, copy), after a line or an untextured 2D primitive | X squeezed toward the centre of the drawing area: the 4:3 layout sits in the middle of the wide picture |
 
+A battle menu window that opens or closes is held for half a second as a picture: a VRAM copy of its part of the frame,
+drawn back as a 15-bit sprite. `Ps1Gpu::HeldWindow` copies the window where it was drawn (squeezed) and turns the sprite
+into a copy back, so it is neither cut nor squeezed twice, and keeps the high resolution.
+
 Textured 2D keeps its scene-sprite / HUD decision per texture (texpage + CLUT): it flips only after the
 stream has disagreed for 8 frames in a row, so a portrait or a font never alternates between two places.
 

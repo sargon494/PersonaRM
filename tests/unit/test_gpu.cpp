@@ -703,7 +703,35 @@ static void TestEdgeGlow() {
     CHECK_EQ("HUD does not light the void", glow() && at(300, 130) == (set[130 * 320 + 300] & 0xFFFFFF) && at(290, 60) == (set[60 * 320 + 290] & 0xFFFFFF), true);
 }
 
+// A battle menu window held as a picture (Ps1Gpu::HeldWindow): the game copies its 4:3 place from the frame below the
+// frame buffers and draws that as a 15-bit sprite. In widescreen the window must come back exactly as it was, whole.
+static void TestHeldWindow() {
+    Ps1Gpu gpu;
+    personarm::Widescreen2D ws(3, 4);
+    gpu.SetWidescreen2D(&ws);
+    const auto frame = [&](bool held) {
+        Send(gpu, {0x02000000, XY(0, 0), XY(320, 240), 0xE3000000, 0xE4000000 | 319 | (239 << 10), 0xE5000000});
+        for (uint32_t v : {XY(40, 0), XY(300, 0), XY(40, 239)}) ws.NoteProjected(v);
+        Send(gpu, {0x20808080, XY(40, 0), XY(300, 0), XY(40, 239)});
+        if (held) Send(gpu, {0xE1000000 | 0x110, 0x64808080, XY(14, 34), 40 << 8, XY(76, 20)});
+        else Send(gpu, {0xE1000000, 0x60F80000, XY(14, 34), XY(70, 20), 0x600000F8, XY(84, 34), XY(6, 20)});  // a window, its right edge red
+    };
+    frame(false);
+    std::vector<uint16_t> row;
+    for (int x = 0; x < 320; ++x) row.push_back(gpu.ReadVram(uint32_t(x), 40));
+    Send(gpu, {0x80000000, XY(14, 34), XY(0, 296), XY(76, 20)});
+    frame(true);
+    int same = 0, red = 0;
+    for (int x = 0; x < 320; ++x) same += gpu.ReadVram(uint32_t(x), 40) == row[size_t(x)], red += row[size_t(x)] == 0x1F;
+    CHECK_EQ("held window: as drawn", same, 320);
+    CHECK_EQ("held window: its right edge was there", red > 0, 1);
+    Send(gpu, {0xA0000000, XY(0, 296), XY(2, 1), 0x7FFF7FFF});  // something else is uploaded there: an ordinary sprite again
+    frame(true);
+    CHECK_EQ("held window: over", gpu.ReadVram(50, 34), 0x7FFF);
+}
+
 int main() {
+    TestHeldWindow();
     TestEdgeGlow();
     TestWidescreenKeepWidth();
     TestWidescreen2D();

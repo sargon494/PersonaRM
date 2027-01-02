@@ -22,6 +22,7 @@ constexpr uint32_t kTex = 1, kRaw = 2, kDither = 4, kPassOpaque = 8, kPassSemi =
 constexpr uint32_t kUvLimit = 128;  // texel limits (Ps1Gpu::UvLimits): u in attr[0] bits 16-31, v in attr[1] bits 16-31
 constexpr uint32_t kBlend = 1u << 14, kBlit = 1u << 15, kExact = 1u << 16;
 constexpr uint32_t kFilter = 1u << 17, kFilterMip = 1u << 18;  // Ps1Gpu::SetTextureFilter (kSmooth, kMip)
+constexpr uint32_t kGrow = 1u << 20;  // kFilter: the cut-out drawn larger (Ps1Gpu::GrowsCutout)
 constexpr uint32_t kTrue = 1u << 19;  // SetTrueColor
 
 const char* kShaderVs = R"(
@@ -132,7 +133,22 @@ float4 main(VOut i) : SV_Target {
                 else if (t != 0u) acc0 += c;
             }
         }
-        if (acc0.w + acc1.w < 0.5 * float(nx * ny)) discard;
+        if (acc0.w + acc1.w < 0.5 * float(nx * ny)) {
+            if ((fl & 0x100000u) == 0u) discard;
+            acc0 = 0, acc1 = 0;
+            int2 b = int2(floor(tc + 0.5));
+            [loop] for (int e = 0; e < 25; ++e) {
+                int2 q = b + int2(e % 5 - 2, e / 5 - 2);
+                float2 o = float2(q) - tc;
+                float w = 2.25 * 2.25 - dot(o, o);
+                if (w <= 0.0) continue;
+                uint t = fetch(q.x, q.y, tp, clut, tw, fl, wx, wy, ppw, uo);
+                float4 c = float4(float(t & 31u), float((t >> 5) & 31u), float((t >> 10) & 31u), 1.0) * w;
+                if ((t >> 15) != 0u) acc1 += c;
+                else if (t != 0u) acc0 += c;
+            }
+            if (acc0.w + acc1.w <= 0.0) discard;
+        }
         stp = acc1.w > acc0.w ? 1u : 0u;
         float4 a = stp != 0u ? acc1 : acc0;
         if ((fl & 8u) && stp != 0u) discard;
@@ -553,7 +569,7 @@ void GpuRenderer::OnSqueeze(const int32_t* x, int n, const float* exact, float d
 void GpuRenderer::OnTextureFilter(int mode) {
     Pending& p = m_pending;
     if (!p.on || p.rect || !p.tex || m_s < 2 || p.hd_tex >= 0) return;  // HD replacements keep their own sampling
-    p.attr[3] |= kFilter | (mode == Ps1Gpu::kFilterMip ? kFilterMip : 0);
+    p.attr[3] |= kFilter | ((mode & 3) == Ps1Gpu::kFilterMip ? kFilterMip : 0) | (mode & Ps1Gpu::kFilterGrow ? kGrow : 0);
 }
 
 void GpuRenderer::OnPrecise(const float* x, const float* y, const float* w, int n) {

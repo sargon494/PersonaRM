@@ -161,6 +161,8 @@ public:
     /// window, transparent texels left out (drawn where they cover under half); kFilterMip: also averaged over the
     /// pixel's footprint where the texture is minified. 2D (sprites, text, HUD) stays nearest. Off by default.
     static constexpr int kFilterOff = 0, kFilterSmooth = 1, kFilterMip = 2;
+    static constexpr int kFilterGrow = 4;  // OnTextureFilter, with the mode: GrowsCutout
+    static constexpr float kGrow = 2.25f;  // texels
     void SetTextureFilter(int mode, const Widescreen2D* tracker) { m_filter = mode, m_filter_trk = tracker; }
 
     /// Texture dump / replacement (rendering/vram_texture_hook.h); null = off (default), no effect on VRAM.
@@ -218,6 +220,7 @@ private:
         uint16_t clut = 0;     // CLUT attribute (X/16 in bits 0-5, Y in bits 6-14)
         bool uv_limit = false; // scaled polygon: fine samples clamped to the texels lim (UvLimits)
         int32_t lim[4] = {0, 255, 0, 255};
+        bool grow = false;     // with filter: GrowsCutout
         int filter = 0;        // scaled pass: SetTextureFilter mode
         float grad[4] = {};    // kFilterMip: du/dx, dv/dx, du/dy, dv/dy in texels per target pixel
     };
@@ -273,6 +276,11 @@ private:
     // PGXP: this picture's character shadows (fan centre word, its precise point), for SpriteShift
     struct SpriteFan { uint32_t word; float x, y; };
     std::vector<SpriteFan> m_sprite_fans;
+    struct Held { int32_t x, y, w, h, num = 1, den = 1; };  // a window's picture in VRAM, as the game sizes it
+    std::vector<Held> m_held;
+    bool HeldWindow();
+    bool GrowsCutout();
+    bool m_grow_known = false, m_grow_on = false;
     BackdropSmoother m_backdrop;
     uint32_t m_fan_prev = 0xFFFFFFFFu;  // first vertex of the last precise triangle
     bool SpriteShift(const uint32_t* xy, float& dx, float& dy) const;

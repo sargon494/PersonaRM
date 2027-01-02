@@ -187,6 +187,9 @@ See [PGXP.md](PGXP.md).
 
 ## Texture filtering (`--texture-filter`)
 
+One cut-out is drawn 2 texels larger, known by its content (`Ps1Gpu::GrowsCutout`): the round top of the gears in an EP
+battle ends 1.5 texels inside the teeth, and the black behind showed as a ring around it (at 1x too).
+
 `video.texture_filter` `smooth` / `smooth_mip`, at 2x or more: textured 3D polygons (the projection tracker's
 `Is3D`; a replay GPU uses the command log's 3D tags) get `GpuDrawListener::OnTextureFilter`, which sets
 `kFilter` (+ `kFilterMip`) in the vertex flags. The pixel shader then samples four texels around the texel
