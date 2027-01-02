@@ -637,7 +637,7 @@ age) loads it as Load state loads a slot, with the same checks.
 - **When**: on a new map (at most once a minute, written as the map loads), after 5 minutes of play (paused time does
   not count; the count starts again after a load or Reset) and on quitting. A timed save waits up to 30 seconds for a
   moment where its pause does not show: a new map, a menu, a town or scene, or the pause menu.
-- **A game in progress** (SMT IV USA): from the first field walked or battle, through field menus, towns and scenes,
+- **A game in progress** (SMT IV and Apocalypse, both USA): from the first field walked or battle, through field menus, towns and scenes,
   until the hero dies. Not in the title menu, before New Game or Load Game, or in a new game before its first field or
   battle. After a game over nothing is written until the field or a battle is back, so the autosave from before it is
   kept. One gap: a game loaded straight into a town is not counted until its first field or battle (after a game over,
@@ -645,9 +645,12 @@ age) loads it as Load state loads a slot, with the same checks.
 - **The signs** (USA): the field object `0x447E28` (docs/SMT4_MAP_TOUR.md: its state and map), the battle object
   `0x49356C`, the hero's HP in the save block, `0x08291CBA` (0 at death; 1 on the title menu after a game over), and
   for towns and scenes the word `0x493570`, 0 from boot until the first battle.
+- **The signs** (Apocalypse USA): field object `*0x581274` (+0x28 state, +0x30 map, +0x34 sub-map; 0x88-0x9D while a
+  field loads the next map), battle object `0x5710D8`, HP `0x30CF933A`, and `0x5F0D60`, 0 from boot until the first
+  field.
 - **Other titles**: Japan counts the field and battles only (`0x448C98`, `0x49456C`, the same words found by matching
-  the code that reads them in its `code.bin`, not checked in a running game). Apocalypse has no autosave, and its
-  pause menu and launcher page offer none: no such sign has been found in it.
+  the code that reads them in its `code.bin`, not checked in a running game). Apocalypse Europe has no autosave, and
+  its pause menu and launcher page offer none: its words have not been found.
 - **Cost**: about 15-30 ms on the frame for a 45-48 MB state (one desktop PC, GPU renderer at 3x): the GPU's pictures read back into
   memory and the machine copied, into a buffer allocated at start (allocating it inside the first save doubled that).
   Its CRC-32 and the file (`.tmp`, then a rename) are another thread's work. Copying the memory on four threads saved
