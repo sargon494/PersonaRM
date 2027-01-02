@@ -271,6 +271,13 @@ Two things the replay needs from the command log (`Ps1Gpu::SetCommandLog`), for 
   frame) at 90/120 fps, at 4:3 and 16:9. A textured piece followed directly by an opaque untextured 2D polygon
   inside it (the player marker; the `Widescreen2D` rule) is HUD and drawn as in the latest frame. IS school
   1F, turning, 120 fps: ring jump between presents 5 px before, 0.5 px after (its own rotation).
+- **Turned quads.** The battle floor's tiles come back with their corners in reverse order when the camera passes
+  an axis. The tiles are mirrored copies of one texture, so each paired with the one across the disc and the floor
+  folded into a bow tie for three pictures (EP gear arena: every 5 s, black where the floor was). A quad is now
+  also matched with its corners reversed.
+- **One shadow per character.** In widescreen the squeeze entry says which shadow the live picture placed a piece
+  on; the replay uses it instead of looking for one per piece, which put a wing or a leg over a neighbour's shadow
+  on that one and made it tremble.
 
 Measured at 9x, 16:9, `--interp 120`, shrine dialogue: 13.5 ms per emulated frame for 2 presents
 (unthrottled), presents every 6.8 ms on average.
