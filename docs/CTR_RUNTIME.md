@@ -843,12 +843,13 @@ party healed and dead demons revived in the field). The quest "Capture the Black
 the 3rd stratum: (10,5), (10,6), the Minotaur in (10,7), the first Terminal in (10,8) with its on-screen keyboard (buttons
 and touch), the scaffolding (10,9), Medusa in (10,10), the lift, and out of the tower onto the overworld; then Ueno on
 foot (6,1), its underground (6,5)-(6,7), the hunters' bar with the quest "Pealaidh Extermination", and Shinobazu Pond
-(6,4). The boss there and what follows were not reached. No stop, no unimplemented GPU command.
+(6,4), where Pealaidh waits at the boathouse. That fight was tried and lost (Flynn alone, killed at once by Mudo whatever his HP),
+so nothing after it was played. No stop, no unimplemented GPU command.
 
 - **Two movies**, each with its sound from beginning to end and as long as its picture (every frame drawn, `--dump-audio`): the
   first sight of Tokyo behind the scaffolding's door (about 63 s) and the way out of the tower (about 42 s).
 - **Save and load in Tokyo**: saved, loaded in a new process: the same place, player and items.
-- **Pictures**: GPU and software renderer compared at seven places from the Minotaur's hall to Ueno, the overworld included: the same.
+- **Pictures**: GPU and software renderer compared at nine places from the Minotaur's hall to Pealaidh's fight, the overworld included: the same.
 
 Two faults fixed on the way. A save state loaded where the title's save data folder did not exist (another PC, a cleared
 folder) left the game's own Save saying "Save complete" with nothing written: `LoadState` makes the folder again. And a
