@@ -207,6 +207,10 @@ bool LoadState(Runtime& rt, const std::vector<uint8_t>& state, std::string* err)
         rt.Stop("a save state could not be loaded whole");
         return *err = "could not be read whole", false;
     }
+    // the title has its save data open: with that folder gone its saves would fail, and SMT IV says "Save complete"
+    std::error_code ec;
+    for (const auto& [handle, archive] : rt.archives)
+        if (archive.first == 4 /* save data */) std::filesystem::create_directories(std::filesystem::u8path(archive.second), ec);
     rt.camera.Reset();
     if (rt.pica)  // a host GPU's copies of memory are all out of date
         for (auto [base, size] : kMemories) rt.pica->Wrote(base, size);
