@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
@@ -182,6 +183,17 @@ static void TestRuntime() {
 
     // and back to the earlier moment in the runtime that saved it
     CHECK(LoadState(*rt, state, &err) && rt->frames == 5 && SaveState(*rt) == state);
+
+    // the save data it has open, into a folder without one: made again, so the title can save there
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("prm_ctr_state_" + std::to_string(std::rand()));
+    fs::remove_all(dir);
+    auto saver = Fresh(), loader = Fresh();
+    saver->save_dir = (dir / "a").u8string();
+    saver->archives[1] = {4, saver->save_dir + "/savedata/x"};
+    loader->save_dir = (dir / "b").u8string();
+    CHECK(LoadState(*loader, SaveState(*saver), &err) && fs::is_directory(dir / "b" / "savedata" / "x") && !fs::exists(dir / "a"));
+    fs::remove_all(dir);
 
     // refused, the runtime untouched: another game, another version of it, another format, damaged, cut short
     const std::vector<uint8_t> now = SaveState(*copy);
