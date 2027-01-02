@@ -818,7 +818,7 @@ delivery quests were poked in: this checks the runtime, not the game's balance.
   then Lake Mikado), the next night the fire at Kiccigiorgi. Its forest (maps 13, 1 and 13, 2): the boss at the east
   end, then the south-west exit, growths cut with X, and an event at the north-east end of the Depths; the desert dream
   (walk +x), the quest's reward, the second dreams, the emergency meeting in the plaza and the scene at K's
-  blackboard about the Black Samurai. That is as far as it was played. In the forest's battles the hero's strength was
+  blackboard about the Black Samurai. In the forest's battles the hero's strength was
   poked to 900 too, and dead demons were revived.
 
 Two bugs met and fixed: white dots over the shop's lower-screen panels on the software renderer (a flat triangle's depth
@@ -837,6 +837,23 @@ The roof's movie, just before the first dreams, interpreted 1,930,358 instructio
 (about 400 a frame) are the movie decoder's hand-written calls, `add lr, pc, #4` and a conditional branch: the return
 address is in the middle of a function, where the generated code has no block to enter, and 3dsrecomp drops a hint inside
 a function it already found (`build::new_functions`), so preparing again with the hints cannot help.
+
+**Further still: from the blackboard to Tokyo** (played the same way: HP and strength poked to 900 in the battles, the
+party healed and dead demons revived in the field). The quest "Capture the Black Samurai" opens the way below
+the 3rd stratum: (10,5), (10,6), the Minotaur in (10,7), the first Terminal in (10,8) with its on-screen keyboard (buttons
+and touch), the scaffolding (10,9), Medusa in (10,10), the lift, and out of the tower onto the overworld; then Ueno on
+foot (6,1), its underground (6,5)-(6,7), the hunters' bar with the quest "Pealaidh Extermination", and Shinobazu Pond
+(6,4). The boss there and what follows were not reached. No stop, no unimplemented GPU command.
+
+- **Two movies**, each with its sound from beginning to end and as long as its picture (every frame drawn, `--dump-audio`): the
+  first sight of Tokyo behind the scaffolding's door (about 63 s) and the way out of the tower (about 42 s).
+- **Save and load in Tokyo**: saved, loaded in a new process: the same place, player and items.
+- **Pictures**: GPU and software renderer compared at seven places from the Minotaur's hall to Ueno, the overworld included: the same.
+
+Two faults fixed on the way. A save state loaded where the title's save data folder did not exist (another PC, a cleared
+folder) left the game's own Save saying "Save complete" with nothing written: `LoadState` makes the folder again. And a
+`--console`, `--hidden` or windowless `--input-script` run read the controllers plugged into the PC on top of its script,
+so somebody else's play could press buttons in it: those runs no longer open them.
 
 **Half an hour in one process**: 111,448 frames (31 minutes at 60 a second) of walking laps of the 1st stratum and
 fighting what came, every frame drawn on the GPU renderer, the party only healed. No stop. The process's private memory
