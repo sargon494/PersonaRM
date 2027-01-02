@@ -54,6 +54,7 @@
 #include "ctr/cartridge.h"
 #include "ctr/prepare.h"
 #include "ui/ingame_menu.h"  // kExitQuitAll
+#include "autosaver.h"
 #include "ctr/settings.h"
 #include "ctr/state.h"
 #include "ctr/gpu/texture_pack.h"
@@ -394,6 +395,11 @@ static int Run(int argc, char** argv) {
     (void)resolution;
     (void)movie_filter;
 #endif
+    // Autosave: not headless or --hidden runs (tests, tools) unless PRM_AUTOSAVE is set
+    Autosaver autosave;
+    autosave.path = (fs::u8path(rt->save_dir) / "states" / "autosave.state").u8string();
+    if ((window && !hidden) || std::getenv("PRM_AUTOSAVE")) autosave.trigger.sign = GameSignOf(c.exheader.program_id);
+    if (autosave.trigger.sign.field) autosave.Reserve();
     AudioOut sound;
     if (!sound.Open(wav, mute, settings.volume)) { std::cerr << "cannot write " << wav << "\n"; return 1; }
 #ifdef PRM_CTR_SDL
@@ -404,7 +410,7 @@ static int Run(int argc, char** argv) {
     char title_id[24];
     std::snprintf(title_id, sizeof title_id, "%016llX.txt", static_cast<unsigned long long>(c.exheader.program_id));
     PauseMenu menu(ren, settings, data.empty() ? "" : (fs::u8path(data) / ".." / "zakuro" / "settings.toml").u8string(),
-                   data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id, &cheats, rt.get());
+                   data.empty() ? "" : (fs::u8path(data) / "cheats" / title_id).u8string(), c.exheader.program_id, &cheats, rt.get(), &autosave);
 #endif
     bool quit = false, paused = false, quit_all = false, ff = false;  // ff: fast-forward held (the window's)
 #ifdef PRM_CTR_WINDOW
@@ -473,6 +479,7 @@ static int Run(int argc, char** argv) {
             } else if (cmd == "state") {
                 if (!SaveStateFile(*rt, arg, &err)) answer = err;
             } else if (cmd == "load") {
+                autosave.trigger.Forget();
                 if (LoadStateFile(*rt, arg, &err)) answer = "frame " + std::to_string(console_until = rt->frames);
                 else answer = err;
             } else if (cmd == "shot") {
@@ -583,8 +590,19 @@ static int Run(int argc, char** argv) {
             const uint64_t ran = rt->frames;  // the count goes on, for scripts, dumps and the summary
             if (!LoadState(*rt, boot, &err)) { std::cerr << "restart: " << err << "\n"; return 1; }
             rt->frames = ran;
+            autosave.trigger.Forget();
             continue;
         }
+#ifdef PRM_CTR_WINDOW
+        const bool autosaves = menu.Settings().autosave, menu_open = menu.IsOpen();
+#else
+        const bool autosaves = settings.autosave, menu_open = false;
+#endif
+        if (autosaves && !paused &&
+            autosave.trigger.Due([&](uint32_t a) { uint32_t v = 0; rt->mem.Read(a, &v, 4); return v; },
+                                 std::chrono::duration_cast<std::chrono::seconds>(ran_from.time_since_epoch()).count()))
+            autosave.Write(*rt);
+        if (autosaves && paused && menu_open && autosave.trigger.Take()) autosave.Write(*rt);  // unseen under the menu
         if (ff) rt->audio_out.clear();  // fast-forward drops the sound rather than play it pitched up
         else sound.Put(rt->audio_out);
 #ifdef PRM_CTR_WINDOW
@@ -748,6 +766,13 @@ static int Run(int argc, char** argv) {
         }
 #endif
     }
+#ifdef PRM_CTR_WINDOW
+    const bool autosave_on_quit = menu.Settings().autosave;
+#else
+    const bool autosave_on_quit = settings.autosave;
+#endif
+    // quitting from a running game (not the title menu, not a game that stopped by itself)
+    if (autosave_on_quit && rt->stop.empty() && autosave.trigger.InGame()) autosave.Write(*rt), autosave.Wait();
 #ifdef PRM_CTR_WINDOW
     achievements.Save();  // the play time since the last minute
     if (use_gpu)

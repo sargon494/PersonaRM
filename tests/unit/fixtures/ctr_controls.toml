@@ -54,3 +54,4 @@ free_camera = true
 camera_stick = 150
 camera_mouse = 100
 camera_invert_y = true
+autosave = true

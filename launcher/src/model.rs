@@ -158,13 +158,15 @@ pub struct CtrOptions {
     pub camera_stick: u32,
     pub camera_mouse: u32,
     pub camera_invert_y: bool,
+    /// Native: the game's own state file on a new map, every 5 minutes and on quit (settings.toml's [native] autosave).
+    pub autosave: bool,
 }
 
 impl Default for CtrOptions {
     fn default() -> Self {
         let keys = ctr_all().filter(|i| !i.2.is_empty()).map(|i| (i.0.to_string(), i.2.to_string())).collect();
         let pad = ctr_all().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
-        Self { engine: "classic".into(), layout: "auto".into(), overlay_size: "medium".into(), overlay_corner: "bottom_right".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), achievements: "on".into(), keys, pad, ff_max: 4, free_camera: true, camera_stick: 100, camera_mouse: 100, camera_invert_y: false }
+        Self { engine: "classic".into(), layout: "auto".into(), overlay_size: "medium".into(), overlay_corner: "bottom_right".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), achievements: "on".into(), keys, pad, ff_max: 4, free_camera: true, camera_stick: 100, camera_mouse: 100, camera_invert_y: false, autosave: true }
     }
 }
 
@@ -986,6 +988,7 @@ pub fn ctr_native(o: &CtrOptions) -> Vec<(&'static str, String)> {
         ("camera_stick", o.camera_stick.clamp(25, 300).to_string()),
         ("camera_mouse", o.camera_mouse.clamp(25, 300).to_string()),
         ("camera_invert_y", o.camera_invert_y.to_string()),
+        ("autosave", o.autosave.to_string()),
     ]
 }
 
@@ -1125,6 +1128,7 @@ pub fn ctr_read_back(home: &std::path::Path, o: &mut CtrOptions, scale: &mut u32
                 ("overlay_size", _) if ["small", "medium", "large"].contains(&v.as_str()) => o.overlay_size = v,
                 ("overlay_corner", _) if ["bottom_right", "bottom_left", "top_right", "top_left"].contains(&v.as_str()) => o.overlay_corner = v,
                 ("camera_invert_y", _) => o.camera_invert_y = v == "true",
+                ("autosave", _) => o.autosave = v != "false",
                 _ => {}
             },
             _ => {}
