@@ -143,10 +143,12 @@ the in-game menu, fast-forward, a controller unplugged and quit.
 How it works (`src/input/ps1_pad.h`): the emulated pad is a DualShock left in digital mode (ID `41h`, two button
 bytes, as before). At boot both games enter its config mode (`43h`), read its description (`45h`, `46h`, `47h`,
 `4Ch`) and map the motors (`4Dh 00 01 FF FF FF FF`); after that the first byte of each `42h` poll drives the small
-motor (on/off) and the second the large one (0-255). Seen in traces of the US *Eternal Punishment* disc (boot to
-the first field and menu: the setup, motors idle; its Config menu lists Vibration: On) and of the translated
-*Innocent Sin* image (the opening scene drives both motors, frames 5045-6430 of
-`docs/examples/is_new_game_to_field.txt`). A save state made by an older build holds a game that found no
+motor (on/off) and the second the large one (0-255). Seen in traces (US *Eternal
+Punishment* disc, translated *Innocent Sin* image): EP pulses the large motor during attacks in battle (event
+battle 1, started with `--warp-battle 1`; none from boot to the first field); IS drives both motors in the opening
+scene (frames 5045-6430 of `docs/examples/is_new_game_to_field.txt`) and sends nothing there with "VIBRATION OFF"
+chosen on its title menu. EP's switch is in the main menu, Config > Vibration; IS also shows it on the title menu.
+A save state made by an older build holds a game that found no
 DualShock: it does not vibrate after loading such a state, only after starting the game again.
 
 ### game
