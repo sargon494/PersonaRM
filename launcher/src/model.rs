@@ -763,8 +763,12 @@ pub fn disc_for<'a>(g: &'a Game, language: &str) -> Option<&'a str> {
     g.discs.get(language).map(|p| p.trim().trim_matches('"')).filter(|p| !p.is_empty())
 }
 
-/// Language slots ("ja", "en") the game was released in, from its serials.
+/// Language slots ("ja", "en") the game was released in, from its serials. A 3DS game has one image, whatever its
+/// release, in "en" (disc::slot_of).
 pub fn game_slots(g: &Game) -> Vec<&'static str> {
+    if g.platform == CTR {
+        return vec!["en"];
+    }
     ["ja", "en"].into_iter().filter(|s| g.serials.iter().any(|x| crate::disc::Region::of(x).slot() == Some(*s))).collect()
 }
 
@@ -1575,7 +1579,9 @@ mod tests {
         assert_eq!(add_new_games(c.clone()), c);
         // an SMT IV entry saved with the US title only gets the Japanese one
         let old: LauncherConfig = serde_json::from_str(r#"{"games":[{"name":"SMT","serials":["00040000000E5C00"],"platform":"3DS"}]}"#).unwrap();
-        assert_eq!(add_new_games(old).games[0].serials, [SMT4_TITLE, "0004000000088A00"]);
+        let new = add_new_games(old);
+        assert_eq!(new.games[0].serials, [SMT4_TITLE, "0004000000088A00"]);
+        assert_eq!(game_slots(&new.games[0]), ["en"]); // one image field, also with a Japanese release
     }
 
     #[test]
