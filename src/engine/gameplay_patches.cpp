@@ -154,7 +154,11 @@ TextWindowForce TextWindowFlags(const std::string& image, TextSpeed speed) {
     if (speed == TextSpeed::Normal) return {};
     // text_init's `sw a2,0x74(a3)`: a3 = the message state, whose first words are the window table.
     const bool ep = SiteMatches("SLPS02785", image) || SiteMatches("SLUS01158", image);
-    return ep ? TextWindowForce{TextSpeedGlobal(image) - 0x74, speed == TextSpeed::Instant ? 0x40u : 0x20u} : TextWindowForce{};
+    const bool is = SiteMatches(kIsRev1, image) || SiteMatches(kIsTr, image);
+    if (!ep && !is) return {};
+    // IS: the same table and window flags (its print step tests them at 0x8001BC98), 0x48C past the delay
+    // (0x80078610, translated 0x8007B6E0).
+    return {ep ? TextSpeedGlobal(image) - 0x74 : TextSpeedGlobal(image) + 0x48C, speed == TextSpeed::Instant ? 0x40u : 0x20u};
 }
 
 void ForceTextWindows(const TextWindowForce& f, const std::function<uint32_t(uint32_t, int)>& read,
@@ -190,9 +194,8 @@ std::vector<GamePatch> BuildGamePatches(const std::string& image, const Gameplay
         g.only_if_nonzero = true;   // crt0 clears it to 0: leave that alone
         g.expect.push_back({site.store_pc, Le32(site.store)});  // text_init's store of this EXE
         // Never 0: with a button held both games divide by this delay to add letters (EP US 0x8001E290, IS 0x8001BB74,
-        // translated 0x8001BE74), and by 0 that loops ~4 billion times (a freeze). EP's messages set their own delay
-        // (a control code writes window +0x36), so there the speed comes from TextWindowFlags; on IS this write is it.
-        // shortcut: on IS instant = fast (translated: whole line at once); a true 0 needs a patch of resident code.
+        // translated 0x8001BE74), and by 0 that loops ~4 billion times (a freeze). Windows already open and EP's
+        // messages (a control code writes window +0x36) keep their own delay: TextWindowFlags speeds those up.
         g.write = {site.global, Le32(1u)};
         patches.push_back(std::move(g));
     }

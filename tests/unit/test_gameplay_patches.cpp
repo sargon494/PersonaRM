@@ -167,8 +167,11 @@ int main() {
     CHECK(word(ir[2].expect[0].bytes, 7 * 4) == 0x08024EDBu && word(ir[2].expect[0].bytes, 14 * 4) == 0x2508DC48u);
     CHECK(word(it[2].expect[0].bytes, 14 * 4) == 0x25080D18u && it[2].write.address == 0x80093AF4u);
 
-    // EP text speed: the open message windows get the game's own fast-reveal flag each frame (messages set their delay).
-    CHECK(TextWindowFlags("SLUS-01158", TextSpeed::Normal).bits == 0 && TextWindowFlags(r1, TextSpeed::Fast).bits == 0);
+    // Text speed: the open message windows get the game's own fast-reveal flag each frame (messages set their delay).
+    CHECK(TextWindowFlags("SLUS-01158", TextSpeed::Normal).bits == 0 && TextWindowFlags(r1, TextSpeed::Normal).bits == 0);
+    const TextWindowForce tr1 = TextWindowFlags(r1, TextSpeed::Instant), ttr = TextWindowFlags("SLPS-02100#345e424d62828ac2", TextSpeed::Fast);
+    CHECK(tr1.table == 0x80078610u && tr1.bits == 0x40u && ttr.table == 0x8007B6E0u && ttr.bits == 0x20u);
+    CHECK(TextWindowFlags("SLPS-02100", TextSpeed::Instant).bits == 0);   // unknown image: untouched
     CHECK(TextWindowFlags("SLPS-02786", TextSpeed::Fast).bits == 0);
     const TextWindowForce tu = TextWindowFlags("SLUS-01158#a3e55705eec9f1e5", TextSpeed::Fast);
     const TextWindowForce tj = TextWindowFlags("SLPS-02785", TextSpeed::Instant);

@@ -175,9 +175,10 @@ fan-translated one ([INNOCENT_SIN.md](INNOCENT_SIN.md#gameplay-options)). The pa
 boot EXE hash, as in save states); the settings stay under `game.SLPS-02100` for both images. On another disc or image,
 or when the game's code is not the expected one, the option is skipped with a line on stderr (`[GAMEPLAY] ... no patch for disc ...` or `[PATCH] ... skipped`) and
 the game runs untouched. Left at their defaults they change nothing. `encounter_rate` and `skip_fmv` rewrite a few
-instructions of the field / movie code each time it is loaded: with `recomp` that code then runs interpreted. EP's
-messages set their own reveal delay, so on EP `text_speed` also sets a flag on each open message window every frame
-(window +0x18: `0x20` accelerated, `0x40` whole page; window table at `0x8007CEA0` JP, `0x8007E5C0` US).
+instructions of the field / movie code each time it is loaded: with `recomp` that code then runs interpreted. A
+message window keeps the reveal delay it was opened with (or its own, on EP), so `text_speed` also sets a flag on each
+open window every frame (window +0x18: `0x20` accelerated, `0x40` whole page; window table at `0x8007CEA0` EP JP,
+`0x8007E5C0` EP US, `0x80078610` Innocent Sin Rev 1, `0x8007B6E0` translated).
 
 ## Hotkeys
 
