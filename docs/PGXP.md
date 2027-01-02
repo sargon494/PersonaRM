@@ -19,11 +19,12 @@ vertices that use them, and let the GPU renderer draw with them.
 1. **GTE** (`src/cpu/gte.cpp`, `Gte::Rtp`): after each RTPS/RTPT vertex, the projection tracker
    (`Widescreen2D`, the same one the widescreen classifier and the frame interpolator use) gets the SXY
    word, the 16.16 MAC0 of X and Y before the shift and saturation (widescreen factor already applied) and
-   SZ3.
+   SZ3. The point is projected again from the unrounded view-space position (`Gte::Rtp`): the GTE keeps that in
+   whole units, and the textures of slowly turning scenery (the gears of an EP battle) shook.
 2. **Store** (`Widescreen2D::NotePrecise` / `Precise`, `src/rendering/widescreen_2d.h`): a hash table
    of 65536 entries (8 probed slots per key, a new key takes a free or the oldest one) keyed like
    `Projected()` (the 11-bit X / Y of the vertex word), kept for the same `kKeepFrames` frames. A lookup
-   is refused when the depth is 0 or the precise point is not inside the word's pixel (SXY saturated, or
+   is refused when the depth is 0 or the precise point is more than 2 px from the word's pixel (SXY saturated, or
    a stale entry of another vertex): the vertex is then native. Up to 4 vertices of one frame in the same
    pixel are kept as candidates, each with the numbers of the GTE commands that projected it (the three
    corners of one RTPT share one). `PrecisePolygon` gives such a vertex the candidate projected by the same
@@ -53,6 +54,9 @@ vertices that use them, and let the GPU renderer draw with them.
    the polygon's 3D tag. `LerpCommands` moves those positions unrounded by the vertices' precise motion
    (the mean of each vertex's agreeing votes, as the mesh logic picks them), and the replay GPU
    (`SetPrecisionReplay`) hands them to the renderer, so synthesized pictures are not snapped either.
+   **Battle backdrops** (`src/rendering/backdrop.h`): a wall of textured tiles the game bends on the CPU, in whole pixels,
+   before the frame's first 3D. Each corner follows a smoothed track at most 3/4 px from its pixel and is tagged
+   `[1, 00D30001h]` in the log, so `--interp` moves it like 3D; it is not filtered.
 6. **Widescreen**: the GTE widens X before OFX is added, so the precise X is already widened; 3D is never
    squeezed, and a squeezed 2D primitive never takes precise positions.
 7. **Characters on their shadow** (squeezed pieces: widescreen; unsqueezed ones: see 3): character sprites are 2D quads

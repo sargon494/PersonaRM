@@ -51,6 +51,7 @@ struct CtrSettings {
     std::string overlay_size = "medium";          // small, medium, large: that bottom screen, in a corner of the window
     std::string overlay_corner = "bottom_right";  // bottom_left, top_right, top_left
     CameraSettings camera;                        // SMT IV's free camera
+    bool autosave = true;                         // its own state file (docs/CTR_RUNTIME.md "Autosave")
     CtrSettings();
 };
 

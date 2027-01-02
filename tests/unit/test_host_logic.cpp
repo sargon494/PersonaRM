@@ -36,6 +36,11 @@ int main() {
     CHECK(StickToDpad(0, -32768) == (1u << 4) && StickToDpad(0, 32767) == (1u << 6));
     CHECK(StickToDpad(32767, 32767) == ((1u << 5) | (1u << 6)));
 
+    // The pad's motors -> SDL rumble: large = low frequency, small = high, scaled by input.vibration.
+    CHECK(RumbleStrength(1, 255, 100) == std::make_pair(uint16_t(65535), uint16_t(65535)));
+    CHECK(RumbleStrength(0, 128, 50) == std::make_pair(uint16_t(16448), uint16_t(0)));
+    CHECK(RumbleStrength(1, 255, 0) == std::make_pair(uint16_t(0), uint16_t(0)));
+
     std::vector<uint16_t> vram(1024 * 512, 0);
     std::vector<uint32_t> out;
     // 15bpp: pure red, green, blue (BGR555) -> 0xAABBGGRR.
@@ -328,6 +333,7 @@ int main() {
         CHECK(!a.Due(1, 7, 1, 62) && !a.Due(1, 7, 1, 100));  // too soon: dropped
         CHECK(!a.Due(1, 0xFFFF, 1, 101) && a.Due(0, 0, 1, 102));  // loading; a dungeon
         a.Forget();                                                             // a state was loaded
+        CHECK(!AutosaveClock::InGame(1, 209, 1, 209) && AutosaveClock::InGame(1, 208, 1, 209));  // after a lost battle
         CHECK(!a.Due(1, 9, 1, 500) && a.Due(0x1002, 10, 1, 501) && !a.Due(1, 11, 200, 900));
     }
     // Timed: a dungeon whose area stays 0 saves after 5 minutes of played frames; time without frames (paused) and
@@ -364,6 +370,35 @@ int main() {
         CHECK(WriteFileAtomic(autosave, {'n', 'e', 'w'}) && read(autosave) == "new" && read(slot) == "s");
         CHECK(!fs::exists(autosave + ".tmp"));
         fs::remove_all(dir);
+    }
+
+    // Battle speed keeps the sound: a 441 Hz tone at x3 lasts a third, at the same pitch and volume and without clicks,
+    // going in and out of it included; normal speed passes the sound on untouched.
+    for (double speed : {1.01, 1.6, 2.0, 3.0}) {
+        SpeedUpAudio s;
+        std::vector<int16_t> out;
+        int t = 0;
+        const auto frames = [&](int n, double sp) {
+            const size_t before = out.size() / 2;
+            while (n--) {
+                std::vector<int16_t> pcm;
+                for (int i = 0; i < 735; ++i, ++t) pcm.insert(pcm.end(), 2, int16_t(10000 * std::sin(t * 6.283185307 / 100)));
+                s.Process(pcm, sp);
+                out.insert(out.end(), pcm.begin(), pcm.end());
+            }
+            return int(out.size() / 2 - before);
+        };
+        CHECK(frames(10, 1) == 7350);
+        const int fast = frames(300, speed);
+        CHECK(std::abs(fast - 300 * 735 / speed) < 4000);
+        CHECK(frames(10, 1) >= 7350 - 2000 && frames(10, 1) == 7350);
+        int ups = 0, jump = 0, peak = 0;
+        for (size_t i = 2; i < out.size(); i += 2) {
+            ups += out[i - 2] < 0 && out[i] >= 0;
+            jump = std::max(jump, std::abs(out[i] - out[i - 2]));
+            if (i > out.size() / 4 && i < out.size() / 2) peak = std::max(peak, std::abs(int(out[i])));
+        }
+        CHECK(std::abs(ups - int(out.size() / 200)) <= 2 && jump < 800 && peak > 9000);
     }
 
     std::puts("test_host_logic: OK");

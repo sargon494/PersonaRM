@@ -18,6 +18,7 @@
 #include "loader/exe_loader.h"
 #include "core/memory_manager.h"
 #include "input/input_manager.h"
+#include "input/ps1_pad.h"
 #include "trace/trace.h"
 #include "hw/cdrom.h"
 #include "hw/dma.h"
@@ -160,6 +161,8 @@ public:
     /// Live pad state (host input), same bit layout as PadPress::mask; merged with the script and
     /// InputManager on every pad read until changed.
     void SetPadButtons(uint16_t mask) { m_pad_buttons = mask; }
+    /// The pad, for the motors the game drives (the host passes them to the player's controller).
+    const Ps1Pad& Pad() const { return m_pad; }
     /// Buttons held by the script at the current frame (bit set = pressed).
     uint16_t ScriptedButtons() const;
 
@@ -456,6 +459,8 @@ private:
     bool m_joy_ack_low = false, m_joy_irq = false;
     uint32_t m_joy_ack_timer = 0;  // cycles until /ACK (0 = none pending)
     std::vector<PadPress> m_pad_script;
+    Ps1Pad m_pad;
+    static constexpr uint32_t kJoyIgnore = 5;  // m_joy_step: ignore until deselect
     uint16_t m_pad_buttons = 0;
 
     uint64_t m_frame_counter = 0;

@@ -17,15 +17,17 @@ struct CtrMenu {
     bool from_launcher = false, fullscreen = false;
     bool enhancements = false;  // SMT IV: its enhancements are cheats of `cheats`
     bool camera = false;        // the free camera works in this game (FreeCamera::available)
+    bool autosave = false;      // the autosave works in this game (GameSignOf)
     CtrSettings edit;           // settings.toml as the menu shows and changes it
     std::string started_shape;  // the top screen's shape this run started with
     std::string cheats;         // the cheat file's text as the menu changes it
     bool states = false;        // Reset and the save-state slots
     int slot = 0;               // the save-state slot (0-3, shown as 1-4); the menu may change it
     std::function<int64_t(int)> slot_age;  // seconds since slot N was saved, < 0 = empty
+    std::function<int64_t()> autosave_age;  // the same for the autosave
     // what the player chose this frame
-    std::string action;                // resume, reset, fullscreen, save_state, load_state, launcher, quit; "" none
-    std::vector<std::string> changed;  // layout, overlay, top_shape, scale, volume, keys, pad, camera, enhancements, achievements
+    std::string action;                // resume, reset, fullscreen, save_state, load_state, load_autosave, launcher, quit; "" none
+    std::vector<std::string> changed;  // layout, overlay, top_shape, scale, volume, keys, pad, camera, enhancements, achievements, autosave
 };
 
 void BuildCtrMenu(ui::Menu& m, CtrMenu& p);

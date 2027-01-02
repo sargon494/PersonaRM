@@ -696,6 +696,41 @@ static void TestSpriteSubLerp() {
     std::printf("  sprite sub-pixel lerp ok\n");
 }
 
+// P2's battle floor: two tiles with the same texture, the right one mirrored, both sent with their corners in
+// reverse order from one frame to the next. Each pairs with itself, not with the other.
+static void TestReversedQuadKeepsItsPlace() {
+    auto quad = [](std::vector<uint32_t>& c, int x, int ul, int ur, bool reversed) {
+        const uint32_t v[4] = {XY(x, 20), XY(x + 16, 20), XY(x, 36), XY(x + 16, 36)};
+        const uint32_t u[4] = {uint32_t(ul), uint32_t(ur), uint32_t(ul | 16 << 8), uint32_t(ur | 16 << 8)};
+        auto at = [&](int k) { return reversed ? 3 - k : k; };
+        Tag(c);
+        Packet(c, {0x2C808080, v[at(0)], u[at(0)] | 5u << 16, v[at(1)], u[at(1)] | 7u << 16, v[at(2)], u[at(2)], v[at(3)], u[at(3)]});
+    };
+    std::vector<uint32_t> prev, cur, out;
+    quad(prev, 10, 0, 16, false), quad(prev, 26, 16, 0, false);
+    quad(cur, 14, 0, 16, true), quad(cur, 30, 16, 0, true);  // both 4 px to the right
+    const Match m = MatchPrimitives(prev, cur, 48);
+    assert(m.matched == 2 && m.prev_of[1] == 2 && m.prev_of[3] == 14 && m.reversed[1] && m.reversed[3]);
+    LerpCommands(prev, cur, m, 0.5, 48, out);
+    assert(X0(out, 2) == X0(cur, 2) - 2 && X0(out, 14) == X0(cur, 14) - 2);
+}
+
+// Widescreen: a piece between two shadows moves with the one its squeeze entry names (the live picture's), not with
+// the newest one near it (a wing trembled against its body).
+static void TestSpriteFollowsItsNamedShadow() {
+    std::vector<uint32_t> prev, cur, out;
+    auto frame = [](std::vector<uint32_t>& c, int dx) {
+        for (int k = 0; k < 2; ++k) Tag(c), Packet(c, {0x20101010, XY(50 + dx, 50), XY(60 + dx, 40 + 20 * k), XY(70 + dx, 50)});
+        for (int k = 0; k < 2; ++k) Tag(c), Packet(c, {0x20202020, XY(80, 50), XY(90, 40 + 20 * k), XY(100, 50)});  // newer, still
+        Packet(c, {0x00AB0000, uint32_t(50 - 60) & 0xFFFF, 3 | 4 << 12});
+        Packet(c, {0x2C808080, XY(60 + dx, 20), 0, XY(76 + dx, 20), 16, XY(60 + dx, 50), 16 << 8, XY(76 + dx, 50), 16 | 16 << 8});
+    };
+    frame(prev, -8), frame(cur, 0);
+    LerpCommands(prev, cur, MatchPrimitives(prev, cur, 48), 0.25, 48, out);
+    const size_t sprite = 4 * (2 + 5) + 4;
+    assert(X0(out, 2) == 44 && X0(out, 16) == 80 && X0(out, sprite) == 54);
+}
+
 int main() {
     std::printf("frame_interp tests\n");
     TestSpriteSubLerp();
@@ -718,6 +753,8 @@ int main() {
     TestCompassRingStaysPut();
     TestUnusedTextureBitsIgnored();
     TestRecolouredStillFacesStayPut();
+    TestReversedQuadKeepsItsPlace();
+    TestSpriteFollowsItsNamedShadow();
     std::printf("PASS\n");
     return 0;
 }

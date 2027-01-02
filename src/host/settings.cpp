@@ -190,6 +190,7 @@ Settings ParseSettings(const std::string& text, std::vector<std::string>* w) {
     ParseBindings(Section(input, "keyboard"), "keyboard", s.keyboard, w);
     ParseBindings(Section(input, "gamepad"), "gamepad", s.gamepad, w);
     GetEnum(input, "input", "glyphs", {"auto", "playstation", "xbox", "nintendo", "off"}, s.glyphs, w);
+    GetInt(input, "input", "vibration", 0, 100, s.vibration, w);
     if (const JsonValue* hk = Section(input, "hotkeys")) {
         for (const auto& [action, key] : hk->Members()) {
             std::string k; unsigned m;
@@ -287,6 +288,7 @@ std::string DumpSettings(const Settings& s) {
     for (const auto& [act, b] : s.pad_hotkeys) padsec.Set(act, b);
     in.Set("gamepad_hotkeys", padsec);
     in.Set("glyphs", s.glyphs);
+    in.Set("vibration", s.vibration);
     doc.Set("input", in);
     JsonValue games = Sub(doc, "game");
     for (const auto& [serial, gs] : s.games) {

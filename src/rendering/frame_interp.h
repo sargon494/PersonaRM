@@ -23,6 +23,7 @@ namespace personarm::interp {
 /// size of one key group, fine for a few hundred identical tiles or glyphs).
 struct Match {
     std::vector<int32_t> prev_of;  // per packet of cur
+    std::vector<uint8_t> reversed; // per packet of cur: a quad whose partner lists the same corners backwards
     uint32_t prims = 0, matched = 0;
 };
 Match MatchPrimitives(const std::vector<uint32_t>& prev, const std::vector<uint32_t>& cur, int32_t max_jump);

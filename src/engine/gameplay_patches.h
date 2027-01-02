@@ -53,10 +53,10 @@ std::vector<GamePatch> BuildRevertPatches(const std::vector<GamePatch>& applied)
 /// RAM word holding the per-glyph text delay (0 = unknown disc); the game's own value is what "normal" means.
 uint32_t TextSpeedGlobal(const std::string& image);
 
-/// EP message windows (the message state's table of 10 window pointers, open bytes at +0x28): the flag bits
+/// Message windows of both games (the message state's table of 10 window pointers, open bytes at +0x28): the flag bits
 /// (window +0x18) to keep set on every open window. 0x20 = the game's accelerated reveal (4 / delay glyphs a tick, text
 /// pauses skipped), 0x40 = a whole page at once. EP's messages carry their own delay (a control code writes window
-/// +0x36), so the global alone changes nothing there. bits 0 = nothing to do (normal, IS, unknown disc).
+/// +0x36), so the global alone changes nothing there. bits 0 = nothing to do (normal, unknown disc).
 struct TextWindowForce { uint32_t table = 0, bits = 0; };
 TextWindowForce TextWindowFlags(const std::string& image, TextSpeed speed);
 /// Once per frame: ORs `f.bits` into the flags of each open window (the game clears them as pages turn).
@@ -73,7 +73,8 @@ inline bool IsBattleScene(uint32_t mode) { return (mode & 0xFFu) == 2u; }
 /// What the achievements read of a Persona 2 disc's game state (docs/ACHIEVEMENTS.md), all 0 when unknown: money (u32
 /// yen), the first character record (the protagonist; records of 0x54 bytes: +9 level u8, +0x18 EXP u32) and the field
 /// area word (s16, MAP_TOUR.md). `image` as for SceneModeAddress.
-struct P2StateAddrs { uint32_t money = 0, party = 0, area = 0; };
+/// `game_over`: the area of the scene that follows a lost battle, before the title screen.
+struct P2StateAddrs { uint32_t money = 0, party = 0, area = 0, game_over = 0; };
 P2StateAddrs P2StateAddresses(const std::string& image);
 
 } // namespace personarm

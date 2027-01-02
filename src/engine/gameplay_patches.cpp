@@ -154,7 +154,11 @@ TextWindowForce TextWindowFlags(const std::string& image, TextSpeed speed) {
     if (speed == TextSpeed::Normal) return {};
     // text_init's `sw a2,0x74(a3)`: a3 = the message state, whose first words are the window table.
     const bool ep = SiteMatches("SLPS02785", image) || SiteMatches("SLUS01158", image);
-    return ep ? TextWindowForce{TextSpeedGlobal(image) - 0x74, speed == TextSpeed::Instant ? 0x40u : 0x20u} : TextWindowForce{};
+    const bool is = SiteMatches(kIsRev1, image) || SiteMatches(kIsTr, image);
+    if (!ep && !is) return {};
+    // IS: the same table and window flags (its print step tests them at 0x8001BC98), 0x48C past the delay
+    // (0x80078610, translated 0x8007B6E0).
+    return {ep ? TextSpeedGlobal(image) - 0x74 : TextSpeedGlobal(image) + 0x48C, speed == TextSpeed::Instant ? 0x40u : 0x20u};
 }
 
 void ForceTextWindows(const TextWindowForce& f, const std::function<uint32_t(uint32_t, int)>& read,
@@ -190,9 +194,8 @@ std::vector<GamePatch> BuildGamePatches(const std::string& image, const Gameplay
         g.only_if_nonzero = true;   // crt0 clears it to 0: leave that alone
         g.expect.push_back({site.store_pc, Le32(site.store)});  // text_init's store of this EXE
         // Never 0: with a button held both games divide by this delay to add letters (EP US 0x8001E290, IS 0x8001BB74,
-        // translated 0x8001BE74), and by 0 that loops ~4 billion times (a freeze). EP's messages set their own delay
-        // (a control code writes window +0x36), so there the speed comes from TextWindowFlags; on IS this write is it.
-        // shortcut: on IS instant = fast (translated: whole line at once); a true 0 needs a patch of resident code.
+        // translated 0x8001BE74), and by 0 that loops ~4 billion times (a freeze). Windows already open and EP's
+        // messages (a control code writes window +0x36) keep their own delay: TextWindowFlags speeds those up.
         g.write = {site.global, Le32(1u)};
         patches.push_back(std::move(g));
     }
@@ -339,10 +342,10 @@ uint32_t SceneModeAddress(const std::string& image) {
 P2StateAddrs P2StateAddresses(const std::string& image) {
     // money: the US disc's from published cheat codes, the others at the same distance from the game state; the party
     // records found in our own RAM dumps (HP / max HP, SP / max SP pairs every 0x54 bytes); the area word as --warp-map
-    if (SiteMatches("SLPS02785", image)) return {0x80081C88u, 0x80082E74u, 0x8007E33Eu};
-    if (SiteMatches("SLUS01158", image)) return {0x800833A8u, 0x80084594u, 0x8007FA5Eu};
-    if (SiteMatches(kIsRev1, image)) return {0x8007C358u, 0x8007D460u, 0x80079A94u};
-    if (SiteMatches(kIsTr, image)) return {0x8007F428u, 0x80080530u, 0x8007CB64u};
+    if (SiteMatches("SLPS02785", image)) return {0x80081C88u, 0x80082E74u, 0x8007E33Eu, 209};
+    if (SiteMatches("SLUS01158", image)) return {0x800833A8u, 0x80084594u, 0x8007FA5Eu, 209};
+    if (SiteMatches(kIsRev1, image)) return {0x8007C358u, 0x8007D460u, 0x80079A94u, 214};
+    if (SiteMatches(kIsTr, image)) return {0x8007F428u, 0x80080530u, 0x8007CB64u, 214};
     return {};
 }
 

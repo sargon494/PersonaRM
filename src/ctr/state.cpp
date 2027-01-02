@@ -5,6 +5,7 @@
 
 #include "ctr/state.h"
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
@@ -159,9 +160,21 @@ void Runtime::Serialize(StateIo& io) {
 }
 
 std::vector<uint8_t> SaveState(Runtime& rt) {
+    std::vector<uint8_t> out;
+    CaptureState(rt, out);
+    SealState(out);
+    return out;
+}
+
+void SealState(std::vector<uint8_t>& out) {
+    const uint32_t crc = Crc32(out.data() + sizeof(Header), out.size() - sizeof(Header));
+    std::memcpy(out.data() + offsetof(Header, crc), &crc, sizeof crc);
+}
+
+void CaptureState(Runtime& rt, std::vector<uint8_t>& out) {
     if (rt.pica)  // what the host GPU drew and memory does not have yet
         for (auto [base, size] : kMemories) rt.pica->SyncMemory(base, size);
-    std::vector<uint8_t> out(sizeof(Header));
+    out.assign(sizeof(Header), 0);
     StateIo io(&out);
     rt.Serialize(io);
     Header h{};
@@ -171,9 +184,7 @@ std::vector<uint8_t> SaveState(Runtime& rt) {
     h.title = rt.title_id;
     h.code = rt.code_hash;
     h.size = out.size() - sizeof h;
-    h.crc = Crc32(out.data() + sizeof h, size_t(h.size));
     std::memcpy(out.data(), &h, sizeof h);
-    return out;
 }
 
 bool LoadState(Runtime& rt, const std::vector<uint8_t>& state, std::string* err) {
@@ -196,6 +207,10 @@ bool LoadState(Runtime& rt, const std::vector<uint8_t>& state, std::string* err)
         rt.Stop("a save state could not be loaded whole");
         return *err = "could not be read whole", false;
     }
+    // the title has its save data open: with that folder gone its saves would fail, and SMT IV says "Save complete"
+    std::error_code ec;
+    for (const auto& [handle, archive] : rt.archives)
+        if (archive.first == 4 /* save data */) std::filesystem::create_directories(std::filesystem::u8path(archive.second), ec);
     rt.camera.Reset();
     if (rt.pica)  // a host GPU's copies of memory are all out of date
         for (auto [base, size] : kMemories) rt.pica->Wrote(base, size);
@@ -203,8 +218,11 @@ bool LoadState(Runtime& rt, const std::vector<uint8_t>& state, std::string* err)
 }
 
 bool SaveStateFile(Runtime& rt, const std::string& path, std::string* err) {
+    return WriteStateFile(SaveState(rt), path, err);
+}
+
+bool WriteStateFile(const std::vector<uint8_t>& state, const std::string& path, std::string* err) {
     namespace fs = std::filesystem;
-    const std::vector<uint8_t> state = SaveState(rt);
     const fs::path p = fs::u8path(path);
     fs::path tmp = p;
     tmp += ".tmp";

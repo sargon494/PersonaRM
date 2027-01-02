@@ -187,6 +187,9 @@ See [PGXP.md](PGXP.md).
 
 ## Texture filtering (`--texture-filter`)
 
+One cut-out is drawn 2 texels larger, known by its content (`Ps1Gpu::GrowsCutout`): the round top of the gears in an EP
+battle ends 1.5 texels inside the teeth, and the black behind showed as a ring around it (at 1x too).
+
 `video.texture_filter` `smooth` / `smooth_mip`, at 2x or more: textured 3D polygons (the projection tracker's
 `Is3D`; a replay GPU uses the command log's 3D tags) get `GpuDrawListener::OnTextureFilter`, which sets
 `kFilter` (+ `kFilterMip`) in the vertex flags. The pixel shader then samples four texels around the texel
@@ -253,7 +256,7 @@ Two things the replay needs from the command log (`Ps1Gpu::SetCommandLog`), for 
   `[3, 00AB0000h, centre - x0 | kept width << 16, num | den << 12]` before the primitive and applied to its lerped vertices on
   replay (`Ps1Gpu::Squeeze`). Live rendering is unchanged.
 - **Only 3D moves.** A polygon with 2 or more GTE vertices (the `Widescreen2D` rule; the engine tracks
-  projections whenever `--interp` is on) is tagged `[1, 00D30000h]` before its packet. Only tagged
+  projections whenever `--interp` is on) is tagged `[1, 00D30000h]` before its packet (`[1, 00D30001h]`: a smoothed battle backdrop tile, docs/PGXP.md). Only tagged
   polygons are matched and lerped; sprites, portraits, text, windows, rectangles and lines are replayed
   exactly as in the latest frame. Lerping them paired wrong same-key partners and moved 2D by sub-frame
   amounts: portraits (often their lower half) and sprite limbs jittered at 120 fps, also in menus where
@@ -271,6 +274,13 @@ Two things the replay needs from the command log (`Ps1Gpu::SetCommandLog`), for 
   frame) at 90/120 fps, at 4:3 and 16:9. A textured piece followed directly by an opaque untextured 2D polygon
   inside it (the player marker; the `Widescreen2D` rule) is HUD and drawn as in the latest frame. IS school
   1F, turning, 120 fps: ring jump between presents 5 px before, 0.5 px after (its own rotation).
+- **Turned quads.** The battle floor's tiles come back with their corners in reverse order when the camera passes
+  an axis. The tiles are mirrored copies of one texture, so each paired with the one across the disc and the floor
+  folded into a bow tie for three pictures (EP gear arena: every 5 s, black where the floor was). A quad is now
+  also matched with its corners reversed.
+- **One shadow per character.** In widescreen the squeeze entry says which shadow the live picture placed a piece
+  on; the replay uses it instead of looking for one per piece, which put a wing or a leg over a neighbour's shadow
+  on that one and made it tremble.
 
 Measured at 9x, 16:9, `--interp 120`, shrine dialogue: 13.5 ms per emulated frame for 2 presents
 (unthrottled), presents every 6.8 ms on average.

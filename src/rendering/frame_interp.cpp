@@ -47,7 +47,8 @@ int Slots(const uint32_t* e, int slot[4]) {
     return nv && words == e[0] ? nv : 0;
 }
 
-uint64_t Key(const uint32_t* w, uint32_t n) {
+// `reversed`: the key of the same quad sent as v3 v2 v1 v0 (the same two triangles).
+uint64_t Key(const uint32_t* w, uint32_t n, bool reversed = false) {
     const uint8_t cmd = w[0] >> 24;
     const bool poly = cmd >= 0x20 && cmd <= 0x3F, rect = cmd >= 0x60 && cmd <= 0x7F;
     const bool textured = (poly || rect) && (cmd & 0x04);
@@ -60,8 +61,8 @@ uint64_t Key(const uint32_t* w, uint32_t n) {
         const int nv = VertexSlots(cmd, slot, words);
         // UV after each vertex, plus CLUT (1st) / texpage (2nd): only the bits the GPU reads (psx-spx). Games
         // leave stale data in the unused halves (P2 battle floor: it changes while the floor stands still).
-        static constexpr uint32_t kUsed[4] = {0x7FFFFFFF, 0x09FFFFFF, 0xFFFF, 0xFFFF};
-        for (int k = 0; k < nv; ++k) mix(w[slot[k] + 1] & kUsed[k]);
+        static constexpr uint32_t kUsed[4] = {0x7FFF0000, 0x09FF0000, 0, 0};
+        for (int k = 0; k < nv; ++k) mix((w[slot[k] + 1] & kUsed[k]) | (w[slot[reversed ? nv - 1 - k : k] + 1] & 0xFFFF));
     }
     if (rect)
         for (uint32_t i = 2; i < n; ++i) mix(w[i]);  // UV word and/or size word
@@ -69,7 +70,7 @@ uint64_t Key(const uint32_t* w, uint32_t n) {
 }
 
 // The log entry at e is the 3D tag (Ps1Gpu::SetProjectionTracker) of the packet after it.
-bool Tag3D(const uint32_t* e) { return e[0] == 1 && e[1] == Ps1Gpu::kLog3D; }
+bool Tag3D(const uint32_t* e) { return e[0] == 1 && (e[1] == Ps1Gpu::kLog3D || e[1] == Ps1Gpu::kLogBackdrop); }
 
 int32_t Sx(uint32_t v) { return static_cast<int32_t>((v & 0x7FF) << 21) >> 21; }
 
@@ -77,7 +78,7 @@ int32_t Sx(uint32_t v) { return static_cast<int32_t>((v & 0x7FF) << 21) >> 21; }
 // entry is at i, logged before its 3D tag; SIZE_MAX when it has none.
 size_t PreciseOf(const std::vector<uint32_t>& log, size_t i, int nv) {
     const size_t len = size_t(2 + 3 * nv);
-    if (nv < 3 || i < 2 + len || log[i - 2] != 1 || log[i - 1] != Ps1Gpu::kLog3D) return SIZE_MAX;
+    if (nv < 3 || i < 2 + len || !Tag3D(&log[i - 2])) return SIZE_MAX;
     const size_t r = i - 2 - len;
     return log[r] == uint32_t(1 + 3 * nv) && log[r + 1] == (Ps1Gpu::kLogPrecise | uint32_t(nv)) ? r : SIZE_MAX;
 }
@@ -132,7 +133,7 @@ Match MatchPrimitives(const std::vector<uint32_t>& prev, const std::vector<uint3
         }
     // Every same-key pair within max_jump on all vertices, cheapest (total vertex travel) first: the true
     // partners of a scrolled floor win before an inserted or removed tile can steal a neighbour's.
-    struct Cand { int32_t cost, pk, p; };
+    struct Cand { int32_t cost, pk, p; uint8_t rev; };
     std::vector<Cand> cands;
     std::vector<size_t> at;  // word offset of each packet of cur
     Match m;
@@ -143,26 +144,31 @@ Match MatchPrimitives(const std::vector<uint32_t>& prev, const std::vector<uint3
         if (!nv) continue;
         ++m.prims;
         if (auto ip = by_place.find(place(&cur[i], nv)); ip != by_place.end())
-            for (int32_t p : ip->second) cands.push_back({0, pk, p});
-        auto it = by_key.find(Key(&cur[i + 1], cur[i]));
-        if (it == by_key.end()) continue;
-        for (int32_t p : it->second) {
-            int32_t cost = 0;
-            for (int k = 0; k < nv && cost >= 0; ++k) {
-                const uint32_t a = prev[p + 1 + slot[k]], b = cur[i + 1 + slot[k]];
-                const int32_t dx = std::abs(Sx(b) - Sx(a)), dy = std::abs(Sx(b >> 16) - Sx(a >> 16));
-                cost = dx > max_jump || dy > max_jump ? -1 : cost + dx + dy;
+            for (int32_t p : ip->second) cands.push_back({0, pk, p, 0});
+        // A quad may come back with its corners in reverse order: P2 turns the battle floor's tiles round as the
+        // camera passes an axis. Mirrored tiles share a texture, so it would else pair with the one across the disc.
+        for (int rev = 0; rev < (nv == 4 ? 2 : 1); ++rev) {
+            auto it = by_key.find(Key(&cur[i + 1], cur[i], rev));
+            if (it == by_key.end()) continue;
+            for (int32_t p : it->second) {
+                int32_t cost = 0;
+                for (int k = 0; k < nv && cost >= 0; ++k) {
+                    const uint32_t a = prev[p + 1 + slot[rev ? nv - 1 - k : k]], b = cur[i + 1 + slot[k]];
+                    const int32_t dx = std::abs(Sx(b) - Sx(a)), dy = std::abs(Sx(b >> 16) - Sx(a >> 16));
+                    cost = dx > max_jump || dy > max_jump ? -1 : cost + dx + dy;
+                }
+                if (cost >= 0) cands.push_back({cost, pk, p, uint8_t(rev)});
             }
-            if (cost >= 0) cands.push_back({cost, pk, p});
         }
     }
     std::sort(cands.begin(), cands.end(), [](const Cand& x, const Cand& y) {
-        return x.cost != y.cost ? x.cost < y.cost : x.pk != y.pk ? x.pk < y.pk : x.p < y.p;
+        return x.cost != y.cost ? x.cost < y.cost : x.pk != y.pk ? x.pk < y.pk : x.p != y.p ? x.p < y.p : x.rev < y.rev;
     });
     m.prev_of.assign(at.size(), -1);
+    m.reversed.assign(at.size(), 0);
     std::vector<bool> used(prev.size());  // by word offset of the prev packet
     for (const Cand& c : cands)
-        if (m.prev_of[c.pk] < 0 && !used[c.p]) m.prev_of[c.pk] = c.p, used[c.p] = true, ++m.matched;
+        if (m.prev_of[c.pk] < 0 && !used[c.p]) m.prev_of[c.pk] = c.p, m.reversed[c.pk] = c.rev, used[c.p] = true, ++m.matched;
     return m;
 }
 
@@ -186,11 +192,13 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
         Vote v[4];
         bool ok = true;
         const size_t rc = PreciseOf(cur, i, nv), rp = rc == SIZE_MAX ? SIZE_MAX : PreciseOf(prev, size_t(p), nv);
+        const bool rev = pk < m.reversed.size() && m.reversed[pk];
         for (int k = 0; k < nv && ok; ++k) {
-            const uint32_t a = prev[p + 1 + slot[k]], b = cur[i + 1 + slot[k]];
+            const int q = rev ? nv - 1 - k : k;  // the partner's corner
+            const uint32_t a = prev[p + 1 + slot[q]], b = cur[i + 1 + slot[k]];
             v[k] = {b & 0x07FF07FF, Sx(b) - Sx(a), Sx(b >> 16) - Sx(a >> 16), prims, i + 1 + slot[k], 0, 0};
-            v[k].fx = rp != SIZE_MAX ? PreciseAt(cur, rc, k, 0) - PreciseAt(prev, rp, k, 0) : v[k].dx;
-            v[k].fy = rp != SIZE_MAX ? PreciseAt(cur, rc, k, 1) - PreciseAt(prev, rp, k, 1) : v[k].dy;
+            v[k].fx = rp != SIZE_MAX ? PreciseAt(cur, rc, k, 0) - PreciseAt(prev, rp, q, 0) : v[k].dx;
+            v[k].fy = rp != SIZE_MAX ? PreciseAt(cur, rc, k, 1) - PreciseAt(prev, rp, q, 1) : v[k].dy;
             ok = std::abs(v[k].dx) <= max_jump && std::abs(v[k].dy) <= max_jump;
         }
         if (ok && nv >= 3) votes.insert(votes.end(), v, v + nv), ++prims;
@@ -365,6 +373,8 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
     // to a game frame and slid back every picture (characters jittered at 90/120 fps). Rule as FindFan: the
     // newest fan near the piece's X span and at most 160 px below its top; a piece without one follows its
     // group's (the run of pieces since the last 3D primitive).
+    // Widescreen: the squeeze entry names the shadow the live picture placed the piece on (its centre's X). The rule
+    // above, per piece, put a wing or a leg over a neighbour's shadow on that one: it trembled against its body.
     // PGXP: a squeezed piece moved by its shadow's sub-pixel offset (Ps1Gpu::Squeeze's [5, 00AB0001h, .., dx, dy]
     // entry) gets the offset of the lerped fan centre: its lerped precise point less its lerped word.
     struct FanAt { int32_t x, y, ox, oy; bool sub; uint32_t sx, sy; };
@@ -372,14 +382,15 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
     uint32_t prev_v0 = 0xFFFFFFFFu;
     bool scene = false, in_fan = false;
     int32_t anchor = -1;  // index in fans of the current group's anchor
-    size_t sub_at = SIZE_MAX;  // the sub-pixel squeeze entry of the next packet
+    size_t sub_at = SIZE_MAX, sq_at = SIZE_MAX;  // the next packet's squeeze entry, sq_at: with or without a sub-pixel offset
     for (size_t i = 0, tag = 0; i < cur.size(); tag = Tag3D(&cur[i]), i += 1 + cur[i]) {
         if (!cur[i] || cur[i + 1] >> 24 == 0) {  // log entries (3D tag, precise, squeeze), NOP
-            if (cur[i] == 5 && cur[i + 1] == 0x00AB0001u) sub_at = i;
+            if (cur[i] == 5 && cur[i + 1] == 0x00AB0001u) sub_at = sq_at = i;
+            if (cur[i] == 3 && cur[i + 1] == 0x00AB0000u) sq_at = i;
             continue;
         }
-        const size_t sub = sub_at;
-        sub_at = SIZE_MAX;
+        const size_t sub = sub_at, sq = sq_at;
+        sub_at = sq_at = SIZE_MAX;
         const uint8_t cmd = cur[i + 1] >> 24;
         const int nv = Slots(&cur[i], slot);
         if (tag && nv >= 3) {
@@ -416,7 +427,11 @@ void LerpCommands(const std::vector<uint32_t>& prev, const std::vector<uint32_t>
             scene = false;
             continue;
         }
-        for (size_t f = fans.size(); f-- > 0;)
+        if (sq != SIZE_MAX && cur[sq + 2] >> 16) continue;  // kept width: the live picture has it as HUD
+        bool named = false;
+        for (size_t f = fans.size(); f-- > 0 && sq != SIZE_MAX && !named;)
+            if (fans[f].x == Sx(cur[i + 1 + slot[0]]) + int16_t(cur[sq + 2] & 0xFFFF)) anchor = int32_t(f), named = true;
+        for (size_t f = fans.size(); f-- > 0 && !named;)
             if (fans[f].x >= lo - 16 && fans[f].x <= hi + 16 && fans[f].y >= ylo && fans[f].y <= ylo + 160) {
                 anchor = int32_t(f);
                 break;

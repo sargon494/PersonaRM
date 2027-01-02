@@ -143,7 +143,7 @@ for text, a state at f2300 of the new-game scripts):
 
 | Option | Rev 1 | Translated |
 |---|---|---|
-| text speed: first dialogue line ("……?", f3291) complete after the box appears | normal 22, fast 12, instant 4 frames | normal 20, fast 4, instant 2 frames |
+| text speed: first dialogue line ("……?", f3291) complete after the box appears (before the window flags below) | normal 22, fast 12, instant 4 frames | normal 20, fast 4, instant 2 frames |
 | encounters: dungeon 0 (Seven Sisters High 4F, entered as the event `0x800BCA7C` does, encounters switched on with the `0x400` flag), walking in circles | step total after 950 frames 6000 / 3000 / 0; first random battle after 1 007 / 2 423 walking frames; none: no battle in 9 750 frames | 6576 / 3288 / 0 after 1 000 frames; first battle after 1 097 / 1 325 frames; none: no battle in 9 750 frames |
 | encounters, flag paths (Rev 1) | bit 30: 3000 -> 1500; bit 31: doubled (a battle at 514 frames) -> 6000 (x1) | |
 | skip movies: movie 0x13 in mode 0 (the event `0x800BED84`), Start at +150 | off: Start ignored, 842 frames; on (until v0.3.7: ends at Start), 142 frames | the same, 842 -> 142 |
@@ -287,9 +287,14 @@ until the overlay loads again) and `text_speed` fast; in the Hanya battle the pa
 summon screen's level limit 11 -> 20 (`0x8009FC40`).
 
 Found and fixed: `text_speed` instant froze the game on both images when a button was held while text printed. It
-wrote a letter delay of 0, and the text draw (`0x8001BB74`, translated `0x8001BE74`) divides by it. Instant now
-writes 1 here, the same as fast, so the instant figures under "Gameplay options" above are the old ones. A state
-saved with the old instant can still hold the 0 until the next text box is set up by the game.
+wrote a letter delay of 0, and the text draw (`0x8001BB74`, translated `0x8001BE74`) divides by it. Both speeds
+now write 1. A state saved with the old instant can still hold the 0 until the next text box is set up by the game.
+
+Found and fixed: that left `text_speed` with no effect on windows that were already set up, in a loaded state or
+after changing the option while playing. As on EP, each open window now gets the game's own flag every frame (window
++0x18: `0x20` accelerated, `0x40` whole page, tested at `0x8001BC98` / `0x8001BF98`; window table `0x80078610` /
+`0x8007B6E0`). On Rev 1, from a state in the opening scene, a page took 66 frames at normal and with the old
+instant; 2 with the new one.
 
 | Check (f192 000-344 864) | Result |
 |---|---|

@@ -48,7 +48,8 @@ can read and write the same file. Implementation: `src/host/settings.{h,cpp}`.
     "gamepad":  { "cross": ["a"], "l2": ["lefttrigger"] },
     "hotkeys":  { "save_state": "Ctrl+S", "encounter_rate": "F1", "quit": "Escape" },
     "gamepad_hotkeys": { "modifier": "touchpad", "save_state": "rightshoulder" },
-    "glyphs": "auto"
+    "glyphs": "auto",
+    "vibration": 50
   },
   "game": {
     "SLPS-02192": {
@@ -134,6 +135,22 @@ or another kind keeps the original icons), `playstation`, `xbox`, `nintendo` for
 original icons. Each icon shows the button mapped to that PS1 button in `gamepad`, so a remap moves the glyph
 too. See [docs/CONTROLLER_GLYPHS.md](CONTROLLER_GLYPHS.md).
 
+`vibration` (in-game menu Settings > Controller, launcher Settings > Controls "Vibration"): strength of the
+controller vibration, 0-100 percent, default 50; 0 turns it off. Both games drive the DualShock motors and have
+their own switch, Config > Vibration (on by default), which still applies. The motors stop on pause, focus loss,
+the in-game menu, fast-forward, a controller unplugged and quit.
+
+How it works (`src/input/ps1_pad.h`): the emulated pad is a DualShock left in digital mode (ID `41h`, two button
+bytes, as before). At boot both games enter its config mode (`43h`), read its description (`45h`, `46h`, `47h`,
+`4Ch`) and map the motors (`4Dh 00 01 FF FF FF FF`); after that the first byte of each `42h` poll drives the small
+motor (on/off) and the second the large one (0-255). Seen in traces (US *Eternal
+Punishment* disc, translated *Innocent Sin* image): EP pulses the large motor during attacks in battle (event
+battle 1, started with `--warp-battle 1`; none from boot to the first field); IS drives both motors in the opening
+scene (frames 5045-6430 of `docs/examples/is_new_game_to_field.txt`) and sends nothing there with "VIBRATION OFF"
+chosen on its title menu. EP's switch is in the main menu, Config > Vibration; IS also shows it on the title menu.
+A save state made by an older build holds a game that found no
+DualShock: it does not vibrate after loading such a state, only after starting the game again.
+
 ### game
 
 One object per game, keyed by the disc serial the engine recognises (e.g. `SLPS-02785`, or `SLPS-02100` for
@@ -147,7 +164,7 @@ disc is given (`personarm_sdl`, `personarm --boot`, `personarm_native`, the laun
 | `text_speed` | `normal`, `fast` (the game's own accelerated reveal, as with a button held: about 4x on EP, text pauses skipped), `instant` (a whole page at once) | `--text-speed` |
 | `encounter_rate` | `normal` (default), `reduced` (about half the random battles), `none` (no random battles; scripted and boss battles still happen) | `--encounters` |
 | `skip_fmv` | `true`: every movie ends on its first frame (the game's own skip exit), the intro and the new-game opening included | `--skip-fmv` |
-| `battle_speed` | `1` (default), `2`, `3`: emulated frames per 1/60 s while a battle is on screen (scene mode word `& 0xFF == 2`: JP `0x8007E298`, US `0x8007F9B8`; *Innocent Sin* Rev 1 `0x80079A18`, translated `0x8007CAE8`). Like fast-forward: one picture in N, battle sound dropped; the field runs at normal speed and the battle itself is the same. Capped by how fast the PC emulates | `--battle-speed` |
+| `battle_speed` | `1` (default), `2`, `3`: emulated frames per 1/60 s while a battle is on screen (scene mode word `& 0xFF == 2`: JP `0x8007E298`, US `0x8007F9B8`; *Innocent Sin* Rev 1 `0x80079A18`, translated `0x8007CAE8`). One picture in N, as fast-forward; the battle's sound plays N times faster at its own pitch; the field runs at normal speed and the battle itself is the same. Capped by how fast the PC emulates | `--battle-speed` |
 | `fast_loading` | `true`: CD data reads run 8x faster (sectors and the drive's pause), so maps, battles and menus load sooner; movies, XA voice and music (read in XA or CD-DA mode) keep the real speed, and the drive still waits for the game to take each sector. Default `false` (the real 2x drive). Any disc; not part of save states. Loads end about 0.75-2.6 s sooner, not 8x: the games' fades and own pacing stay ([STEP5_PROFILE.md](STEP5_PROFILE.md#result-fast-loading)) | `--fast-loading` |
 | `mods` | mods directory | `--mods` |
 | `recomp` | native (recompiled) code, default `true`: the modules `personarm_native` built from this disc on this PC (docs/NATIVE_CODE.md), or those linked into a developer build. None yet or stale: the interpreter runs, with a `[native]` line on stdout | `--recomp`, `--no-recomp` |
@@ -158,9 +175,10 @@ fan-translated one ([INNOCENT_SIN.md](INNOCENT_SIN.md#gameplay-options)). The pa
 boot EXE hash, as in save states); the settings stay under `game.SLPS-02100` for both images. On another disc or image,
 or when the game's code is not the expected one, the option is skipped with a line on stderr (`[GAMEPLAY] ... no patch for disc ...` or `[PATCH] ... skipped`) and
 the game runs untouched. Left at their defaults they change nothing. `encounter_rate` and `skip_fmv` rewrite a few
-instructions of the field / movie code each time it is loaded: with `recomp` that code then runs interpreted. EP's
-messages set their own reveal delay, so on EP `text_speed` also sets a flag on each open message window every frame
-(window +0x18: `0x20` accelerated, `0x40` whole page; window table at `0x8007CEA0` JP, `0x8007E5C0` US).
+instructions of the field / movie code each time it is loaded: with `recomp` that code then runs interpreted. A
+message window keeps the reveal delay it was opened with (or its own, on EP), so `text_speed` also sets a flag on each
+open window every frame (window +0x18: `0x20` accelerated, `0x40` whole page; window table at `0x8007CEA0` EP JP,
+`0x8007E5C0` EP US, `0x80078610` Innocent Sin Rev 1, `0x8007B6E0` translated).
 
 ## Hotkeys
 
@@ -260,7 +278,7 @@ state, `<save_dir>/<serial>.autosave`, apart from the numbered slots and the mem
 
 - written when the game's field area changes (at most once every 60 s), after 5 minutes of play since the last
   autosave (Innocent Sin's dungeons keep one area; paused time does not count, and the count starts again after
-  loading a state) and on quit from the menu or by closing the window. Only from the field, a dungeon or a battle (not the title screen or a movie), so starting and leaving does
+  loading a state) and on quit from the menu or by closing the window. Only from the field, a dungeon or a battle (not the title screen, a movie or the scene after a lost battle), so starting and leaving does
   not replace it. A known disc only; loading a state or Reset is not an area change. Like F5, any frame.
 - the machine is copied between two frames (a few ms) and written by another thread, through `.tmp` and a rename.
 - **Load autosave** in the pause menu loads it as F8 loads a slot.
@@ -335,6 +353,11 @@ the top screen fills the window and the bottom one shows over it, in a corner, u
 | `overlay_key`, `overlay_pad` | a key code, a controller button | `KeyT`, `LeftThumb` | shows and hides the bottom screen; it also shows by itself while the touch cursor is used |
 | `overlay_size` | `small`, `medium`, `large` | `medium` | a third, a half or two thirds of the top screen's height |
 | `overlay_corner` | `bottom_right`, `bottom_left`, `top_right`, `top_left` | `bottom_right` | the corner of the window |
+
+`autosave` (`true`, the default, or `false`; the `[native]` table, the pause menu's Settings > Autosave and the
+launcher's SMT IV pages): Native's autosave on a new map, every 5 minutes and on quit, in SMT IV USA and Japan and
+Apocalypse USA
+(docs/CTR_RUNTIME.md, "Autosave").
 
 Save states and Reset on Native (docs/CTR_RUNTIME.md, "Save states and Reset"): F5 saves the whole machine to the
 current slot, F8 loads it, F6 / F7 pick slot 1-4 (fixed keys, not in the `[keys]` table), and the pause menu has

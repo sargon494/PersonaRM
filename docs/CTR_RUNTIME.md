@@ -627,6 +627,37 @@ hidden window, `PRM_MENU_AT`/`PRM_MENU_NAV`) at frame 200, then 450 frames: the 
 a fresh run of 450 frames; Save state and Load state there wrote and read `states/slot1.state`. With
 `--skip-pictures` the frames after a load differ (the sound does not): its every-other counter is the frontend's and
 starts again, so other pictures are skipped.
+## Autosave
+
+`[native] autosave` (default on; the pause menu's Settings, the launcher's SMT IV page). One more state,
+`<save dir>/states/autosave.state`, apart from the slots and the game's save data (`src/ctr/autosave.h`,
+`tools/personarm_ctr/autosaver.h`, tested by `unit_test_ctr_settings`); the pause menu's **Load autosave** (with its
+age) loads it as Load state loads a slot, with the same checks.
+
+- **When**: on a new map (at most once a minute, written as the map loads), after 5 minutes of play (paused time does
+  not count; the count starts again after a load or Reset) and on quitting. A timed save waits up to 30 seconds for a
+  moment where its pause does not show: a new map, a menu, a town or scene, or the pause menu.
+- **A game in progress** (SMT IV and Apocalypse, both USA): from the first field walked or battle, through field menus, towns and scenes,
+  until the hero dies. Not in the title menu, before New Game or Load Game, or in a new game before its first field or
+  battle. After a game over nothing is written until the field or a battle is back, so the autosave from before it is
+  kept. One gap: a game loaded straight into a town is not counted until its first field or battle (after a game over,
+  the same).
+- **The signs** (USA): the field object `0x447E28` (docs/SMT4_MAP_TOUR.md: its state and map), the battle object
+  `0x49356C`, the hero's HP in the save block, `0x08291CBA` (0 at death; 1 on the title menu after a game over), and
+  for towns and scenes the word `0x493570`, 0 from boot until the first battle.
+- **The signs** (Apocalypse USA): field object `*0x581274` (+0x28 state, +0x30 map, +0x34 sub-map; 0x88-0x9D while a
+  field loads the next map), battle object `0x5710D8`, HP `0x30CF933A`, and `0x5F0D60`, 0 from boot until the first
+  field.
+- **Other titles**: Japan counts the field and battles only (`0x448C98`, `0x49456C`, the same words found by matching
+  the code that reads them in its `code.bin`, not checked in a running game). Apocalypse Europe has no autosave, and
+  its pause menu and launcher page offer none: its words have not been found.
+- **Cost**: about 15-30 ms on the frame for a 45-48 MB state (one desktop PC, GPU renderer at 3x): the GPU's pictures read back into
+  memory and the machine copied, into a buffer allocated at start (allocating it inside the first save doubled that).
+  Its CRC-32 and the file (`.tmp`, then a rename) are another thread's work. Copying the memory on four threads saved
+  only about 4 ms, so it stays on one; less would need tracking which pages changed.
+- **Runs**: headless and `--hidden` runs write it only with `PRM_AUTOSAVE` set.
+- The launcher's backups leave it out, as Persona 2's.
+
 ## The host stack, movies on the GPU renderer, leaving a run
 
 **The host stack.** Guest calls are C calls (the ABI above), so the game's call chains nest on the main thread's
@@ -818,7 +849,7 @@ delivery quests were poked in: this checks the runtime, not the game's balance.
   then Lake Mikado), the next night the fire at Kiccigiorgi. Its forest (maps 13, 1 and 13, 2): the boss at the east
   end, then the south-west exit, growths cut with X, and an event at the north-east end of the Depths; the desert dream
   (walk +x), the quest's reward, the second dreams, the emergency meeting in the plaza and the scene at K's
-  blackboard about the Black Samurai. That is as far as it was played. In the forest's battles the hero's strength was
+  blackboard about the Black Samurai. In the forest's battles the hero's strength was
   poked to 900 too, and dead demons were revived.
 
 Two bugs met and fixed: white dots over the shop's lower-screen panels on the software renderer (a flat triangle's depth
@@ -837,6 +868,24 @@ The roof's movie, just before the first dreams, interpreted 1,930,358 instructio
 (about 400 a frame) are the movie decoder's hand-written calls, `add lr, pc, #4` and a conditional branch: the return
 address is in the middle of a function, where the generated code has no block to enter, and 3dsrecomp drops a hint inside
 a function it already found (`build::new_functions`), so preparing again with the hints cannot help.
+
+**Further still: from the blackboard to Tokyo** (played the same way: HP and strength poked to 900 in the battles, the
+party healed and dead demons revived in the field). The quest "Capture the Black Samurai" opens the way below
+the 3rd stratum: (10,5), (10,6), the Minotaur in (10,7), the first Terminal in (10,8) with its on-screen keyboard (buttons
+and touch), the scaffolding (10,9), Medusa in (10,10), the lift, and out of the tower onto the overworld; then Ueno on
+foot (6,1), its underground (6,5)-(6,7), the hunters' bar with the quest "Pealaidh Extermination", and Shinobazu Pond
+(6,4), where Pealaidh waits at the boathouse. That fight was tried and lost (Flynn alone, killed at once by Mudo whatever his HP),
+so nothing after it was played. No stop, no unimplemented GPU command.
+
+- **Two movies**, each with its sound from beginning to end and as long as its picture (every frame drawn, `--dump-audio`): the
+  first sight of Tokyo behind the scaffolding's door (about 63 s) and the way out of the tower (about 42 s).
+- **Save and load in Tokyo**: saved, loaded in a new process: the same place, player and items.
+- **Pictures**: GPU and software renderer compared at nine places from the Minotaur's hall to Pealaidh's fight, the overworld included: the same.
+
+Two faults fixed on the way. A save state loaded where the title's save data folder did not exist (another PC, a cleared
+folder) left the game's own Save saying "Save complete" with nothing written: `LoadState` makes the folder again. And a
+`--console`, `--hidden` or windowless `--input-script` run read the controllers plugged into the PC on top of its script,
+so somebody else's play could press buttons in it: those runs no longer open them.
 
 **Half an hour in one process**: 111,448 frames (31 minutes at 60 a second) of walking laps of the 1st stratum and
 fighting what came, every frame drawn on the GPU renderer, the party only healed. No stop. The process's private memory

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace personarm::host {
@@ -80,6 +81,10 @@ Rect FmvSourceRect(const std::string& fill, int tex_w, int tex_h, int aw, int ah
 /// Rows [top, bottom) of a w x h 0xAABBGGRR picture holding a pixel brighter than near-black (MDEC noise
 /// ignored); top == bottom when it is all black.
 void ContentRows(const std::vector<uint32_t>& rgba, int w, int h, int& top, int& bottom);
+
+/// The PS1 pad's motors as SDL_RumbleGamepad's {low, high} frequency strengths: the large motor (0-255) is the
+/// low-frequency one, the small motor (on/off) the high one; both scaled by input.vibration (0-100).
+std::pair<uint16_t, uint16_t> RumbleStrength(uint8_t small_motor, uint8_t large_motor, int percent);
 
 /// input.glyphs (docs/CONTROLLER_GLYPHS.md): the controller whose glyphs replace the games' PS1 button icons.
 /// playstation / xbox / nintendo are kept; auto picks from `pad_type` (SDL_GetGamepadStringForType of the first
@@ -166,8 +171,9 @@ struct AutosaveClock {
     static constexpr int64_t kEvery = 60;  // seconds between map-change autosaves
     static constexpr uint32_t kTimed = 5 * 60 * 60;  // frames of play (InGame, not paused) to a timed one
     // Field (1), dungeon (0) or battle (& 0xFF == 2). The title screen is 4, with a level and area 0 in memory.
-    static bool InGame(uint32_t mode, uint32_t area, uint32_t level) {
-        return (mode <= 1 || (mode & 0xFFu) == 2) && area != 0xFFFF && level >= 1 && level <= 99;
+    // `game_over`: the area after a lost battle, never saved (it would replace the autosave from before the battle).
+    static bool InGame(uint32_t mode, uint32_t area, uint32_t level, uint32_t game_over = 0xFFFF) {
+        return area != game_over && (mode <= 1 || (mode & 0xFFu) == 2) && area != 0xFFFF && level >= 1 && level <= 99;
     }
     bool Due(uint32_t mode, uint32_t area, uint32_t level, int64_t now_s);  // once per emulated frame
     void Forget() { last_area = -1, played = 0; }  // a state was loaded: not a change of map, the count restarts
@@ -223,8 +229,20 @@ struct HostOptions {
 bool ParseHostArgs(int argc, const char* const* argv, HostOptions& out);
 
 /// Emulated frames per 1/60 s: held fast-forward wins (ff_max), else battle_speed (1..3) while in battle, else 1.
-/// Above 1 the host shows one picture in that many and drops the sound, as fast-forward always did.
+/// Above 1 the host shows one picture in that many; battle_speed keeps the sound (SpeedUpAudio), fast-forward drops it.
 int FrameSpeed(bool fast_forward, int ff_max, bool in_battle, int battle_speed);
+
+/// 44.1 kHz stereo sound played `speed` times faster at its own pitch: 40 ms pieces, each taken speed x 40 ms after the
+/// one before, moved by up to 15 ms to where its wave lines up with the end of that one, and faded over 10 ms.
+class SpeedUpAudio {
+public:
+    /// Replaces pcm with what to play now. speed 1 passes it on, after joining it to a faster stretch that just ended.
+    void Process(std::vector<int16_t>& pcm, double speed);
+    void Reset() { m_in.clear(), m_tail.clear(); }
+
+private:
+    std::vector<int16_t> m_in, m_tail;  // not played yet; what would follow the last piece, to fade from
+};
 
 /// --record-input: turns the pad mask of each emulated frame into --input-script lines.
 class InputRecorder {

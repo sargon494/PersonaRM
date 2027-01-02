@@ -546,6 +546,7 @@ int main(int argc, char** argv) {
     // Fast-forward (held): up to fast_forward_max emulated frames per 1/60 s, one picture each, audio dropped.
     const int ff_max = std::clamp(cfg.video.fast_forward_max, 2, 16);
     uint64_t ff_frames = 0;
+    host::SpeedUpAudio speed_up;  // battle_speed
     // battle_speed: the same, automatically, while the scene mode says battle (game.<serial>.battle_speed).
     int battle_speed = game.battle_speed > 1 ? game.battle_speed : 1;  // F2 changes it live
     const uint32_t scene_mode_addr = SceneModeAddress(engine.StateDiscId());
@@ -564,7 +565,7 @@ int main(int argc, char** argv) {
     const P2StateAddrs p2_addrs = P2StateAddresses(engine.StateDiscId());
     auto in_game = [&](uint32_t& mode, uint32_t& area, uint32_t& level) {
         mode = engine.Read(scene_mode_addr, 4), area = engine.Read(p2_addrs.area, 2), level = engine.Read(p2_addrs.party + 9, 1);
-        return host::AutosaveClock::InGame(mode, area, level);
+        return host::AutosaveClock::InGame(mode, area, level, p2_addrs.game_over);
     };
     std::vector<uint8_t> card_seen;  // memory card 1's save blocks as last seen: a change is the game saving
     auto open_achievements = [&] {
@@ -895,6 +896,14 @@ int main(int argc, char** argv) {
 
         const uint64_t run_t0 = SDL_GetTicksNS();
         engine.RunFrame();  // with --resolution-scale this includes the scaled raster pass
+        // The motors, renewed each frame with a short life: they stop by themselves whenever no frame runs
+        // (pause, focus loss, menu, controller lost); closing a pad on quit or unplug stops it too.
+        {
+            const bool on = !hidden && !ff && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS);
+            const auto [low, high] = host::RumbleStrength(engine.Pad().small_motor, engine.Pad().large_motor,
+                                                          on ? pm.edit.vibration : 0);
+            for (SDL_Gamepad* g : gamepads) SDL_RumbleGamepad(g, low, high, 100);
+        }
         ForceTextWindows(text_force, [&](uint32_t a, int n) { return engine.Read(a, uint32_t(n)); },
                          [&](uint32_t a, uint32_t v, int n) { engine.Write(a, v, uint32_t(n)); });
         run_ns += SDL_GetTicksNS() - run_t0;
@@ -931,7 +940,11 @@ int main(int argc, char** argv) {
 
         engine.TakeAudio(pcm);
         audio_samples += pcm.size();
-        if (audio && !pcm.empty() && speed == 1) {  // fast-forward / battle speed: dropped (no pitched or broken audio)
+        if (ff) pcm.clear(), speed_up.Reset();  // fast-forward: dropped
+        else if (speed == 1 || !audio) speed_up.Process(pcm, speed);
+        else  // the full speed with 150 ms queued, less when the PC falls behind it: the sound follows what it reaches
+            speed_up.Process(pcm, 1.01 + (speed - 1.01) * std::min(1.0, SDL_GetAudioStreamQueued(audio) / (0.15 * 44100 * 4)));
+        if (audio && !pcm.empty()) {
             // Keep latency bounded if the emulator ran ahead of the device clock (> 0.25 s queued).
             if (SDL_GetAudioStreamQueued(audio) > 44100 * 4 / 4) SDL_ClearAudioStream(audio);
             SDL_PutAudioStreamData(audio, pcm.data(), int(pcm.size() * sizeof(int16_t)));

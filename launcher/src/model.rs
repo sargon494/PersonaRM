@@ -158,13 +158,15 @@ pub struct CtrOptions {
     pub camera_stick: u32,
     pub camera_mouse: u32,
     pub camera_invert_y: bool,
+    /// Native: the game's own state file on a new map, every 5 minutes and on quit (settings.toml's [native] autosave).
+    pub autosave: bool,
 }
 
 impl Default for CtrOptions {
     fn default() -> Self {
         let keys = ctr_all().filter(|i| !i.2.is_empty()).map(|i| (i.0.to_string(), i.2.to_string())).collect();
         let pad = ctr_all().filter(|i| !i.3.is_empty()).map(|i| (i.0.to_string(), i.3.to_string())).collect();
-        Self { engine: "classic".into(), layout: "auto".into(), overlay_size: "medium".into(), overlay_corner: "bottom_right".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), achievements: "on".into(), keys, pad, ff_max: 4, free_camera: true, camera_stick: 100, camera_mouse: 100, camera_invert_y: false }
+        Self { engine: "classic".into(), layout: "auto".into(), overlay_size: "medium".into(), overlay_corner: "bottom_right".into(), resolution: 3, widescreen: "off".into(), exp: 1, macca: 1, easy_recruit: false, hd_textures: true, dump_textures: false, movie_filter: "sharp".into(), achievements: "on".into(), keys, pad, ff_max: 4, free_camera: true, camera_stick: 100, camera_mouse: 100, camera_invert_y: false, autosave: true }
     }
 }
 
@@ -492,6 +494,8 @@ pub struct GameSettings {
     pub pad_modifier: String,
     /// `input.glyphs`: the games' button icons as controller buttons, auto | playstation | xbox | nintendo | off.
     pub glyphs: String,
+    /// `input.vibration`: controller vibration strength, percent; 0 = off.
+    pub vibration: u32,
     /// Keys the game itself uses (`input.keyboard`, read only): a hotkey may not be one of them on its own.
     pub game_keys: Vec<String>,
     pub save_dir: String,
@@ -530,6 +534,7 @@ impl Default for GameSettings {
             pad_hotkeys: HOST_ACTIONS.iter().map(|h| (h.0.to_string(), h.3.to_string())).collect(),
             pad_modifier: "guide".into(),
             glyphs: "auto".into(),
+            vibration: 50,
             game_keys: GAME_KEYS.map(String::from).to_vec(),
             save_dir: String::new(),
             pause_on_focus_loss: true,
@@ -609,6 +614,7 @@ impl GameSettings {
             pad_hotkeys,
             pad_modifier,
             glyphs: s(&["input", "glyphs"], &d.glyphs),
+            vibration: u(&["input", "vibration"], d.vibration).min(100),
             game_keys,
             native,
             language: s(&["general", "language"], &d.language),
@@ -679,6 +685,7 @@ impl GameSettings {
         }
         set(doc, &["input", "gamepad_hotkeys", "modifier"], json!(self.pad_modifier));
         set(doc, &["input", "glyphs"], json!(self.glyphs));
+        set(doc, &["input", "vibration"], json!(self.vibration));
     }
 
     /// Bind `action` to a key chord. Refuses a bare key the game uses; a chord already on another action swaps
@@ -756,8 +763,12 @@ pub fn disc_for<'a>(g: &'a Game, language: &str) -> Option<&'a str> {
     g.discs.get(language).map(|p| p.trim().trim_matches('"')).filter(|p| !p.is_empty())
 }
 
-/// Language slots ("ja", "en") the game was released in, from its serials.
+/// Language slots ("ja", "en") the game was released in, from its serials. A 3DS game has one image, whatever its
+/// release, in "en" (disc::slot_of).
 pub fn game_slots(g: &Game) -> Vec<&'static str> {
+    if g.platform == CTR {
+        return vec!["en"];
+    }
     ["ja", "en"].into_iter().filter(|s| g.serials.iter().any(|x| crate::disc::Region::of(x).slot() == Some(*s))).collect()
 }
 
@@ -986,6 +997,7 @@ pub fn ctr_native(o: &CtrOptions) -> Vec<(&'static str, String)> {
         ("camera_stick", o.camera_stick.clamp(25, 300).to_string()),
         ("camera_mouse", o.camera_mouse.clamp(25, 300).to_string()),
         ("camera_invert_y", o.camera_invert_y.to_string()),
+        ("autosave", o.autosave.to_string()),
     ]
 }
 
@@ -1125,6 +1137,7 @@ pub fn ctr_read_back(home: &std::path::Path, o: &mut CtrOptions, scale: &mut u32
                 ("overlay_size", _) if ["small", "medium", "large"].contains(&v.as_str()) => o.overlay_size = v,
                 ("overlay_corner", _) if ["bottom_right", "bottom_left", "top_right", "top_left"].contains(&v.as_str()) => o.overlay_corner = v,
                 ("camera_invert_y", _) => o.camera_invert_y = v == "true",
+                ("autosave", _) => o.autosave = v != "false",
                 _ => {}
             },
             _ => {}
@@ -1464,8 +1477,11 @@ mod tests {
         let mut s = GameSettings::from_value(&doc, &serials());
         assert_eq!(s.glyphs, "nintendo");
         s.glyphs = "off".into();
+        assert_eq!(s.vibration, 50);
+        s.vibration = 0;
         s.apply(&mut doc, &serials(), 0);
         assert_eq!(doc["input"]["glyphs"], "off");
+        assert_eq!(doc["input"]["vibration"], 0);
         assert_eq!(doc["input"]["keyboard"]["cross"][0], "X");
     }
 
@@ -1563,7 +1579,9 @@ mod tests {
         assert_eq!(add_new_games(c.clone()), c);
         // an SMT IV entry saved with the US title only gets the Japanese one
         let old: LauncherConfig = serde_json::from_str(r#"{"games":[{"name":"SMT","serials":["00040000000E5C00"],"platform":"3DS"}]}"#).unwrap();
-        assert_eq!(add_new_games(old).games[0].serials, [SMT4_TITLE, "0004000000088A00"]);
+        let new = add_new_games(old);
+        assert_eq!(new.games[0].serials, [SMT4_TITLE, "0004000000088A00"]);
+        assert_eq!(game_slots(&new.games[0]), ["en"]); // one image field, also with a Japanese release
     }
 
     #[test]

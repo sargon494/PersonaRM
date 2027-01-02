@@ -29,6 +29,11 @@ struct Manifest {
 /// Persona 2 memory cards, save states and achievement files; game settings and the launcher's own files.
 fn p2_save(name: &str) -> bool { name.ends_with(".mcd") || name.contains(".state") || name.starts_with("achievements-") }
 
+/// A 3DS title's roots (`dir`: its `ctr_dir`): its saves and its settings.
+pub fn ctr_roots(dir: &Path) -> Vec<Root> {
+    [dir.join("data").join("user"), dir.join("zakuro").join("settings.toml")].map(|path| Root { path, saves_only: false }).to_vec()
+}
+
 /// The sets to back up: (folder name, label, roots). `p2_save_dir` empty = the game's default folder.
 pub fn sets(p2_save_dir: &str) -> Vec<(String, String, Vec<Root>)> {
     let all = |p: PathBuf| Root { path: p, saves_only: false }; // a file, or a folder and everything under it
@@ -41,7 +46,7 @@ pub fn sets(p2_save_dir: &str) -> Vec<(String, String, Vec<Root>)> {
     for (id, name, _) in crate::disc::CTR_TITLES {
         let dir = ctr_dir(id);
         if dir.join("data").join("user").is_dir() {
-            out.push((format!("ctr-{id}"), format!("{name} ({id}): saves and settings"), vec![all(dir.join("data").join("user")), all(dir.join("zakuro").join("settings.toml"))]));
+            out.push((format!("ctr-{id}"), format!("{name} ({id}): saves and settings"), ctr_roots(&dir)));
         }
     }
     out
@@ -54,7 +59,8 @@ fn collect(roots: &[Root]) -> Vec<(usize, PathBuf, PathBuf)> {
             let (p, r) = (e.path(), rel.join(e.file_name()));
             if p.is_dir() {
                 walk(&p, &r, i, out);
-            } else if p.is_file() {
+            } else if p.is_file() && !e.file_name().to_string_lossy().starts_with("autosave.state") {
+                // 3DS autosave: changes all the time; slots and saves are backed up
                 out.push((i, p, r));
             }
         }

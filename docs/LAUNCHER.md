@@ -55,7 +55,7 @@ The game page starts with a **First time** checklist until the image is set and,
 Then the image field and the sections **Engine**, **Display** (**Window scale**, `--scale`; Default = the runtime's own
 setting; fullscreen is F11 in the game, there is no flag or setting for it; Screens; Internal resolution),
 **Enhancements**, **HD textures**, **Sound** (**Mute**, the same switch as Settings > Mute, adds `--mute`), **Controls**, **Files** (the
-saves folder with **Open folder**, the cover), Problems and Playtime.
+saves folder with **Open folder** and [**Import a save**](#import-a-save-3ds), the cover), Problems and Playtime.
 
 **Controls** (`ctr.keys` / `ctr.pad` in `launcher.json`, both engines): each 3DS input (A, B, X, Y, L, R, Start,
 Select, the D-pad, the circle pad's four directions) has a key, set by clicking it and pressing a key (Esc cancels;
@@ -93,6 +93,10 @@ is in the program (`games/smt4/engine/src/smt4.rs`); for Native every preparatio
 that are not function entries) and does nothing until its control byte is written; the launcher turns them on as
 cheats in `<data>/ctr/<title>/data/cheats/<title>.txt` (`smt4_cheats`, `cheats_merge`): its own named entries are
 replaced at each PLAY, the player's other cheats are kept. So toggling one never re-prepares the game; the overrides and patches are part of the preparation's key.
+
+**Autosave** (SMT IV USA and Japan, Apocalypse USA, under FILES; `ctr.autosave`, on by default): "Autosave on a new map, every 5
+minutes and on quit", written as `[native]` `autosave` (docs/CTR_RUNTIME.md, "Autosave"). Native only. Backups leave
+the autosave file out.
 
 **HD textures** (`ctr.hd_textures` / `ctr.dump_textures` in `launcher.json`): **Use the texture pack** on/off, the
 pack found in `<data>/ctr/<title>/data/mods/<title>/textures/` (its name from `pack.json`'s `name`, else its
@@ -184,6 +188,42 @@ half way.
 `cargo test` drives every page with a controller and no window (`launcher/src/pad/tests.rs`): each control is reached
 with the D-pad alone and each list, checkbox, slider and choice is changed. With SDL3 next to the test program,
 `cargo test reads_a_controller -- --ignored` checks the reader with a virtual controller.
+
+## Import a save (3DS)
+
+Game page > Files > **Import a save...** (`src/import.rs`) copies a save from another 3DS emulator (Azahar, Citra,
+Lime3DS and other forks with the same folders). It needs the cartridge image set: that says which release is played.
+
+| | Folder |
+|---|---|
+| theirs | `<user folder>/sdmc/Nintendo 3DS/<id0>/<id1>/title/00040000/<low id>/data/00000001/` |
+| ours, both engines | `%APPDATA%\PersonaRM\ctr\<title>\data\user\savedata\<title>\` |
+
+Both hold the games' own files, `sdds4game<n>.sav`, unchanged. The user folder is one per emulator under `%APPDATA%`
+(Linux: `$XDG_DATA_HOME`, and each Flatpak app's `data`); all of them are looked at, so a fork needs no entry. A
+portable emulator, or one with its SD card elsewhere: **Choose a folder**, the emulator's or any one from there down
+to the save. The four titles never touch extra data for their saves, so nothing else is copied.
+
+| Low id | Title |
+|---|---|
+| `000e5c00` | Shin Megami Tensei IV, US |
+| `00088a00` | Shin Megami Tensei IV, Japan |
+| `0019a200` | Shin Megami Tensei IV: Apocalypse, US |
+| `001a6b00` | Shin Megami Tensei IV: Apocalypse, Europe |
+
+Refused, with the reason: another release or game than the image; files loose, without the folders that tell the
+release; any other file in the folder; a file whose header (`DDS4GAME`, and at 0x0C the size less 0x80) does not fit
+its length; a real console's save image (`00000001.sav`, encrypted); and while the game runs (the watcher holds
+`ctr/<title>/running.lock`; a game started by hand from a command line does not).
+
+The yes lists each slot with its date and size: a slot the other save has replaces ours, our other slots stay. Then:
+a backup into the title's set under Settings > **Backups** (made also when backups are off, and compared with the
+save), the new files written and read back in `data/import.tmp`, and each one renamed over the old one; if one
+fails, those already replaced go back. The backup rotates like the others. The other emulator's folder is only read.
+
+Checked: an SMT IV (US) save made by the game here, laid out as above, imported by this code and loaded from the title
+menu with the Native engine. Not tried: a save written by another emulator, and any save of the other three titles
+(their names come from the games' code, the header from the one file IV: Apocalypse wrote here).
 
 ## Motion
 
