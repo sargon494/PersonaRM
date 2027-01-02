@@ -594,14 +594,15 @@ static int Run(int argc, char** argv) {
             continue;
         }
 #ifdef PRM_CTR_WINDOW
-        const bool autosaves = menu.Settings().autosave;
+        const bool autosaves = menu.Settings().autosave, menu_open = menu.IsOpen();
 #else
-        const bool autosaves = settings.autosave;
+        const bool autosaves = settings.autosave, menu_open = false;
 #endif
         if (autosaves && !paused &&
             autosave.trigger.Due([&](uint32_t a) { uint32_t v = 0; rt->mem.Read(a, &v, 4); return v; },
                                  std::chrono::duration_cast<std::chrono::seconds>(ran_from.time_since_epoch()).count()))
             autosave.Write(*rt);
+        if (autosaves && paused && menu_open && autosave.trigger.Take()) autosave.Write(*rt);  // unseen under the menu
         if (ff) rt->audio_out.clear();  // fast-forward drops the sound rather than play it pitched up
         else sound.Put(rt->audio_out);
 #ifdef PRM_CTR_WINDOW

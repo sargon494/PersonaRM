@@ -634,16 +634,24 @@ starts again, so other pictures are skipped.
 `tools/personarm_ctr/autosaver.h`, tested by `unit_test_ctr_settings`); the pause menu's **Load autosave** (with its
 age) loads it as Load state loads a slot, with the same checks.
 
-- **When**: on a new map (at most once a minute), after 5 minutes of play (paused time does not count; the count starts
-  again after a load or Reset) and on quitting. Only once the field has been walked in since the boot or the last load,
-  so not in the title menu, the opening or a new game before its first field. Time counts, and quitting saves, in the
-  field (its menus too) and in battles; not on the town maps or in scenes outside them.
-- **Which games**: SMT IV USA and Japan. The sign that a game is running is its field object (docs/SMT4_MAP_TOUR.md:
-  its state and map), at `0x447E28` (USA) / `0x448C98` (Japan), or its battle object, at `0x49356C` / `0x49456C`; both
-  are 0 at the title menu. Japan's words were found by matching the code that reads them in its `code.bin` and have not
-  been checked in a running game. Apocalypse has no autosave yet: no such sign has been found and checked in it.
-- **Cost**: the state is copied between two frames; its CRC-32 and the file (`.tmp`, then a rename) are another
-  thread's work.
+- **When**: on a new map (at most once a minute, written as the map loads), after 5 minutes of play (paused time does
+  not count; the count starts again after a load or Reset) and on quitting. A timed save waits up to 30 seconds for a
+  moment where its pause does not show: a new map, a menu, a town or scene, or the pause menu.
+- **A game in progress** (SMT IV USA): from the first field walked or battle, through field menus, towns and scenes,
+  until the hero dies. Not in the title menu, before New Game or Load Game, or in a new game before its first field or
+  battle. After a game over nothing is written until the field or a battle is back, so the autosave from before it is
+  kept. One gap: a game loaded straight into a town is not counted until its first field or battle (after a game over,
+  the same).
+- **The signs** (USA): the field object `0x447E28` (docs/SMT4_MAP_TOUR.md: its state and map), the battle object
+  `0x49356C`, the hero's HP in the save block, `0x08291CBA` (0 at death; 1 on the title menu after a game over), and
+  for towns and scenes the word `0x493570`, 0 from boot until the first battle.
+- **Other titles**: Japan counts the field and battles only (`0x448C98`, `0x49456C`, the same words found by matching
+  the code that reads them in its `code.bin`, not checked in a running game). Apocalypse has no autosave, and its
+  pause menu and launcher page offer none: no such sign has been found in it.
+- **Cost**: about 15-30 ms on the frame for a 45-48 MB state (one desktop PC, GPU renderer at 3x): the GPU's pictures read back into
+  memory and the machine copied, into a buffer allocated at start (allocating it inside the first save doubled that).
+  Its CRC-32 and the file (`.tmp`, then a rename) are another thread's work. Copying the memory on four threads saved
+  only about 4 ms, so it stays on one; less would need tracking which pages changed.
 - **Runs**: headless and `--hidden` runs write it only with `PRM_AUTOSAVE` set.
 - The launcher's backups leave it out, as Persona 2's.
 
